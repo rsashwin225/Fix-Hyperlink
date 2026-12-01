@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="s4c-hub-version" content="3.25">
+<meta name="s4c-hub-version" content="3.26">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>S4C Tools</title>
 <style>
@@ -377,6 +377,14 @@ code{font-family:Consolas,"Cascadia Mono",monospace;font-size:12.5px;background:
 .qr{margin:0 0 16px;border:1px solid var(--stroke);border-radius:16px;background:var(--card);overflow:hidden}
 .qr .qh{display:flex;align-items:center;gap:12px;padding:12px 18px;font:600 14px var(--sans);border-bottom:1px solid var(--stroke)}.qr .qh .sp{flex:1}
 .qr table{width:100%;border-collapse:collapse;font:13px var(--sans)}.qr td,.qr th{padding:8px 18px;border-top:1px solid var(--stroke);text-align:left;vertical-align:top}.qr th{font-weight:600;color:var(--fg2);border-top:0}
+.igp{background:var(--card,var(--panel,#fff));border:1px solid var(--stroke);border-radius:16px;margin:0 0 16px;overflow:hidden}
+.igp .igh{display:flex;align-items:center;gap:12px;padding:14px 20px;flex-wrap:wrap}.igp .igh h4{margin:0;font:600 18px var(--serif,Georgia,serif)}.igp .sp{flex:1}
+.igp .igs{display:flex;gap:8px;flex-wrap:wrap;padding:0 20px 12px;align-items:center}
+.igp .chp{border:1px solid var(--stroke);border-radius:99px;padding:4px 12px;font:600 13px var(--sans)}.igp .chp.ok{background:var(--ok-bg);color:var(--ok);border-color:var(--ok-st)}.igp .chp.fp{background:var(--warn-bg);color:var(--warn);border-color:var(--warn-st)}
+.igp .tab{border:0;background:none;padding:5px 12px;border-radius:8px;font:600 13px var(--sans);color:var(--fg2);cursor:pointer}.igp .tab.on{background:var(--ok-bg);color:var(--ok)}
+.igp table{width:100%;border-collapse:collapse;font:13.5px var(--sans)}.igp th{text-align:left;font:600 12px var(--sans);color:var(--fg2);letter-spacing:.05em;padding:8px 14px;border-top:1px solid var(--stroke);border-bottom:1px solid var(--stroke)}.igp td{padding:9px 14px;border-bottom:1px solid var(--stroke);vertical-align:top;word-break:break-word}
+.igp .tg{display:inline-block;padding:2px 9px;border-radius:99px;font-weight:600;font-size:12px;white-space:nowrap}.igp .tg.ok{background:var(--ok-bg);color:var(--ok)}.igp .tg.fp{background:var(--warn-bg);color:var(--warn)}
+.igp .igf{padding:10px 20px;color:var(--fg2);font:13px var(--sans)}.igp .igf a{cursor:pointer;text-decoration:underline}
 .qr .tg{display:inline-block;padding:2px 9px;border-radius:99px;font-weight:600;font-size:12px;white-space:nowrap}
 .qr .tg.ok{background:var(--ok-bg);color:var(--ok)}.qr .tg.fp{background:var(--warn-bg);color:var(--warn)}.qr .tg.np{background:#f6e3e0;color:#a33}
 .fl{margin:0 0 16px;border:1px solid var(--stroke);border-radius:16px;background:var(--card);overflow:hidden}
@@ -474,6 +482,7 @@ code{font-family:Consolas,"Cascadia Mono",monospace;font-size:12.5px;background:
       <div class="qr" id="qeRes" style="display:none"></div>
       <input type="file" id="qeIn" accept=".pptx" hidden>
       <div class="fl" id="dzList" style="display:none"></div>
+      <div class="igp" id="igPanel" style="display:none"></div>
       <div class="cards4" id="stats"></div>
       <div class="grid2">
         <div class="colc">
@@ -730,7 +739,7 @@ async function dzAdd(files){const t=TOOLS[cur];if(!t.drop)return;
     mine.forEach(x=>{const m=fl.find(y=>y.name===x.file.name);if(m&&m.path){x.state='ready';x.path=m.path;x.msg='Found in '+folderOf(m.path)}else{x.state='ready';x.msg=miss}})
   }catch(e){mine.forEach(x=>{x.state='ready';x.msg=miss})}
   dzRender();startDrop()}
-async function startDrop(){
+async function startDrop(){try{igHide()}catch(e){}
   if(window.starting)return;window.starting=true;setTimeout(()=>{window.starting=false},4000);
   if(job){toast('warn','A tool is already running','Wait until it has finished.');return}
   const t=TOOLS[cur];if(dz.items.some(x=>x.state==='looking'||x.state==='needfolder'))return;const items=dz.items.filter(x=>x.state==='ready');if(!items.length)return;
@@ -821,7 +830,7 @@ function rnFinish(was,r){const it=dz.items;const ok=it.length&&it.every(x=>x.sta
   const fl=Number(((r.progress||{}).flagged)||0);
   const ig=fl>0?' Text check: '+fl+' change(s) need a look - open the "Integrity Report" Excel next to the fixed file.':(((r.progress||{}).integrityFailed)?' Text check: it could not finish, so the text was NOT checked. Re-run the file or compare it by hand.':(ok&&!inter&&n&&((r.progress||{}).integrity)?' Text check: all text preserved (see the Integrity Report Excel).':''));
   rn.mode=(ok&&fl===0)?'done':'bad';rn.html='<div class="rnk">'+((ok&&fl===0)?'&#10003;':'!')+'</div><div class="rnt"><h4>'+esc(head)+'</h4><p>'+esc(sub+ig)+'</p></div>';
-  rnDraw();if(was.tool==='Issue_Fixer.ps1')qeResults(r)}
+  rnDraw();if(was.tool==='Issue_Fixer.ps1')qeResults(r);else igShow(r)}
 function dzDone(was,r){const t=TOOLS.find(x=>x.file===was.tool);
   dz.items.filter(x=>x.state==='running').forEach(x=>{
     const leaf=leafOf(x.path);const rows=(state.rows||[]).filter(q=>q.file===leaf&&q.tool===(t.key||t.name));const q=rows[rows.length-1];
@@ -894,6 +903,29 @@ async function qeInteg(){const b=$('qeIg');if(b.dataset.open==='1'){b.style.disp
     h+='<div class="qa"><button type="button" class="btn" onclick="qeGet(window.qeIgPath)">Download the integrity report (Excel)</button><button type="button" class="btn" onclick="if(window.qeFolder)api(\'/api/openfolder?path=\'+encodeURIComponent(window.qeFolder))">Open folder</button></div>';
     b.innerHTML=h}
   catch(e){b.innerHTML='<div style="padding:10px 18px;color:var(--warn)">The integrity report could not be read here. Use the button to download it.</div><div class="qa"><button type="button" class="btn" onclick="qeGet(window.qeIgPath)">Download the integrity report (Excel)</button></div>'}}
+
+window.igRows=[];window.igFilter='all';window.igAll=false;
+function igHide(){const b=$('igPanel');if(b){b.style.display='none';b.innerHTML=''}}
+async function igShow(r){const b=$('igPanel');if(!b)return;const pg=r.progress||{};
+  const it=dz.items.find(x=>x.outPath);
+  window.igPath=pg.integrityReport||(it?it.outPath.replace(/\.(pptx|docx)$/i,' Integrity Report.xlsx'):'');window.igFolder=it?it.outPath:'';
+  if(pg.integrityFailed){b.innerHTML='<div class="igh"><h4>Text integrity report</h4><span class="chp fp">NOT CHECKED</span></div><div class="igf">The integrity check could not finish, so the text was not compared. Run the file again or compare it by hand.</div>';b.style.display='';return}
+  if(!window.igPath){igHide();return}
+  b.style.display='';b.innerHTML='<div class="igh"><h4>Text integrity report</h4></div><div class="igf">Reading the integrity report...</div>';
+  try{const rs=await fetch('/api/integrity?path='+encodeURIComponent(window.igPath),{headers:{'X-S4C':TOKEN}});if(!rs.ok)throw new Error('nf');const j=await rs.json();
+    const sm=qeNorm(j.Summary),ch=qeNorm(j.Changes).slice(1).filter(x=>x[2]&&!/^None$/i.test(x[2]));
+    const same=(sm.find(x=>x[0]==='Paragraphs with identical text')||[])[1]||'';const tot=(sm.find(x=>x[0]==='Paragraphs in the original')||[])[1]||'';
+    window.igRows=ch;window.igFilter='all';window.igAll=false;window.igMeta={same,tot,flag:ch.filter(x=>/^FLAG$/i.test(x[2])).length,exp:ch.filter(x=>/^Expected$/i.test(x[2])).length};
+    window.igFilter=window.igMeta.flag?'flag':'all';igDraw()}
+  catch(e){b.innerHTML='<div class="igh"><h4>Text integrity report</h4><span class="sp"></span><button type="button" class="btn" onclick="qeGet(window.igPath)">Open Excel report</button></div><div class="igf">The report could not be shown here. Use the button to download it.</div>'}}
+function igDraw(){const b=$('igPanel'),m=window.igMeta,rows=window.igRows;const f=window.igFilter;
+  const list=rows.filter(x=>f==='all'?true:f==='flag'?/^FLAG$/i.test(x[2]):/^Expected$/i.test(x[2]));const shown=window.igAll?list:list.slice(0,8);
+  const pass=m.flag===0;
+  b.innerHTML='<div class="igh"><h4>Text integrity report</h4><span class="chp '+(pass?'ok':'fp')+'">'+(pass?'Text check: all text preserved':m.flag+' change(s) need review')+'</span><span class="sp"></span><button type="button" class="btn" onclick="qeGet(window.igPath)">Open Excel report</button><button type="button" class="btn" onclick="igHide()">Hide</button></div>'+
+   '<div class="igs">'+(m.tot?'<span class="chp">Paragraphs compared '+esc(m.tot)+'</span>':'')+(m.same?'<span class="chp ok">Unchanged '+esc(m.same)+'</span>':'')+'<span class="chp">Expected changes '+m.exp+'</span><span class="chp '+(m.flag?'fp':'')+'">Needs review '+m.flag+'</span><span class="sp"></span>'+
+   ['all','flag','exp'].map(k=>'<button type="button" class="tab'+(f===k?' on':'')+'" onclick="window.igFilter=\''+k+'\';window.igAll=false;igDraw()">'+(k==='all'?'All '+rows.length:k==='flag'?'Needs review '+m.flag:'Expected '+m.exp)+'</button>').join('')+'</div>'+
+   (list.length?'<table><tr><th>WHERE</th><th>STATUS</th><th>BEFORE</th><th>AFTER</th><th>WHY</th></tr>'+shown.map(x=>'<tr><td>'+esc(x[1]||'')+'</td><td><span class="tg '+(/^FLAG$/i.test(x[2])?'fp':'ok')+'">'+(/^FLAG$/i.test(x[2])?'Needs review':esc(x[2]))+'</span></td><td>'+esc(x[5]||'')+'</td><td>'+esc(x[6]||'')+'</td><td>'+esc(x[7]||'')+'</td></tr>').join('')+'</table>':'<div class="igf">'+(rows.length?'Nothing in this filter.':'No text differences were found.')+'</div>')+
+   '<div class="igf">'+(list.length>shown.length?'Showing '+shown.length+' of '+list.length+' rows - <a onclick="window.igAll=true;igDraw()">Show all</a> - ':'')+'Only "Needs review" rows need a person to look.</div>';}
 async function qeGet(path){try{const rs=await fetch('/api/getfile?path='+encodeURIComponent(path),{headers:{'X-S4C':TOKEN}});if(!rs.ok)throw new Error('not found');const b=await rs.blob();const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=leafOf(path);document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500)}catch(e){toast('warn','Could not download',e.message)}}
 (function(){const i=$('qeIn');if(i){i.accept='.pptx,.docx';i.onchange=e=>{const f=e.target.files[0];e.target.value='';if(f&&/\.(pptx|docx)$/i.test(f.name))qeSetFile(f)}}})();
 /* ---------- run ---------- */
