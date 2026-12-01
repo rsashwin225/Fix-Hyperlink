@@ -1,8 +1,9 @@
 # Issue Fixer - reads the pre-check / tester issue sheet (.xlsx) and the PowerPoint deck it was made for, fixes what can be fixed
 # safely (reading order, language tags, colour contrast), says which findings look like false positives, and fills the sheet's
 # Status / Owner / Comment columns. The text and objects of the deck are NEVER changed or added to.
+# Quick entry: instead of an issue sheet, the slide numbers and issue types can be typed in the hub page (env IF_LINES = a json file), and a new report is written.
 # S4C ISSUE FIXER SCRIPT
-$IF_VERSION = '1.4'   # shown at the start of the window; the updater compares this number with GitHub
+$IF_VERSION = '1.5'   # shown at the start of the window; the updater compares this number with GitHub
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -89,17 +90,19 @@ function Get-Darker([string]$hex, [string]$bg, [double]$target) {
 }
 
 function Fix-Issues {
-param([string]$PptxPath, [string]$XlsxPath)
+param([string]$PptxPath, [string]$XlsxPath, [string]$LinesPath)
 
 $src = (Resolve-Path -LiteralPath $PptxPath).Path
-$xin = (Resolve-Path -LiteralPath $XlsxPath).Path
+$xin = if ($XlsxPath) { (Resolve-Path -LiteralPath $XlsxPath).Path } else { $null }
 $dir = Split-Path -Parent $src
 $base = [IO.Path]::GetFileNameWithoutExtension($src)
 $outPptx = Join-Path $dir ($base + ' Fixed.pptx')
 $outXlsx = Join-Path $dir ($base + ' Issue Report.xlsx')
 Write-Host ('Fixing: ' + [IO.Path]::GetFileName($src))
 
-# ---------------------------------------------------------------- 1. the issue sheet
+# ---------------------------------------------------------------- 1. the issue sheet (or the typed lines)
+$findings = New-Object System.Collections.Generic.List[object]
+if ($xin) {
 $xz = [IO.Compression.ZipFile]::OpenRead($xin)
 try {
     $wb = Read-Entry $xz 'xl/workbook.xml'; $wbr = Read-Entry $xz 'xl/_rels/workbook.xml.rels'
@@ -131,12 +134,31 @@ foreach ($c in $rowsEl[0].SelectNodes('m:c', $nsm)) { $col = ($c.GetAttribute('r
 function HCol([string]$like) { foreach ($k in $hdr.Keys) { if ($k -like $like) { return $hdr[$k] } }; return $null }
 $cLoc = HCol 'location*'; $cRule = HCol 'rule*'; $cCond = HCol 'condition*'; $cMean = HCol 'what it means*'; $cStat = HCol 'status*'; $cOwn = HCol 'owner*'; $cCom = HCol 'comment*'; $cId = HCol 'id'
 if (-not $cLoc -or -not $cCond -or -not $cStat -or -not $cCom) { throw 'The issue sheet does not have the columns Location, Condition, Status and Comment.' }
-$findings = New-Object System.Collections.Generic.List[object]
 foreach ($r in ($rowsEl | Select-Object -Skip 1)) {
     $vals = @{}
     foreach ($c in $r.SelectNodes('m:c', $nsm)) { $vals[($c.GetAttribute('r') -replace '\d', '')] = Cell-Text $c }
     if (-not $vals[$cLoc] -and -not $vals[$cCond]) { continue }
     $findings.Add(@{ Row = [int]$r.GetAttribute('r'); Loc = [string]$vals[$cLoc]; Rule = [string]$vals[$cRule]; Cond = [string]$vals[$cCond]; Mean = [string]$vals[$cMean]; Id = [string]$vals[$cId] })
+}
+} else {
+    if (-not $LinesPath -or -not (Test-Path -LiteralPath $LinesPath)) { throw 'No issue sheet and no typed issues were given.' }
+    $lj = @((([IO.File]::ReadAllText($LinesPath, $utf8)) | ConvertFrom-Json))
+    $rowNo = 2
+    foreach ($ln in $lj) {
+        $cond = ([string]$ln.cond).Trim(); if (-not $cond) { continue }
+        $seen = @{}
+        foreach ($part0 in ([string]$ln.slides -split '[,;]')) {
+            $tk = $part0.Trim(); if (-not $tk) { continue }
+            $mr = [regex]::Match($tk, '^(\d+)\s*[-\u2013]\s*(\d+)$')
+            if ($mr.Success) { $a1 = [int]$mr.Groups[1].Value; $b1 = [int]$mr.Groups[2].Value; if ($b1 -lt $a1) { $t0 = $a1; $a1 = $b1; $b1 = $t0 }; if ($b1 - $a1 -gt 400) { $b1 = $a1 + 400 }; $nums = @($a1..$b1) }
+            elseif ($tk -match '^\d+$') { $nums = @([int]$tk) } else { continue }
+            foreach ($nn in $nums) {
+                if ($seen.ContainsKey($nn)) { continue }; $seen[$nn] = $true
+                $findings.Add(@{ Row = $rowNo; Loc = ('slide ' + $nn); Rule = ''; Cond = $cond; Mean = ''; Id = ''; Quick = $true; Note = [string]$ln.note }); $rowNo++
+            }
+        }
+    }
+    if ($findings.Count -eq 0) { throw 'No slide numbers were found in the typed issues.' }
 }
 Write-Host ('Looking up ' + $findings.Count + ' of ' + $findings.Count + ' findings')
 
@@ -408,6 +430,77 @@ try {
     for ($i = 1; $i -le $slideParts.Count; $i++) { $titles[$i] = Slide-Title $i }
     $quizWords = @('review', 'review questions', 'chapter review', 'quiz', 'check your understanding', 'test your knowledge', 'knowledge check')
 
+    # quick entry only: the sheet's "what it means" text is not there, so colours and languages are read from the slide itself
+    $script:deckLang = $null
+    function Get-DeckLang {
+        if ($script:deckLang) { return $script:deckLang }
+        $cnt = @{}
+        foreach ($sp in $slideParts) { $dd = Get-Doc $sp; if (-not $dd) { continue }; foreach ($nd in @($dd.SelectNodes('//a:rPr[@lang]', (Get-Nsm $dd)))) { $lg = $nd.GetAttribute('lang'); if ($cnt.ContainsKey($lg)) { $cnt[$lg]++ } else { $cnt[$lg] = 1 } } }
+        $best = $null; foreach ($k in $cnt.Keys) { if (-not $best -or $cnt[$k] -gt $cnt[$best]) { $best = $k } }
+        $script:deckLang = $best; return $best
+    }
+    function Quick-Lang($d, [string]$part) {
+        $def = Get-DeckLang
+        if (-not $def) { return @{ Status = 'Not fixed - needs a person'; Why = 'No language tag was found in the deck to compare with.' } }
+        $n = Get-Nsm $d; $cnt = 0; $other = 0; $pre = ($def -split '-')[0]
+        foreach ($nd in @($d.SelectNodes('//a:rPr[@lang]|//a:endParaRPr[@lang]|//a:defRPr[@lang]', $n))) {
+            $lg = $nd.GetAttribute('lang'); if ($lg -eq $def) { continue }
+            if (($lg -split '-')[0] -eq $pre) { $nd.SetAttribute('lang', $def); $cnt++ } else { $other++ }
+        }
+        if ($cnt) { Mark-Dirty $part; $w = 'Set ' + $cnt + ' text run(s) to ' + $def + ' (the language most of the deck uses). Only the language tag changed, no text.'; if ($other) { $w += ' ' + $other + ' run(s) in a different language were left alone.' }; return @{ Status = 'Fixed'; Why = $w } }
+        if ($other) { return @{ Status = 'Not fixed - needs a person'; Why = 'The slide has text tagged in a different language (not a regional variant of ' + $def + '). It was left alone because it may be intended.' } }
+        return @{ Status = 'False positive (likely)'; Why = 'Every text run on this slide already uses ' + $def + ', the language most of the deck uses.' }
+    }
+    function Quick-Contrast($d, [string]$part) {
+        $n = Get-Nsm $d
+        $bgHex = $null; $bgN = $d.SelectSingleNode('//p:cSld/p:bg/p:bgPr/a:solidFill/a:srgbClr', $n); if ($bgN) { $bgHex = $bgN.GetAttribute('val').ToUpperInvariant() }
+        if (-not $bgHex) {
+            $lay = Rel-Target $part 'slideLayout'
+            if ($lay) {
+                $ld = Get-Doc $lay; if ($ld) { $b2 = $ld.SelectSingleNode('//p:cSld/p:bg/p:bgPr/a:solidFill/a:srgbClr', (Get-Nsm $ld)); if ($b2) { $bgHex = $b2.GetAttribute('val').ToUpperInvariant() } }
+                if (-not $bgHex) { $mas = Rel-Target $lay 'slideMaster'; if ($mas) { $md = Get-Doc $mas; if ($md) { $b3 = $md.SelectSingleNode('//p:cSld/p:bg/p:bgPr/a:solidFill/a:srgbClr', (Get-Nsm $md)); if ($b3) { $bgHex = $b3.GetAttribute('val').ToUpperInvariant() } } } }
+            }
+        }
+        if (-not $bgHex) {
+            # the plain theme background (bg1 = light 1, bg2 = light 2) of the master
+            $lay2 = Rel-Target $part 'slideLayout'; $mas2 = if ($lay2) { Rel-Target $lay2 'slideMaster' } else { $null }
+            if ($mas2) {
+                $md2 = Get-Doc $mas2; $br = if ($md2) { $md2.SelectSingleNode('//p:cSld/p:bg/p:bgRef/a:schemeClr', (Get-Nsm $md2)) } else { $null }
+                $th = Rel-Target $mas2 'theme'
+                if ($br -and $th) {
+                    $key = @{ bg1 = 'lt1'; bg2 = 'lt2' }[$br.GetAttribute('val')]
+                    if ($key) { $tt = Read-Entry $zip $th; $mt = [regex]::Match($tt, '<a:' + $key + '>\s*<a:(?:srgbClr val|sysClr val="[^"]*" lastClr)="([0-9A-Fa-f]{6})"'); if ($mt.Success) { $bgHex = $mt.Groups[1].Value.ToUpperInvariant() } }
+                }
+            }
+        }
+        $fixed = 0; $skipped = 0; $low = 0; $minAfter = 99.0
+        foreach ($rp in @($d.SelectNodes('//a:rPr[a:solidFill/a:srgbClr]', $n))) {
+            $fg = $rp.SelectSingleNode('a:solidFill/a:srgbClr', $n); $fgv = $fg.GetAttribute('val').ToUpperInvariant()
+            $bg = $bgHex
+            $sp = $rp.SelectSingleNode('ancestor::p:sp[1]', $n)
+            if ($sp) {
+                if ($sp.SelectSingleNode('p:spPr/a:gradFill|p:spPr/a:blipFill|p:spPr/a:pattFill', $n)) { $skipped++; continue }
+                $sf = $sp.SelectSingleNode('p:spPr/a:solidFill/a:srgbClr', $n)
+                if ($sf) { $bg = $sf.GetAttribute('val').ToUpperInvariant() }
+                elseif ($sp.SelectSingleNode('p:spPr/a:solidFill', $n)) { $skipped++; continue }
+            }
+            if (-not $bg) { $skipped++; continue }
+            $sz = 0; $szA = $rp.GetAttribute('sz'); if ($szA) { $sz = [int]$szA }; $bold = ($rp.GetAttribute('b') -eq '1')
+            $need = if ($sz -ge 2400 -or ($bold -and $sz -ge 1400)) { 3.0 } else { 4.5 }
+            $ratio = Get-Ratio $fgv $bg
+            if ($ratio -ge $need) { continue }
+            $bb = Hex-Rgb $bg; $lb = Get-Lum $bb[0] $bb[1] $bb[2]
+            if ($lb -lt 0.4) { $low++; continue }
+            $new = Get-Darker $fgv $bg ($need + 0.2); $r2 = Get-Ratio $new $bg
+            if ($r2 -lt $need) { $low++; continue }
+            $fg.SetAttribute('val', $new); $fixed++; if ($r2 -lt $minAfter) { $minAfter = $r2 }
+        }
+        if ($fixed) { Mark-Dirty $part; $w = 'Darkened the text colour of ' + $fixed + ' run(s) so the contrast is at least ' + [math]::Round($minAfter, 2).ToString($ci) + ':1. Only the colour changed, no text.'; if ($low + $skipped) { $w += ' ' + ($low + $skipped) + ' run(s) were left for a person (dark, picture or theme background).' }; return @{ Status = 'Fixed'; Why = $w } }
+        if ($low) { return @{ Status = 'Not fixed - needs a person'; Why = 'The text is light on a dark background, so darkening would not help. The text or the background colour has to be chosen by a person.' } }
+        if ($skipped) { return @{ Status = 'Not fixed - needs a person'; Why = 'The text sits on a picture, gradient or theme colour, so the real contrast could not be worked out here. Check it by eye.' } }
+        return @{ Status = 'False positive (likely)'; Why = 'The colours set on this slide already have enough contrast. Nothing changed.' }
+    }
+
     # ---------------------------------------------------------------- 3. go through the findings
     $res = @{}
     $nDone = 0
@@ -428,6 +521,7 @@ try {
                 if ($cnt) { Mark-Dirty $part; $status = 'Fixed'; $why = 'Set ' + $cnt + ' text run(s) from ' + $from + ' to ' + $to + ' (the presentation default). Only the language tag changed, no text.' }
                 else { $why = 'No text with the ' + $from + ' tag was found on this slide any more.' }
             }
+            elseif ($f.Quick) { $qr = Quick-Lang $d $part; $status = $qr.Status; $why = $qr.Why }
         }
         elseif ($f.Cond -match '(?i)duplicate slide title') {
             $mm = [regex]::Match($f.Mean, "repeats the title '(.*)' \(also on slide (\d+)\)")
@@ -449,6 +543,7 @@ try {
                 if ($cnt) { Mark-Dirty $part; $status = 'Fixed'; $why = 'Darkened the text colour of ' + $cnt + ' run(s) from #' + $fg + ' to #' + $new + ' (contrast on #' + $bg + ' is now ' + [math]::Round($ratio, 2).ToString($ci) + ':1, needed ' + $need.ToString($ci) + ':1). Only the colour changed, no text.' }
                 else { $why = 'The colour #' + $fg + ' is not set on the text of this slide (it comes from the theme or layout), so it was left alone.' }
             }
+            elseif ($f.Quick) { $qr = Quick-Contrast $d $part; $status = $qr.Status; $why = $qr.Why }
         }
         elseif ($f.Cond -match '(?i)title is not first') {
             $tree = $d.SelectSingleNode('//p:cSld/p:spTree', (Get-Nsm $d)); $sh = Shape-Children $tree
@@ -524,6 +619,7 @@ try {
 $zip.Dispose()
 
 # ---------------------------------------------------------------- 5. the report: the same sheet with Status / Owner / Comment filled in
+if ($xin) {
 Copy-Item -LiteralPath $xin -Destination $outXlsx -Force
 $oz = [IO.Compression.ZipFile]::Open($outXlsx, 'Update')
 try {
@@ -566,19 +662,55 @@ try {
         Write-Entry $oz $np (Save-Xml $nx)
     }
 } finally { $oz.Dispose() }
+} else {
+    # typed issues: there is no sheet to copy, so a small new report is written (one row per slide)
+    function X([string]$t) { return [Security.SecurityElement]::Escape($t) }
+    function Cl([string]$ref, [string]$t, [int]$st) { return '<c r="' + $ref + '" t="inlineStr"' + $(if ($st) { ' s="1"' } else { '' }) + '><is><t xml:space="preserve">' + (X $t) + '</t></is></c>' }
+    $rows = New-Object System.Text.StringBuilder
+    $heads = @('Slide', 'Issue', 'Note', 'Status', 'Owner', 'Comment'); $cols = @('A', 'B', 'C', 'D', 'E', 'F')
+    [void]$rows.Append('<row r="1">'); for ($i = 0; $i -lt 6; $i++) { [void]$rows.Append((Cl ($cols[$i] + '1') $heads[$i] 1)) }; [void]$rows.Append('</row>')
+    $rn2 = 2
+    foreach ($f in $findings) {
+        $vals = @(($f.Loc -replace '(?i)^slide\s+', ''), $f.Cond, $f.Note, $res[$f.Row].Status, 'S4C Issue Fixer', $res[$f.Row].Why)
+        [void]$rows.Append('<row r="' + $rn2 + '">'); for ($i = 0; $i -lt 6; $i++) { [void]$rows.Append((Cl ($cols[$i] + $rn2) ([string]$vals[$i]) 0)) }; [void]$rows.Append('</row>'); $rn2++
+    }
+    $cnt = @{}; foreach ($f in $findings) { $s0 = $res[$f.Row].Status; if ($cnt.ContainsKey($s0)) { $cnt[$s0]++ } else { $cnt[$s0] = 1 } }
+    $rows2 = New-Object System.Text.StringBuilder; $r3 = 1
+    $sum = @(@('Issue Fixer (S4C)', ('Version ' + $IF_VERSION + ', ' + (Get-Date).ToString('yyyy-MM-dd HH:mm', $ci))), @('Deck', [IO.Path]::GetFileName($src)), @('Entered by', 'typed in the S4C Tools page'), @('Slide findings checked', [string]$findings.Count))
+    foreach ($k in ($cnt.Keys | Sort-Object)) { $sum += , @($k, [string]$cnt[$k]) }
+    $sum += , @('Fixed copy of the deck', [IO.Path]::GetFileName($outPptx))
+    foreach ($ln in $sum) { [void]$rows2.Append('<row r="' + $r3 + '">' + (Cl ('A' + $r3) $ln[0] 1) + (Cl ('B' + $r3) $ln[1] 0) + '</row>'); $r3++ }
+    $ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+    $hd = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' + "`r`n"
+    $sh1 = $hd + '<worksheet ' + $ns + '><cols><col min="1" max="1" width="9" customWidth="1"/><col min="2" max="2" width="34" customWidth="1"/><col min="3" max="3" width="28" customWidth="1"/><col min="4" max="4" width="30" customWidth="1"/><col min="5" max="5" width="18" customWidth="1"/><col min="6" max="6" width="90" customWidth="1"/></cols><sheetData>' + $rows.ToString() + '</sheetData></worksheet>'
+    $sh2 = $hd + '<worksheet ' + $ns + '><cols><col min="1" max="1" width="30" customWidth="1"/><col min="2" max="2" width="60" customWidth="1"/></cols><sheetData>' + $rows2.ToString() + '</sheetData></worksheet>'
+    if (Test-Path -LiteralPath $outXlsx) { Remove-Item -LiteralPath $outXlsx -Force }
+    $oz = [IO.Compression.ZipFile]::Open($outXlsx, 'Create')
+    try {
+        function Write-Entry($zip, [string]$name, [string]$text) { $e = $zip.CreateEntry($name); $st = $e.Open(); try { $bytes = $utf8.GetBytes($text); $st.Write($bytes, 0, $bytes.Length) } finally { $st.Close() } }
+        Write-Entry $oz '[Content_Types].xml' ($hd + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>')
+        Write-Entry $oz '_rels/.rels' ($hd + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>')
+        Write-Entry $oz 'xl/workbook.xml' ($hd + '<workbook ' + $ns + ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Findings" sheetId="1" r:id="rId1"/><sheet name="Notice" sheetId="2" r:id="rId2"/></sheets></workbook>')
+        Write-Entry $oz 'xl/_rels/workbook.xml.rels' ($hd + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>')
+        Write-Entry $oz 'xl/styles.xml' ($hd + '<styleSheet ' + $ns + '><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs></styleSheet>')
+        Write-Entry $oz 'xl/worksheets/sheet1.xml' $sh1
+        Write-Entry $oz 'xl/worksheets/sheet2.xml' $sh2
+    } finally { $oz.Dispose() }
+}
 
 Add-WorkLog 'Issue Fixer' $src $outPptx
 $sum = @{}; foreach ($f in $findings) { $s = $res[$f.Row].Status; if ($sum.ContainsKey($s)) { $sum[$s]++ } else { $sum[$s] = 1 } }
 foreach ($k in ($sum.Keys | Sort-Object)) { Write-Host ('  ' + $k + ': ' + $sum[$k]) }
+if (-not $xin) { foreach ($f in $findings) { Write-Host ('Result: ' + ($f.Loc -replace '(?i)^slide\s+', '') + '|' + ($f.Cond -replace '\|', '/') + '|' + $res[$f.Row].Status + '|' + (([string]$res[$f.Row].Why) -replace '\|', '/')) } }
 Write-Host ('Saved: ' + $outPptx)
 Write-Host ('Saved: ' + $outXlsx)
 }
 
 # ---------------------------------------------------------------- start
 Write-Host ('Issue Fixer ' + $IF_VERSION) -ForegroundColor Cyan
-$p = $env:IF_PPTX; $x = $env:IF_XLSX
+$p = $env:IF_PPTX; $x = $env:IF_XLSX; $lnp = $env:IF_LINES
 if (-not $p) { $p = (Read-Host 'Path of the PowerPoint file (.pptx)').Trim('"') }
-if (-not $x) { $x = (Read-Host 'Path of the issue sheet (.xlsx)').Trim('"') }
-try { Fix-Issues -PptxPath $p -XlsxPath $x }
+if (-not $x -and -not $lnp) { $x = (Read-Host 'Path of the issue sheet (.xlsx)').Trim('"') }
+try { Fix-Issues -PptxPath $p -XlsxPath $x -LinesPath $lnp }
 catch { Write-Host ('FAILED: ' + $_.Exception.Message) -ForegroundColor Red }
 if (-not $env:S4C_AUTO) { [void](Read-Host 'Finished. Press Enter to close this window') }

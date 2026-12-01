@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="s4c-hub-version" content="3.18">
+<meta name="s4c-hub-version" content="3.19">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>S4C Tools</title>
 <style>
@@ -357,6 +357,24 @@ code{font-family:Consolas,"Cascadia Mono",monospace;font-size:12.5px;background:
 .dz .big{width:50px;height:50px;border-radius:14px;background:var(--card2);display:grid;place-items:center;font-size:24px;color:#b4532e;flex:none}
 .dz h4{margin:0 0 3px;font:600 15.5px var(--sans);color:var(--fg)}.dz p{margin:0;color:var(--fg3);font:13px var(--sans)}
 .dz .btn{margin-left:auto;flex:none}
+.qe{margin:0 0 16px;border:1px solid var(--stroke);border-radius:16px;background:var(--card);overflow:hidden}
+.qe .tabs{display:flex;gap:4px;padding:10px 14px 0;border-bottom:1px solid var(--stroke)}
+.qe .tabs button{border:0;background:none;font:600 13.5px var(--sans);color:var(--fg2);padding:9px 14px;border-bottom:2px solid transparent;cursor:pointer}
+.qe .tabs button.on{color:var(--fg);border-bottom-color:#b4532e}
+.qe .qb{padding:16px 18px;font:13.5px var(--sans);color:var(--fg)}
+.qe .ql{display:grid;grid-template-columns:150px 250px 1fr 30px;gap:8px;margin:0 0 8px;align-items:center}
+.qe .ql.h{font:600 12px var(--sans);color:var(--fg2);margin-bottom:4px}
+.qe input[type=text],.qe select,.qe textarea{font:13.5px var(--sans);padding:8px 10px;border:1px solid var(--stroke);border-radius:10px;background:var(--bg);color:var(--fg);min-width:0;width:100%;box-sizing:border-box}
+.qe textarea{min-height:120px;resize:vertical}
+.qe .qf{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid var(--stroke)}
+.qe .qf .sp{flex:1;color:var(--fg2)}
+.qe .qx{border:0;background:none;font-size:18px;color:var(--fg2);cursor:pointer}
+.qe .qbad{color:var(--warn);font-size:12.5px;margin-top:6px}
+.qr{margin:0 0 16px;border:1px solid var(--stroke);border-radius:16px;background:var(--card);overflow:hidden}
+.qr .qh{display:flex;align-items:center;gap:12px;padding:12px 18px;font:600 14px var(--sans);border-bottom:1px solid var(--stroke)}.qr .qh .sp{flex:1}
+.qr table{width:100%;border-collapse:collapse;font:13px var(--sans)}.qr td,.qr th{padding:8px 18px;border-top:1px solid var(--stroke);text-align:left;vertical-align:top}.qr th{font-weight:600;color:var(--fg2);border-top:0}
+.qr .tg{display:inline-block;padding:2px 9px;border-radius:99px;font-weight:600;font-size:12px;white-space:nowrap}
+.qr .tg.ok{background:var(--ok-bg);color:var(--ok)}.qr .tg.fp{background:var(--warn-bg);color:var(--warn)}.qr .tg.np{background:#f6e3e0;color:#a33}
 .fl{margin:0 0 16px;border:1px solid var(--stroke);border-radius:16px;background:var(--card);overflow:hidden}
 .fl .r{display:flex;align-items:center;gap:12px;padding:10px 18px;border-top:1px solid var(--stroke);font:13.5px var(--sans);color:var(--fg)}
 .fl .r:first-child{border-top:0}.fl .nm{font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
@@ -447,7 +465,10 @@ code{font-family:Consolas,"Cascadia Mono",monospace;font-size:12.5px;background:
           <div class="legend"><span><i style="background:#d98b3a"></i>to GitHub</span><span><i style="background:#5f9a52"></i>update back</span><span><i style="background:var(--fg3)"></i>your file</span></div></div>
       </section>
       <input type="file" id="dzIn" multiple hidden>
+      <div class="qe" id="qeCard" style="display:none"></div>
       <div class="rnc" id="rnCard" style="display:none"></div>
+      <div class="qr" id="qeRes" style="display:none"></div>
+      <input type="file" id="qeIn" accept=".pptx" hidden>
       <div class="fl" id="dzList" style="display:none"></div>
       <div class="cards4" id="stats"></div>
       <div class="grid2">
@@ -691,7 +712,7 @@ const RN_STEPS={d:['Checking GitHub','Reading the file','Fixing','Saving'],
  'AltText_Tool.ps1':['Checking GitHub','Reading deck and Excel','Building the review page','Review page open'],
  'Word_Fixer.ps1':['Checking GitHub','Reading the file','Finding headings and lists','Review page open']};
 function dzOn(){return dz.tool===TOOLS[cur].file?dz.items:[]}
-function dzRender(){const t=TOOLS[cur];const list=$('dzList');
+function dzRender(){const t=TOOLS[cur];const list=$('dzList');try{qeShow()}catch(e){}
   if(!t.drop){list.style.display='none';$('rnCard').style.display='none';return}
   $('dzIn').accept=dropOf(t).join(',');
   const it=dzOn();list.style.display=it.length?'':'none';
@@ -722,7 +743,7 @@ async function startDrop(){
   let chapter='';
   if(t.file==='Issue_Fixer.ps1'){
     const pp=items.filter(x=>/\.pptx$/i.test(x.file.name)),xx=items.filter(x=>/\.xlsx$/i.test(x.file.name));
-    if(!pp.length||!xx.length){toast('warn','One more file needed','Choose the deck (.pptx) and the issue sheet (.xlsx) together.');return}
+    if(!pp.length||(!xx.length&&!window.qeLines)){toast('warn','One more file needed','Choose the deck (.pptx) and the issue sheet (.xlsx) together.');return}
   }
   if(t.file==='AltText_Tool.ps1'){
     const pp=items.filter(x=>/\.(pptx|docx)$/i.test(x.file.name)),xx=items.filter(x=>/\.xlsx$/i.test(x.file.name));
@@ -740,7 +761,7 @@ async function startDrop(){
         x.msg=up?('Could not copy: '+e.message):'The black S4C Tools window is not running any more. Close this tab and open S4C Tools again, then choose the file again.';continue}}
     paths.push(x.path);x.state='running';x.msg='Waiting...'}
   if(!paths.length){$('btnRun').disabled=$('btnCheck').disabled=false;dzRender();return}
-  try{const r=await POSTJ('/api/runfiles',{tool:t.file,files:paths,chapter});
+  try{const ql=(t.file==='Issue_Fixer.ps1'&&window.qeLines)?window.qeLines:undefined;window.qeLines=null;const r=await POSTJ('/api/runfiles',{tool:t.file,files:paths,chapter,lines:ql});
     const inter=INTER.includes(t.file);const total=(t.file==='AltText_Tool.ps1'||t.file==='Issue_Fixer.ps1')?1:paths.length;
     job={id:r.id,tool:t.file,launch:true,drop:true};doneFor='';phase=1;stage('updating');setTimeout(()=>checkHub(0),6000);
     rn={tool:t.file,total,inter,t0:Date.now(),ft0:Date.now(),lastDone:0,pct:3,stage:0,serving:false,cur:'',mode:'run'};
@@ -806,7 +827,7 @@ function rnFinish(was,r){const it=dz.items;const ok=it.length&&it.every(x=>x.sta
   const fl=Number(((r.progress||{}).flagged)||0);
   const ig=fl>0?' Text check: '+fl+' change(s) need a look - open the "Integrity Report" Excel next to the fixed file.':(ok&&!inter&&n?' Text check: all text preserved (see the Integrity Report Excel).':'');
   rn.mode=(ok&&fl===0)?'done':'bad';rn.html='<div class="rnk">'+((ok&&fl===0)?'&#10003;':'!')+'</div><div class="rnt"><h4>'+esc(head)+'</h4><p>'+esc(sub+ig)+'</p></div>';
-  rnDraw()}
+  rnDraw();if(was.tool==='Issue_Fixer.ps1')qeResults(r)}
 function dzDone(was,r){const t=TOOLS.find(x=>x.file===was.tool);
   dz.items.filter(x=>x.state==='running').forEach(x=>{
     const leaf=leafOf(x.path);const rows=(state.rows||[]).filter(q=>q.file===leaf&&q.tool===(t.key||t.name));const q=rows[rows.length-1];
@@ -822,6 +843,53 @@ function dzDone(was,r){const t=TOOLS.find(x=>x.file===was.tool);
   $('dzIn').onchange=e=>{dzAdd(e.target.files);e.target.value=''};
   const _sel=select;select=function(i){_sel(i);dzRender()};
 })();
+/* ---------- Issues Fix quick entry ---------- */
+const QE_ISS=[['Text contrast may be insufficient','Text contrast'],['Different regional language','Different language tag'],['Reading order may not match','Reading order'],['Loose text box','Loose text box'],['Title is not first','Title is not first in reading order'],['Duplicate slide title','Duplicate slide title']];
+let qe={tab:'type',rows:[{slides:'',cond:QE_ISS[0][0],note:''}],file:null,paste:'',pmsg:''};
+function qeParse(t){const o=[];const seen={};String(t||'').split(/[,;]/).forEach(x=>{x=x.trim();if(!x)return;let m=x.match(/^(\d+)\s*[-–]\s*(\d+)$/);
+  if(m){let a=+m[1],b=+m[2];if(b<a){const k=a;a=b;b=k}if(b-a>400)b=a+400;for(let i=a;i<=b;i++)if(!seen[i]){seen[i]=1;o.push(i)}}
+  else if(/^\d+$/.test(x)&&!seen[+x]){seen[+x]=1;o.push(+x)}});return o}
+function qeStat(){let n=0;const sl={};qe.rows.forEach(r=>{const a=qeParse(r.slides);n+=a.length;a.forEach(i=>sl[i]=1)});return{n,slides:Object.keys(sl).length}}
+function qeShow(){const t=TOOLS[cur];const c=$('qeCard');if(!t||t.file!=='Issue_Fixer.ps1'){c.style.display='none';$('qeRes').style.display='none';return}
+  c.style.display=job?'none':'';if(!c.dataset.on||c.dataset.on!=='1'){c.dataset.on='1';qeRender()}}
+function qeTab(t){qe.tab=t;qeRender()}
+function qeRender(){const c=$('qeCard');const st=qeStat();
+  const tabs='<div class="tabs">'+[['type','Type the issues'],['paste','Paste from an email'],['xl','Use an Excel sheet']].map(x=>'<button type="button" class="'+(qe.tab===x[0]?'on':'')+'" onclick="qeTab(\''+x[0]+'\')">'+x[1]+'</button>').join('')+'</div>';
+  let body='';
+  if(qe.tab==='type'){
+    body='<div class="ql h"><span>Slide(s)</span><span>Issue</span><span>Note (optional)</span><span></span></div>'+
+      qe.rows.map((r,i)=>'<div class="ql"><input type="text" value="'+esc(r.slides)+'" placeholder="12, 15-18" oninput="qe.rows['+i+'].slides=this.value;qeFoot()"><select onchange="qe.rows['+i+'].cond=this.value">'+QE_ISS.map(o=>'<option value="'+esc(o[0])+'"'+(o[0]===r.cond?' selected':'')+'>'+esc(o[1])+'</option>').join('')+'</select><input type="text" value="'+esc(r.note)+'" oninput="qe.rows['+i+'].note=this.value"><button type="button" class="qx" title="Remove" onclick="qe.rows.splice('+i+',1);if(!qe.rows.length)qe.rows.push({slides:\'\',cond:QE_ISS[0][0],note:\'\'});qeRender()">&times;</button></div>').join('')+
+      '<button type="button" class="btn" onclick="qe.rows.push({slides:\'\',cond:QE_ISS[0][0],note:\'\'});qeRender()">+ Add a line</button>'+
+      '<div class="qf"><button type="button" class="btn" onclick="$(\'qeIn\').click()">'+(qe.file?'Deck: '+esc(qe.file.name):'Choose the deck (.pptx)')+'</button><span class="sp" id="qeSum"></span><button type="button" class="btn pri" id="qeGo" onclick="qeRun()">Fix these issues</button></div>';
+  }else if(qe.tab==='paste'){
+    body='<p style="margin:0 0 8px;color:var(--fg2)">Paste the tester\'s lines, one per line, for example: <i>Slide 14 - Text contrast may be insufficient</i>. They are added to the list on the first tab.</p><textarea id="qePaste" oninput="qe.paste=this.value">'+esc(qe.paste)+'</textarea>'+
+      '<div class="qf"><button type="button" class="btn pri" onclick="qePasteAdd()">Add these lines</button><span class="sp"></span></div>'+(qe.pmsg?'<div class="qbad">'+esc(qe.pmsg)+'</div>':'');
+  }else{
+    body='<p style="margin:0 0 10px;color:var(--fg2)">Have the pre-check or tester Excel sheet? Choose the deck and the sheet together. The sheet\'s Status, Owner and Comment columns are filled in.</p><button type="button" class="btn pri" onclick="pickFiles()">Choose the deck and the sheet</button>';
+  }
+  c.innerHTML=tabs+'<div class="qb">'+body+'</div>';qeFoot()}
+function qeFoot(){const e=$('qeSum');if(!e)return;const st=qeStat();e.textContent=st.n?(st.n+' line'+(st.n===1?'':'s')+' on '+st.slides+' slide'+(st.slides===1?'':'s')):'Type the slide numbers, for example 12, 15-18';
+  const g=$('qeGo');if(g)g.disabled=!(st.n&&qe.file)}
+function qeKind(t){t=t.toLowerCase();if(/contrast/.test(t))return QE_ISS[0][0];if(/language|regional/.test(t))return QE_ISS[1][0];if(/title.*(not|isn).*first|not first/.test(t))return QE_ISS[4][0];if(/reading order/.test(t))return QE_ISS[2][0];if(/loose|text ?box/.test(t))return QE_ISS[3][0];if(/duplicate|repeat/.test(t))return QE_ISS[5][0];return null}
+function qePasteAdd(){const bad=[];let add=0;String(qe.paste||'').split(/\r?\n/).forEach(l=>{l=l.trim();if(!l)return;
+  const m=l.match(/slides?\s*(?:no\.?|#)?\s*([0-9][0-9\s,;\-–and&]*)/i);const k=qeKind(l);
+  if(m&&k){const nums=m[1].replace(/\band\b|&/gi,',').replace(/\s*[-–]\s*/g,'-').replace(/\s+/g,',').replace(/,+/g,',').replace(/[-,]+$/,'').replace(/^[-,]+/,'');qe.rows=qe.rows.filter(r=>r.slides.trim());qe.rows.push({slides:nums,cond:k,note:''});add++}else bad.push(l)});
+  qe.pmsg=bad.length?(bad.length+' line'+(bad.length===1?' was':'s were')+' not recognised and left out: '+bad.slice(0,3).join(' | ')+(bad.length>3?' ...':'')):'';
+  if(add){qe.paste=bad.join('\n');qe.tab='type'}qeRender()}
+async function qeRun(){if(job)return;const rows=qe.rows.filter(r=>qeParse(r.slides).length);if(!qe.file||!rows.length)return;
+  const f=qe.file;dz={tool:'Issue_Fixer.ps1',items:[]};rn=null;$('qeRes').style.display='none';
+  const x={file:f,path:'',state:'looking',msg:'Looking for the original...'};dz.items.push(x);dzRender();
+  try{const r=await POSTJ('/api/locate',[{name:f.name,size:f.size,mtime:f.lastModified}]);const m=[].concat(r.files||[]).find(y=>y.name===f.name);x.state='ready';if(m&&m.path){x.path=m.path;x.msg='Found in '+folderOf(m.path)}else x.msg='Fixed copy will be saved in Documents\\S4C Output'}
+  catch(e){x.state='ready';x.msg='Fixed copy will be saved in Documents\\S4C Output'}
+  window.qeLines=rows.map(r=>({slides:r.slides,cond:r.cond,note:r.note}));dzRender();startDrop()}
+function qeResults(r){const rs=((r.progress||{}).results)||[];const box=$('qeRes');if(!rs.length){box.style.display='none';return}
+  const cls=s=>/^Fixed/.test(s)?'ok':/^False/.test(s)?'fp':'np';const lab=s=>/^Fixed/.test(s)?'Fixed':/^False/.test(s)?'Likely false positive':'Needs a person';
+  const it=dz.items.find(x=>x.outPath);window.qeReport=it?it.outPath.replace(/ Fixed\.pptx$/i,' Issue Report.xlsx'):'';
+  const c={ok:0,fp:0,np:0};rs.forEach(x=>c[cls(x.status)]++);
+  box.innerHTML='<div class="qh"><span>'+rs.length+' slide'+(rs.length===1?'':'s')+' checked: '+c.ok+' fixed, '+c.fp+' likely false positive, '+c.np+' need a person</span><span class="sp"></span>'+(window.qeReport?'<button type="button" class="btn" onclick="qeDl()">Download the report</button>':'')+'</div>'+
+   '<table><tr><th>Slide</th><th>Issue</th><th>Result</th><th>What the tool did</th></tr>'+rs.map(x=>'<tr><td>'+esc(x.slide)+'</td><td>'+esc(x.issue)+'</td><td><span class="tg '+cls(x.status)+'">'+lab(x.status)+'</span></td><td>'+esc(x.why)+'</td></tr>').join('')+'</table>';box.style.display=''}
+async function qeDl(){try{const rs=await fetch('/api/getfile?path='+encodeURIComponent(window.qeReport),{headers:{'X-S4C':TOKEN}});if(!rs.ok)throw new Error('not found');const b=await rs.blob();const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=leafOf(window.qeReport);document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500)}catch(e){toast('warn','Could not download',e.message)}}
+(function(){const i=$('qeIn');if(i)i.onchange=e=>{const f=e.target.files[0];e.target.value='';if(f&&/\.pptx$/i.test(f.name)){qe.file=f;qeRender()}}})();
 /* ---------- run ---------- */
 async function start(launch){
   if(launch&&TOOLS[cur].drop&&!job){return pickFiles()}

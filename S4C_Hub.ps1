@@ -1,5 +1,5 @@
 # S4C HUB SCRIPT - the S4C Tools window. Runs a small page on this PC only (http://localhost) and opens it
-# S4C-FILE-VERSION: 3.19
+# S4C-FILE-VERSION: 3.20
 # in the browser. From the page you pick a tool, it checks GitHub for that one tool, then opens the tool
 # in its own window exactly as before. Close this window to close S4C Tools.
 $ErrorActionPreference = 'Stop'
@@ -305,7 +305,7 @@ function Step-Job($j) {
 
 
 function Get-JobProgress($j) {
-    $p = [ordered]@{ total = [int]$j.Total; done = 0; current = ''; lookDone = 0; lookTotal = 0; serving = $false; saved = 0; flagged = 0; errors = @() }
+    $p = [ordered]@{ total = [int]$j.Total; done = 0; current = ''; lookDone = 0; lookTotal = 0; serving = $false; saved = 0; flagged = 0; errors = @(); results = @() }
     if (-not $j.Log -or -not (Test-Path -LiteralPath $j.Log)) { return $p }
     $txt = ''
     try { $fs = New-Object IO.FileStream($j.Log, 'Open', 'Read', 'ReadWrite'); $sr = New-Object IO.StreamReader($fs); $txt = $sr.ReadToEnd(); $sr.Close() } catch { return $p }
@@ -316,6 +316,7 @@ function Get-JobProgress($j) {
         elseif ($t -match '^Looking up (\d+) of (\d+)') { $p.lookDone = [int]$Matches[1]; $p.lookTotal = [int]$Matches[2] }
         elseif ($t -match '^Saved:') { $p.saved++ }
         elseif ($t -match 'The review page is open at') { $p.serving = $true }
+        elseif ($t -match '^Result:\s*([^|]*)\|([^|]*)\|([^|]*)\|(.*)$') { if ($p.results.Count -lt 800) { $p.results += , @{ slide = $Matches[1]; issue = $Matches[2]; status = $Matches[3]; why = $Matches[4] } } }
         elseif ($t -match '^Integrity flagged:\s*(\d+)') { $p.flagged += [int]$Matches[1] }
         if ($t -match 'FAILED' -and $t.Length -lt 400) { $errs.Add($t) }
     }
@@ -682,8 +683,15 @@ while ($listener.IsListening -and -not $quit) {
                 }
                 if ($f -eq 'Issue_Fixer.ps1') {
                     $pp = @($ok | Where-Object { $_.ToLowerInvariant().EndsWith('.pptx') }); $xx = @($ok | Where-Object { $_.ToLowerInvariant().EndsWith('.xlsx') })
-                    if ($pp.Count -eq 0 -or $xx.Count -eq 0) { Send $res 400 'text/plain' 'Issues Fix needs the deck (.pptx) and the issue sheet (.xlsx)' $null; break }
-                    $envs['IF_PPTX'] = $pp[0]; $envs['IF_XLSX'] = $xx[0]; $jobFiles = @($pp[0])
+                    $ln = @($b.lines | Where-Object { $_ -and $_.cond -and $_.slides })
+                    if ($pp.Count -eq 0 -or ($xx.Count -eq 0 -and $ln.Count -eq 0)) { Send $res 400 'text/plain' 'Issues Fix needs the deck (.pptx) and the issue sheet (.xlsx), or the issues typed in' $null; break }
+                    $envs['IF_PPTX'] = $pp[0]; $jobFiles = @($pp[0])
+                    if ($xx.Count -gt 0) { $envs['IF_XLSX'] = $xx[0] }
+                    else {
+                        $lf = Join-Path ([IO.Path]::GetTempPath()) ('s4c_issue_lines_' + [guid]::NewGuid().ToString('N') + '.json')
+                        [IO.File]::WriteAllText($lf, (ConvertTo-Json -InputObject @($ln | ForEach-Object { @{ slides = [string]$_.slides; cond = [string]$_.cond; note = [string]$_.note } }) -Depth 4), (New-Object Text.UTF8Encoding($false)))
+                        $envs['IF_LINES'] = $lf
+                    }
                 }
                 $id = Start-Job2 $f $true $jobFiles $envs $(if ($f -eq 'AltText_Tool.ps1' -or $f -eq 'Issue_Fixer.ps1') { 1 } else { $jobFiles.Count })
                 Send $res 200 'application/json' (ToJson @{ id = $id }) $null
