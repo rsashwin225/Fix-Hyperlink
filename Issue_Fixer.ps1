@@ -3,7 +3,7 @@
 # Status / Owner / Comment columns. The text and objects of the deck are NEVER changed or added to.
 # Quick entry: instead of an issue sheet, the slide numbers and issue types can be typed in the hub page (env IF_LINES = a json file), and a new report is written.
 # S4C ISSUE FIXER SCRIPT
-$IF_VERSION = '1.7'   # shown at the start of the window; the updater compares this number with GitHub
+$IF_VERSION = '1.8'   # shown at the start of the window; the updater compares this number with GitHub
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -87,6 +87,42 @@ function Get-Darker([string]$hex, [string]$bg, [double]$target) {
     $c = Hex-Rgb $hex; $hsl = Rgb-Hsl $c[0] $c[1] $c[2]; $l = $hsl[2]; $cur = $hex
     while ((Get-Ratio $cur $bg) -lt $target -and $l -gt 0.02) { $l -= 0.005; $cur = Hsl-Hex $hsl[0] $hsl[1] $l }
     return $cur
+}
+
+function Write-QuickReport($findings, $res, [string]$src, [string]$outFile, [string]$outXlsx, [string]$locHead) {
+    # typed issues: there is no sheet to copy, so a small new report is written (one row per slide)
+    function X([string]$t) { return [Security.SecurityElement]::Escape($t) }
+    function Cl([string]$ref, [string]$t, [int]$st) { return '<c r="' + $ref + '" t="inlineStr"' + $(if ($st) { ' s="1"' } else { '' }) + '><is><t xml:space="preserve">' + (X $t) + '</t></is></c>' }
+    $rows = New-Object System.Text.StringBuilder
+    $heads = @($locHead, 'Issue', 'Note', 'Status', 'Owner', 'Comment'); $cols = @('A', 'B', 'C', 'D', 'E', 'F')
+    [void]$rows.Append('<row r="1">'); for ($i = 0; $i -lt 6; $i++) { [void]$rows.Append((Cl ($cols[$i] + '1') $heads[$i] 1)) }; [void]$rows.Append('</row>')
+    $rn2 = 2
+    foreach ($f in $findings) {
+        $vals = @(($f.Loc -replace '(?i)^slide\s+', ''), $f.Cond, $f.Note, $res[$f.Row].Status, 'S4C Issue Fixer', $res[$f.Row].Why)
+        [void]$rows.Append('<row r="' + $rn2 + '">'); for ($i = 0; $i -lt 6; $i++) { [void]$rows.Append((Cl ($cols[$i] + $rn2) ([string]$vals[$i]) 0)) }; [void]$rows.Append('</row>'); $rn2++
+    }
+    $cnt = @{}; foreach ($f in $findings) { $s0 = $res[$f.Row].Status; if ($cnt.ContainsKey($s0)) { $cnt[$s0]++ } else { $cnt[$s0] = 1 } }
+    $rows2 = New-Object System.Text.StringBuilder; $r3 = 1
+    $sum = @(@('Issue Fixer (S4C)', ('Version ' + $IF_VERSION + ', ' + (Get-Date).ToString('yyyy-MM-dd HH:mm', $ci))), @('File', [IO.Path]::GetFileName($src)), @('Entered by', 'typed in the S4C Tools page'), @('Findings checked', [string]$findings.Count))
+    foreach ($k in ($cnt.Keys | Sort-Object)) { $sum += , @($k, [string]$cnt[$k]) }
+    $sum += , @('Fixed copy', [IO.Path]::GetFileName($outFile))
+    foreach ($ln in $sum) { [void]$rows2.Append('<row r="' + $r3 + '">' + (Cl ('A' + $r3) $ln[0] 1) + (Cl ('B' + $r3) $ln[1] 0) + '</row>'); $r3++ }
+    $ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+    $hd = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' + "`r`n"
+    $sh1 = $hd + '<worksheet ' + $ns + '><cols><col min="1" max="1" width="9" customWidth="1"/><col min="2" max="2" width="34" customWidth="1"/><col min="3" max="3" width="28" customWidth="1"/><col min="4" max="4" width="30" customWidth="1"/><col min="5" max="5" width="18" customWidth="1"/><col min="6" max="6" width="90" customWidth="1"/></cols><sheetData>' + $rows.ToString() + '</sheetData></worksheet>'
+    $sh2 = $hd + '<worksheet ' + $ns + '><cols><col min="1" max="1" width="30" customWidth="1"/><col min="2" max="2" width="60" customWidth="1"/></cols><sheetData>' + $rows2.ToString() + '</sheetData></worksheet>'
+    if (Test-Path -LiteralPath $outXlsx) { Remove-Item -LiteralPath $outXlsx -Force }
+    $oz = [IO.Compression.ZipFile]::Open($outXlsx, 'Create')
+    try {
+        function Write-Entry($zip, [string]$name, [string]$text) { $e = $zip.CreateEntry($name); $st = $e.Open(); try { $bytes = $utf8.GetBytes($text); $st.Write($bytes, 0, $bytes.Length) } finally { $st.Close() } }
+        Write-Entry $oz '[Content_Types].xml' ($hd + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>')
+        Write-Entry $oz '_rels/.rels' ($hd + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>')
+        Write-Entry $oz 'xl/workbook.xml' ($hd + '<workbook ' + $ns + ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Findings" sheetId="1" r:id="rId1"/><sheet name="Notice" sheetId="2" r:id="rId2"/></sheets></workbook>')
+        Write-Entry $oz 'xl/_rels/workbook.xml.rels' ($hd + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>')
+        Write-Entry $oz 'xl/styles.xml' ($hd + '<styleSheet ' + $ns + '><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs></styleSheet>')
+        Write-Entry $oz 'xl/worksheets/sheet1.xml' $sh1
+        Write-Entry $oz 'xl/worksheets/sheet2.xml' $sh2
+    } finally { $oz.Dispose() }
 }
 
 function Fix-Issues {
@@ -792,39 +828,7 @@ try {
     }
 } finally { $oz.Dispose() }
 } else {
-    # typed issues: there is no sheet to copy, so a small new report is written (one row per slide)
-    function X([string]$t) { return [Security.SecurityElement]::Escape($t) }
-    function Cl([string]$ref, [string]$t, [int]$st) { return '<c r="' + $ref + '" t="inlineStr"' + $(if ($st) { ' s="1"' } else { '' }) + '><is><t xml:space="preserve">' + (X $t) + '</t></is></c>' }
-    $rows = New-Object System.Text.StringBuilder
-    $heads = @('Slide', 'Issue', 'Note', 'Status', 'Owner', 'Comment'); $cols = @('A', 'B', 'C', 'D', 'E', 'F')
-    [void]$rows.Append('<row r="1">'); for ($i = 0; $i -lt 6; $i++) { [void]$rows.Append((Cl ($cols[$i] + '1') $heads[$i] 1)) }; [void]$rows.Append('</row>')
-    $rn2 = 2
-    foreach ($f in $findings) {
-        $vals = @(($f.Loc -replace '(?i)^slide\s+', ''), $f.Cond, $f.Note, $res[$f.Row].Status, 'S4C Issue Fixer', $res[$f.Row].Why)
-        [void]$rows.Append('<row r="' + $rn2 + '">'); for ($i = 0; $i -lt 6; $i++) { [void]$rows.Append((Cl ($cols[$i] + $rn2) ([string]$vals[$i]) 0)) }; [void]$rows.Append('</row>'); $rn2++
-    }
-    $cnt = @{}; foreach ($f in $findings) { $s0 = $res[$f.Row].Status; if ($cnt.ContainsKey($s0)) { $cnt[$s0]++ } else { $cnt[$s0] = 1 } }
-    $rows2 = New-Object System.Text.StringBuilder; $r3 = 1
-    $sum = @(@('Issue Fixer (S4C)', ('Version ' + $IF_VERSION + ', ' + (Get-Date).ToString('yyyy-MM-dd HH:mm', $ci))), @('Deck', [IO.Path]::GetFileName($src)), @('Entered by', 'typed in the S4C Tools page'), @('Slide findings checked', [string]$findings.Count))
-    foreach ($k in ($cnt.Keys | Sort-Object)) { $sum += , @($k, [string]$cnt[$k]) }
-    $sum += , @('Fixed copy of the deck', [IO.Path]::GetFileName($outPptx))
-    foreach ($ln in $sum) { [void]$rows2.Append('<row r="' + $r3 + '">' + (Cl ('A' + $r3) $ln[0] 1) + (Cl ('B' + $r3) $ln[1] 0) + '</row>'); $r3++ }
-    $ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
-    $hd = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' + "`r`n"
-    $sh1 = $hd + '<worksheet ' + $ns + '><cols><col min="1" max="1" width="9" customWidth="1"/><col min="2" max="2" width="34" customWidth="1"/><col min="3" max="3" width="28" customWidth="1"/><col min="4" max="4" width="30" customWidth="1"/><col min="5" max="5" width="18" customWidth="1"/><col min="6" max="6" width="90" customWidth="1"/></cols><sheetData>' + $rows.ToString() + '</sheetData></worksheet>'
-    $sh2 = $hd + '<worksheet ' + $ns + '><cols><col min="1" max="1" width="30" customWidth="1"/><col min="2" max="2" width="60" customWidth="1"/></cols><sheetData>' + $rows2.ToString() + '</sheetData></worksheet>'
-    if (Test-Path -LiteralPath $outXlsx) { Remove-Item -LiteralPath $outXlsx -Force }
-    $oz = [IO.Compression.ZipFile]::Open($outXlsx, 'Create')
-    try {
-        function Write-Entry($zip, [string]$name, [string]$text) { $e = $zip.CreateEntry($name); $st = $e.Open(); try { $bytes = $utf8.GetBytes($text); $st.Write($bytes, 0, $bytes.Length) } finally { $st.Close() } }
-        Write-Entry $oz '[Content_Types].xml' ($hd + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>')
-        Write-Entry $oz '_rels/.rels' ($hd + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>')
-        Write-Entry $oz 'xl/workbook.xml' ($hd + '<workbook ' + $ns + ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Findings" sheetId="1" r:id="rId1"/><sheet name="Notice" sheetId="2" r:id="rId2"/></sheets></workbook>')
-        Write-Entry $oz 'xl/_rels/workbook.xml.rels' ($hd + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>')
-        Write-Entry $oz 'xl/styles.xml' ($hd + '<styleSheet ' + $ns + '><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs></styleSheet>')
-        Write-Entry $oz 'xl/worksheets/sheet1.xml' $sh1
-        Write-Entry $oz 'xl/worksheets/sheet2.xml' $sh2
-    } finally { $oz.Dispose() }
+    Write-QuickReport $findings $res $src $outPptx $outXlsx 'Slide'
 }
 
 Add-WorkLog 'Issue Fixer' $src $outPptx
@@ -835,11 +839,166 @@ Write-Host ('Saved: ' + $outPptx)
 Write-Host ('Saved: ' + $outXlsx)
 }
 
+
+# ---------------------------------------------------------------- Word files (typed issues only): repeat header row, header row marked, heading levels, language tag, document title
+function Fix-WordIssues {
+param([string]$DocPath, [string]$LinesPath)
+$src = (Resolve-Path -LiteralPath $DocPath).Path
+$dir = Split-Path -Parent $src; $base = [IO.Path]::GetFileNameWithoutExtension($src)
+$outDocx = Join-Path $dir ($base + ' Fixed.docx'); $outXlsx = Join-Path $dir ($base + ' Issue Report.xlsx')
+Write-Host ('Fixing: ' + [IO.Path]::GetFileName($src))
+if (-not $LinesPath -or -not (Test-Path -LiteralPath $LinesPath)) { throw 'Word files need the issues typed in the S4C Tools page.' }
+$lj = @((([IO.File]::ReadAllText($LinesPath, $utf8)) | ConvertFrom-Json))
+$tableConds = @('repeat header row', 'table has no header row marked')
+$findings = New-Object System.Collections.Generic.List[object]; $rowNo = 2
+foreach ($ln in $lj) {
+    $cond = ([string]$ln.cond).Trim(); if (-not $cond) { continue }
+    if ($tableConds -contains $cond.ToLowerInvariant()) {
+        $nums = @(); $seen = @{}
+        foreach ($t0 in ([string]$ln.slides -split '[,;]')) {
+            $tk = ($t0 -replace '(?i)tables?|pages?|#', '').Trim(); if (-not $tk) { continue }
+            $mr = [regex]::Match($tk, '^(\d+)\s*[-\u2013]\s*(\d+)$')
+            if ($mr.Success) { $a1 = [int]$mr.Groups[1].Value; $b1 = [int]$mr.Groups[2].Value; if ($b1 -lt $a1) { $x0 = $a1; $a1 = $b1; $b1 = $x0 }; if ($b1 - $a1 -gt 400) { $b1 = $a1 + 400 }; foreach ($k in $a1..$b1) { if (-not $seen[$k]) { $seen[$k] = $true; $nums += $k } } }
+            elseif ($tk -match '^\d+$') { $k = [int]$tk; if (-not $seen[$k]) { $seen[$k] = $true; $nums += $k } }
+        }
+        if ($nums.Count -eq 0) { $findings.Add(@{ Row = $rowNo; Loc = 'All tables'; Tbl = 0; Rule = ''; Cond = $cond; Mean = ''; Id = ''; Quick = $true; Note = [string]$ln.note }); $rowNo++ }
+        else { foreach ($k in $nums) { $findings.Add(@{ Row = $rowNo; Loc = ('Table ' + $k); Tbl = $k; Rule = ''; Cond = $cond; Mean = ''; Id = ''; Quick = $true; Note = [string]$ln.note }); $rowNo++ } }
+    } else {
+        $findings.Add(@{ Row = $rowNo; Loc = 'Whole document'; Tbl = 0; Rule = ''; Cond = $cond; Mean = ''; Id = ''; Quick = $true; Note = [string]$ln.note }); $rowNo++
+    }
+}
+if ($findings.Count -eq 0) { throw 'No issues were typed in.' }
+Write-Host ('Looking up ' + $findings.Count + ' of ' + $findings.Count + ' findings')
+Copy-Item -LiteralPath $src -Destination $outDocx -Force
+$zip = [IO.Compression.ZipFile]::Open($outDocx, 'Update')
+$res = @{}
+try {
+    $nsW = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+    $doc = New-Xml (Read-Entry $zip 'word/document.xml'); $dn = New-Object Xml.XmlNamespaceManager($doc.NameTable); $dn.AddNamespace('w', $nsW)
+    $dirty = @{}; $docs = @{ 'word/document.xml' = $doc }
+    $styles = $null; $sx = Read-Entry $zip 'word/styles.xml'; if ($sx) { $styles = New-Xml $sx }
+    $sn = $null; if ($styles) { $sn = New-Object Xml.XmlNamespaceManager($styles.NameTable); $sn.AddNamespace('w', $nsW) }
+    $tbls = @($doc.SelectNodes('//w:tbl[not(ancestor::w:tbl)]', $dn))
+    function W([string]$n) { return $nsW }
+    function Set-Header($tbl) {
+        $tr = $tbl.SelectSingleNode('w:tr', $dn); if (-not $tr) { return 'none' }
+        $pr = $tr.SelectSingleNode('w:trPr', $dn)
+        if ($pr) { $h = $pr.SelectSingleNode('w:tblHeader', $dn); if ($h) { $v = $h.GetAttribute('val', $nsW); if ($v -ne '0' -and $v -ne 'false') { return 'already' } else { $h.RemoveAttribute('val', $nsW); $dirty['word/document.xml'] = $true; return 'set' } } }
+        else {
+            $pr = $doc.CreateElement('w', 'trPr', $nsW); $ex = $tr.SelectSingleNode('w:tblPrEx', $dn)
+            if ($ex) { [void]$tr.InsertAfter($pr, $ex) } elseif ($tr.FirstChild) { [void]$tr.InsertBefore($pr, $tr.FirstChild) } else { [void]$tr.AppendChild($pr) }
+        }
+        [void]$pr.AppendChild($doc.CreateElement('w', 'tblHeader', $nsW)); $dirty['word/document.xml'] = $true; return 'set'
+    }
+    $cache = @{}
+    foreach ($f in $findings) {
+        $status = 'Not fixed - needs a person'; $why = 'This tool has no automatic check for this kind of finding yet.'
+        try {
+            $c = $f.Cond.ToLowerInvariant()
+            if ($tableConds -contains $c) {
+                $targets = @(); if ($f.Tbl -eq 0) { $targets = @(1..$tbls.Count) } elseif ($f.Tbl -le $tbls.Count) { $targets = @($f.Tbl) }
+                if ($tbls.Count -eq 0) { $why = 'The document has no tables.' }
+                elseif ($targets.Count -eq 0) { $why = 'Table ' + $f.Tbl + ' was not found (the document has ' + $tbls.Count + ' tables).' }
+                else {
+                    $set = 0; $al = 0; $one = 0
+                    foreach ($ti in $targets) { $tb = $tbls[$ti - 1]; if (@($tb.SelectNodes('w:tr', $dn)).Count -lt 2) { $one++; continue }; $r = Set-Header $tb; if ($r -eq 'set') { $set++ } elseif ($r -eq 'already') { $al++ } }
+                    if ($set) { $status = 'Fixed'; $why = 'Marked the first row as the header row (Repeat as header row) in ' + $set + ' table(s).'; if ($al) { $why += ' ' + $al + ' already had it.' }; if ($one) { $why += ' ' + $one + ' one-row table(s) were left for a person.' }; $why += ' Text and layout are unchanged.' }
+                    elseif ($al) { $status = 'False positive (likely)'; $why = 'The first row is already marked as the header row. Nothing changed.' }
+                    else { $why = 'The table has only one row, so a header row cannot be marked. A person should check it.' }
+                }
+            }
+            elseif ($c -eq 'heading level skipped') {
+                if (-not $cache.ContainsKey('head')) {
+                    $lvl = @{}; $idOf = @{}
+                    if ($styles) { foreach ($st in @($styles.SelectNodes('//w:style[@w:type="paragraph"]', $sn))) { $nm = $st.SelectSingleNode('w:name', $sn); if ($nm) { $mm = [regex]::Match($nm.GetAttribute('val', $nsW), '(?i)^heading\s*(\d)$'); if ($mm.Success) { $lvl[$st.GetAttribute('styleId', $nsW)] = [int]$mm.Groups[1].Value; $idOf[[int]$mm.Groups[1].Value] = $st.GetAttribute('styleId', $nsW) } } } }
+                    $stack = New-Object System.Collections.Generic.List[object]; $changed = 0; $missing = 0
+                    foreach ($pa in @($doc.SelectNodes('//w:p', $dn))) {
+                        $ps = $pa.SelectSingleNode('w:pPr/w:pStyle', $dn); if (-not $ps) { continue }
+                        $sid = $ps.GetAttribute('val', $nsW); if (-not $lvl.ContainsKey($sid)) { continue }
+                        $L = $lvl[$sid]
+                        while ($stack.Count -gt 0 -and $stack[$stack.Count - 1][0] -ge $L) { $stack.RemoveAt($stack.Count - 1) }
+                        $new = $L; if ($stack.Count -gt 0) { $new = [math]::Min($L, $stack[$stack.Count - 1][1] + 1) }
+                        $stack.Add(@($L, $new))
+                        if ($new -ne $L) { if ($idOf.ContainsKey($new)) { [void]$ps.SetAttribute('val', $nsW, $idOf[$new]); $changed++ } else { $missing++ } }
+                    }
+                    if ($changed) { $dirty['word/document.xml'] = $true }
+                    $cache['head'] = @{ Changed = $changed; Missing = $missing }
+                }
+                $h = $cache['head']
+                if ($h.Changed) { $status = 'Fixed'; $why = 'Moved ' + $h.Changed + ' heading(s) up one level at a time so no level is skipped (for example Heading 1 then Heading 3 became Heading 1 then Heading 2). Text is unchanged; the headings may look different.'; if ($h.Missing) { $why += ' ' + $h.Missing + ' could not be changed because the style is missing.' } }
+                elseif ($h.Missing) { $why = 'A heading level is skipped but the document has no style for the level that is needed. A person should fix it.' }
+                else { $status = 'False positive (likely)'; $why = 'No heading level is skipped in the document. Nothing changed.' }
+            }
+            elseif ($c -eq 'different language tag') {
+                if (-not $cache.ContainsKey('lang')) {
+                    $def = $null
+                    if ($styles) { $dl = $styles.SelectSingleNode('//w:docDefaults/w:rPrDefault/w:rPr/w:lang', $sn); if ($dl) { $def = $dl.GetAttribute('val', $nsW) } }
+                    $parts = @('word/document.xml'); foreach ($e in $zip.Entries) { if ($e.FullName -match '^word/(header\d*|footer\d*|footnotes|endnotes)\.xml$') { $parts += $e.FullName } }
+                    $cnt = @{}
+                    foreach ($pt in $parts) { if (-not $docs.ContainsKey($pt)) { $docs[$pt] = New-Xml (Read-Entry $zip $pt) }; $pn = New-Object Xml.XmlNamespaceManager($docs[$pt].NameTable); $pn.AddNamespace('w', $nsW); foreach ($lg in @($docs[$pt].SelectNodes('//w:rPr/w:lang[@w:val]', $pn))) { $v = $lg.GetAttribute('val', $nsW); if ($cnt.ContainsKey($v)) { $cnt[$v]++ } else { $cnt[$v] = 1 } } }
+                    if (-not $def) { foreach ($k in $cnt.Keys) { if (-not $def -or $cnt[$k] -gt $cnt[$def]) { $def = $k } } }
+                    $fixedN = 0; $other = 0
+                    if ($def) {
+                        $pre = ($def -split '-')[0]
+                        foreach ($pt in $parts) { $pn = New-Object Xml.XmlNamespaceManager($docs[$pt].NameTable); $pn.AddNamespace('w', $nsW)
+                            foreach ($lg in @($docs[$pt].SelectNodes('//w:rPr/w:lang[@w:val]', $pn))) { $v = $lg.GetAttribute('val', $nsW); if ($v -ieq $def) { continue }; if (($v -split '-')[0] -ieq $pre) { [void]$lg.SetAttribute('val', $nsW, $def); $fixedN++; $dirty[$pt] = $true } else { $other++ } } }
+                    }
+                    $cache['lang'] = @{ Def = $def; Fixed = $fixedN; Other = $other }
+                }
+                $l = $cache['lang']
+                if (-not $l.Def) { $why = 'No language tag was found in the document to compare with.' }
+                elseif ($l.Fixed) { $status = 'Fixed'; $why = 'Set ' + $l.Fixed + ' text run(s) to ' + $l.Def + ' (the document language). Only the language tag changed, no text.'; if ($l.Other) { $why += ' ' + $l.Other + ' run(s) in a different language were left alone.' } }
+                elseif ($l.Other) { $why = 'The document has text tagged in a different language (not a regional variant of ' + $l.Def + '). It was left alone because it may be intended.' }
+                else { $status = 'False positive (likely)'; $why = 'Every text run already uses ' + $l.Def + ', the language of the document. Nothing changed.' }
+            }
+            elseif ($c -eq 'document title not set') {
+                $cp = Read-Entry $zip 'docProps/core.xml'
+                if (-not $cp) { $why = 'The file has no document properties part, so a title could not be added.' }
+                else {
+                    $mt = [regex]::Match($cp, '<dc:title>([^<]*)</dc:title>')
+                    if ($mt.Success -and $mt.Groups[1].Value.Trim()) { $status = 'False positive (likely)'; $why = 'The document title is already set (' + $mt.Groups[1].Value.Trim() + '). Nothing changed.' }
+                    else {
+                        $ttl = $null
+                        foreach ($pa in @($doc.SelectNodes('//w:p', $dn))) { $ps = $pa.SelectSingleNode('w:pPr/w:pStyle', $dn); if ($ps -and $ps.GetAttribute('val', $nsW) -match '(?i)^(title|heading ?1)$') { $tx = (@($pa.SelectNodes('.//w:t', $dn)) | ForEach-Object { $_.InnerText }) -join ''; if ($tx.Trim()) { $ttl = $tx.Trim(); break } } }
+                        $from = 'the first title or heading'; if (-not $ttl) { $ttl = $base; $from = 'the file name' }
+                        $esc = [Security.SecurityElement]::Escape($ttl)
+                        if ($mt.Success) { $cp2 = $cp.Replace($mt.Value, '<dc:title>' + $esc + '</dc:title>') } elseif ($cp -match '<dc:title\s*/>') { $cp2 = [regex]::Replace($cp, '<dc:title\s*/>', '<dc:title>' + $esc.Replace('$', '$$') + '</dc:title>') } else { $cp2 = $cp.Replace('</cp:coreProperties>', '<dc:title>' + $esc + '</dc:title></cp:coreProperties>') }
+                        if ($cp2 -eq $cp) { $why = 'The document properties could not be updated.' }
+                        else { $cache['core'] = $cp2; $status = 'Fixed'; $why = 'Set the document title to "' + $ttl + '" (taken from ' + $from + '). Only the file properties changed, not the pages.' }
+                    }
+                }
+            }
+        } catch { $status = 'Not fixed - needs a person'; $why = 'The tool could not process this finding: ' + $_.Exception.Message }
+        $res[$f.Row] = @{ Status = $status; Why = $why }
+    }
+    # the content guard: no text may have changed
+    foreach ($pt in @($dirty.Keys)) {
+        $before = New-Xml (Read-Entry $zip $pt); $pn = New-Object Xml.XmlNamespaceManager($before.NameTable); $pn.AddNamespace('w', $nsW)
+        $b1 = ((@($before.SelectNodes('//w:t', $pn)) | ForEach-Object { $_.InnerText }) -join "`n"); $a1 = ((@($docs[$pt].SelectNodes('//w:t', $pn)) | ForEach-Object { $_.InnerText }) -join "`n")
+        if ($b1 -ne $a1) { throw ('Stopped: the text in ' + $pt + ' would have changed. Nothing was saved.') }
+    }
+    foreach ($pt in @($dirty.Keys)) { Write-Entry $zip $pt (Save-Xml $docs[$pt]) }
+    if ($cache.ContainsKey('core')) { Write-Entry $zip 'docProps/core.xml' $cache['core'] }
+} catch {
+    try { $zip.Dispose() } catch {}
+    Remove-Item -LiteralPath $outDocx -Force -ErrorAction SilentlyContinue
+    throw
+}
+$zip.Dispose()
+Write-QuickReport $findings $res $src $outDocx $outXlsx 'Where'
+Add-WorkLog 'Issue Fixer' $src $outDocx
+$sum = @{}; foreach ($f in $findings) { $s0 = $res[$f.Row].Status; if ($sum.ContainsKey($s0)) { $sum[$s0]++ } else { $sum[$s0] = 1 } }
+foreach ($k in ($sum.Keys | Sort-Object)) { Write-Host ('  ' + $k + ': ' + $sum[$k]) }
+Write-Host ('Saved: ' + $outDocx)
+Write-Host ('Saved: ' + $outXlsx)
+foreach ($f in $findings) { Write-Host ('Result: ' + $f.Loc + '|' + ($f.Cond -replace '\|', '/') + '|' + $res[$f.Row].Status + '|' + (([string]$res[$f.Row].Why) -replace '\|', '/')) }
+}
+
 # ---------------------------------------------------------------- start
 Write-Host ('Issue Fixer ' + $IF_VERSION) -ForegroundColor Cyan
 $p = $env:IF_PPTX; $x = $env:IF_XLSX; $lnp = $env:IF_LINES
 if (-not $p) { $p = (Read-Host 'Path of the PowerPoint file (.pptx)').Trim('"') }
-if (-not $x -and -not $lnp) { $x = (Read-Host 'Path of the issue sheet (.xlsx)').Trim('"') }
-try { Fix-Issues -PptxPath $p -XlsxPath $x -LinesPath $lnp }
+if (-not $x -and -not $lnp -and $p -notmatch '(?i)\.docx$') { $x = (Read-Host 'Path of the issue sheet (.xlsx)').Trim('"') }
+try { if ($p -match '(?i)\.docx$') { Fix-WordIssues -DocPath $p -LinesPath $lnp } else { Fix-Issues -PptxPath $p -XlsxPath $x -LinesPath $lnp } }
 catch { Write-Host ('FAILED: ' + $_.Exception.Message) -ForegroundColor Red }
 if (-not $env:S4C_AUTO) { [void](Read-Host 'Finished. Press Enter to close this window') }

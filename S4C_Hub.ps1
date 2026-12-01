@@ -1,5 +1,5 @@
 # S4C HUB SCRIPT - the S4C Tools window. Runs a small page on this PC only (http://localhost) and opens it
-# S4C-FILE-VERSION: 3.20
+# S4C-FILE-VERSION: 3.22
 # in the browser. From the page you pick a tool, it checks GitHub for that one tool, then opens the tool
 # in its own window exactly as before. Close this window to close S4C Tools.
 $ErrorActionPreference = 'Stop'
@@ -305,7 +305,7 @@ function Step-Job($j) {
 
 
 function Get-JobProgress($j) {
-    $p = [ordered]@{ total = [int]$j.Total; done = 0; current = ''; lookDone = 0; lookTotal = 0; serving = $false; saved = 0; flagged = 0; errors = @(); results = @() }
+    $p = [ordered]@{ total = [int]$j.Total; done = 0; current = ''; lookDone = 0; lookTotal = 0; serving = $false; saved = 0; flagged = 0; errors = @(); results = @(); integrity = ''; integrityReport = '' }
     if (-not $j.Log -or -not (Test-Path -LiteralPath $j.Log)) { return $p }
     $txt = ''
     try { $fs = New-Object IO.FileStream($j.Log, 'Open', 'Read', 'ReadWrite'); $sr = New-Object IO.StreamReader($fs); $txt = $sr.ReadToEnd(); $sr.Close() } catch { return $p }
@@ -317,6 +317,8 @@ function Get-JobProgress($j) {
         elseif ($t -match '^Saved:') { $p.saved++ }
         elseif ($t -match 'The review page is open at') { $p.serving = $true }
         elseif ($t -match '^Result:\s*([^|]*)\|([^|]*)\|([^|]*)\|(.*)$') { if ($p.results.Count -lt 800) { $p.results += , @{ slide = $Matches[1]; issue = $Matches[2]; status = $Matches[3]; why = $Matches[4] } } }
+        elseif ($t -match '^Integrity:\s*(.+)$') { $p.integrity = $Matches[1] }
+        elseif ($t -match '^Integrity report:\s*(.+)$') { $p.integrityReport = $Matches[1].Trim() }
         elseif ($t -match '^Integrity flagged:\s*(\d+)') { $p.flagged += [int]$Matches[1] }
         if ($t -match 'FAILED' -and $t.Length -lt 400) { $errs.Add($t) }
     }
@@ -332,6 +334,40 @@ function Get-JobProgress($j) {
     } catch {}
     $p.errors = @($errs.ToArray())
     return $p
+}
+
+# reads the sheets of a finished report (.xlsx) so the page can show it
+function Read-XlsxRows([string]$path) {
+    $out = [ordered]@{}
+    $zip = [IO.Compression.ZipFile]::OpenRead($path)
+    try {
+        $rd = { param($n) $e = $zip.GetEntry($n); if (-not $e) { return $null }; $sr = New-Object IO.StreamReader($e.Open(), [Text.Encoding]::UTF8); try { return $sr.ReadToEnd() } finally { $sr.Close() } }
+        $shared = @(); $ss = & $rd 'xl/sharedStrings.xml'; if ($ss) { foreach ($si in ([xml]$ss).GetElementsByTagName('si')) { $shared += $si.InnerText } }
+        $wb = & $rd 'xl/workbook.xml'; $rels = & $rd 'xl/_rels/workbook.xml.rels'; $tg = @{}
+        foreach ($m in [regex]::Matches($rels, '<Relationship\s[^>]*?>')) { $i = [regex]::Match($m.Value, '\sId="([^"]+)"').Groups[1].Value; $t = [regex]::Match($m.Value, 'Target="([^"]+)"').Groups[1].Value; if ($i) { $tg[$i] = $t } }
+        foreach ($m in [regex]::Matches($wb, '<sheet\s[^>]*?>')) {
+            $nm = [regex]::Match($m.Value, '\sname="([^"]+)"').Groups[1].Value; $rid = [regex]::Match($m.Value, 'r:id="([^"]+)"').Groups[1].Value
+            $x = & $rd ('xl/' + ($tg[$rid] -replace '^/?(xl/)?', '')); if (-not $x) { continue }
+            $xd = New-Object Xml.XmlDocument; $xd.LoadXml($x); $ns = New-Object Xml.XmlNamespaceManager($xd.NameTable); $ns.AddNamespace('m', 'http://schemas.openxmlformats.org/spreadsheetml/2006/main')
+            $rows = New-Object System.Collections.Generic.List[object]
+            foreach ($r in $xd.SelectNodes('//m:sheetData/m:row', $ns)) {
+                if ($rows.Count -ge 300) { break }
+                $cells = @{}; $mx = 0
+                foreach ($c in $r.SelectNodes('m:c', $ns)) {
+                    $col = 0; foreach ($ch in ([regex]::Match($c.GetAttribute('r'), '^[A-Z]+').Value).ToCharArray()) { $col = $col * 26 + ([int][char]$ch - 64) }
+                    $v = ''
+                    if ($c.GetAttribute('t') -eq 's') { $vn = $c.SelectSingleNode('m:v', $ns); if ($vn) { $v = $shared[[int]$vn.InnerText] } }
+                    elseif ($c.SelectSingleNode('m:is', $ns)) { $v = $c.SelectSingleNode('m:is', $ns).InnerText }
+                    elseif ($c.SelectSingleNode('m:v', $ns)) { $v = $c.SelectSingleNode('m:v', $ns).InnerText }
+                    $cells[$col] = [string]$v; if ($col -gt $mx) { $mx = $col }
+                }
+                $arr = @(); for ($k = 1; $k -le $mx; $k++) { $arr += [string]$cells[$k] }
+                $rows.Add($arr)
+            }
+            $out[$nm] = @($rows.ToArray())
+        }
+    } finally { $zip.Dispose() }
+    return $out
 }
 
 # ---------------------------------------------------------------- the page server
@@ -480,7 +516,7 @@ $PICK_FILTERS = @{
     'SLID_Macro.ps1'   = 'PowerPoint presentations (*.pptx)|*.pptx'
     'IMBK_Macro.ps1'   = 'PowerPoint presentations (*.pptx)|*.pptx'
     'AltText_Tool.ps1' = 'Deck or Word file and Excel (*.pptx;*.docx;*.xlsx;*.csv)|*.pptx;*.docx;*.xlsx;*.csv'
-    'Issue_Fixer.ps1' = 'Deck and issue sheet (*.pptx;*.xlsx)|*.pptx;*.xlsx'
+    'Issue_Fixer.ps1' = 'PowerPoint or Word file (*.pptx;*.docx;*.xlsx)|*.pptx;*.docx;*.xlsx'
     'Link_Fixer.ps1'   = 'Word and PowerPoint files (*.docx;*.pptx)|*.docx;*.pptx'
 }
 
@@ -669,7 +705,7 @@ while ($listener.IsListening -and -not $quit) {
             '/api/runfiles' {
                 $b = (Read-Body $req) | ConvertFrom-Json
                 $f = [string]$b.tool
-                $allow = @{ 'Word_Fixer.ps1' = @('.docx'); 'SLID_Macro.ps1' = @('.pptx'); 'IMBK_Macro.ps1' = @('.pptx'); 'AltText_Tool.ps1' = @('.pptx', '.docx', '.xlsx', '.csv'); 'Link_Fixer.ps1' = @('.docx', '.pptx'); 'Issue_Fixer.ps1' = @('.pptx', '.xlsx') }
+                $allow = @{ 'Word_Fixer.ps1' = @('.docx'); 'SLID_Macro.ps1' = @('.pptx'); 'IMBK_Macro.ps1' = @('.pptx'); 'AltText_Tool.ps1' = @('.pptx', '.docx', '.xlsx', '.csv'); 'Link_Fixer.ps1' = @('.docx', '.pptx'); 'Issue_Fixer.ps1' = @('.pptx', '.docx', '.xlsx') }
                 if (-not $TOOLS.Contains($f) -or -not $allow.ContainsKey($f)) { Send $res 400 'text/plain' 'this tool does not take chosen files' $null; break }
                 $ok = @($b.files | Where-Object { $_ -and ($_.IndexOf(';') -lt 0) -and (Test-Path -LiteralPath $_ -PathType Leaf) -and ($allow[$f] -contains [IO.Path]::GetExtension($_).ToLowerInvariant()) })
                 if ($ok.Count -eq 0) { Send $res 400 'text/plain' 'no usable files' $null; break }
@@ -682,9 +718,11 @@ while ($listener.IsListening -and -not $quit) {
                     $jobFiles = @($pp[0])
                 }
                 if ($f -eq 'Issue_Fixer.ps1') {
-                    $pp = @($ok | Where-Object { $_.ToLowerInvariant().EndsWith('.pptx') }); $xx = @($ok | Where-Object { $_.ToLowerInvariant().EndsWith('.xlsx') })
-                    $ln = @($b.lines | Where-Object { $_ -and $_.cond -and $_.slides })
-                    if ($pp.Count -eq 0 -or ($xx.Count -eq 0 -and $ln.Count -eq 0)) { Send $res 400 'text/plain' 'Issues Fix needs the deck (.pptx) and the issue sheet (.xlsx), or the issues typed in' $null; break }
+                    $pp = @($ok | Where-Object { $_.ToLowerInvariant().EndsWith('.pptx') -or $_.ToLowerInvariant().EndsWith('.docx') }); $xx = @($ok | Where-Object { $_.ToLowerInvariant().EndsWith('.xlsx') })
+                    $isWord = ($pp.Count -gt 0 -and $pp[0].ToLowerInvariant().EndsWith('.docx'))
+                    $ln = @($b.lines | Where-Object { $_ -and $_.cond -and ($isWord -or $_.slides) })
+                    if ($isWord) { $xx = @() }
+                    if ($pp.Count -eq 0 -or ($xx.Count -eq 0 -and $ln.Count -eq 0)) { Send $res 400 'text/plain' 'Issues Fix needs the PowerPoint or Word file and the issues typed in' $null; break }
                     $envs['IF_PPTX'] = $pp[0]; $jobFiles = @($pp[0])
                     if ($xx.Count -gt 0) { $envs['IF_XLSX'] = $xx[0] }
                     else {
@@ -703,12 +741,21 @@ while ($listener.IsListening -and -not $quit) {
                 elseif ($j -and $j.Tool -and -not $j.Tool.HasExited) { try { & taskkill.exe /PID $j.Tool.Id /T /F 2>&1 | Out-Null } catch { try { Stop-Process -Id $j.Tool.Id -Force } catch {} } }
                 Send $res 200 'application/json' '{}' $null
             }
+            '/api/integrity' {
+                # the integrity report written next to a fixed file, read for the page (only the Issue / Integrity report sheets)
+                $p = [string]$q['path']; $okk = $false
+                try {
+                    $full = [IO.Path]::GetFullPath($p)
+                    if ($full -match '(?i) Integrity Report\.xlsx$' -and (Test-Path -LiteralPath $full -PathType Leaf)) { Send $res 200 'application/json; charset=utf-8' (ToJson (Read-XlsxRows $full)) $null; $okk = $true }
+                } catch {}
+                if (-not $okk) { Send $res 404 'text/plain' 'not found' $null }
+            }
             '/api/getfile' {
                 # sends back a finished file from the S4C Output folder, so the page can save it into the folder the person chose in the browser
                 $p = [string]$q['path']; $ok = $false
                 try {
                     $full = [IO.Path]::GetFullPath($p); $root = [IO.Path]::GetFullPath((Get-OutputDir)).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
-                    if ($full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) -and $full -match '(?i)\.(pptx|docx|xlsx|csv)$' -and (Test-Path -LiteralPath $full -PathType Leaf)) { Send $res 200 'application/octet-stream' ([IO.File]::ReadAllBytes($full)) $null; $ok = $true }
+                    if ((($full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) -and $full -match '(?i)\.(pptx|docx|xlsx|csv)$') -or $full -match '(?i) (Issue|Integrity) Report\.xlsx$') -and (Test-Path -LiteralPath $full -PathType Leaf)) { Send $res 200 'application/octet-stream' ([IO.File]::ReadAllBytes($full)) $null; $ok = $true }
                 } catch {}
                 if (-not $ok) { Send $res 404 'text/plain' 'not found' $null }
             }
