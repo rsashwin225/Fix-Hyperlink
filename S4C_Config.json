@@ -1,5 +1,7 @@
 {
-  "hiddenTools": [],
+  "hiddenTools": [
+    "Word_Fixer.ps1"
+  ],
   "message": {
     "text": "",
     "style": "info",
