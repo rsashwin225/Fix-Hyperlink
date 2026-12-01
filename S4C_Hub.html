@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="s4c-hub-version" content="3.26">
+<meta name="s4c-hub-version" content="3.27">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>S4C Tools</title>
 <style>
@@ -377,6 +377,11 @@ code{font-family:Consolas,"Cascadia Mono",monospace;font-size:12.5px;background:
 .qr{margin:0 0 16px;border:1px solid var(--stroke);border-radius:16px;background:var(--card);overflow:hidden}
 .qr .qh{display:flex;align-items:center;gap:12px;padding:12px 18px;font:600 14px var(--sans);border-bottom:1px solid var(--stroke)}.qr .qh .sp{flex:1}
 .qr table{width:100%;border-collapse:collapse;font:13px var(--sans)}.qr td,.qr th{padding:8px 18px;border-top:1px solid var(--stroke);text-align:left;vertical-align:top}.qr th{font-weight:600;color:var(--fg2);border-top:0}
+.ak .it,.akit{display:flex;gap:11px;align-items:flex-start;padding:9px 0;border-bottom:1px solid var(--stroke);font:14px/1.4 var(--sans);cursor:pointer}
+.akit:last-of-type{border-bottom:0}.akit .akb{width:17px;height:17px;border:2px solid var(--stroke2);border-radius:5px;flex:none;margin-top:1px;text-align:center;font-size:12px;line-height:14px;color:#fff}
+.akit.on .akb{background:var(--ok);border-color:var(--ok)}.akit.on span:last-child{color:var(--fg3);text-decoration:line-through}
+.akbar{height:5px;background:var(--stroke);border-radius:4px;margin:2px 0 8px}.akbar i{display:block;height:5px;background:var(--ok);border-radius:4px}
+.akh{color:var(--fg2);font:13px var(--sans);margin-bottom:4px}
 .igp{background:var(--card,var(--panel,#fff));border:1px solid var(--stroke);border-radius:16px;margin:0 0 16px;overflow:hidden}
 .igp .igh{display:flex;align-items:center;gap:12px;padding:14px 20px;flex-wrap:wrap}.igp .igh h4{margin:0;font:600 18px var(--serif,Georgia,serif)}.igp .sp{flex:1}
 .igp .igs{display:flex;gap:8px;flex-wrap:wrap;padding:0 20px 12px;align-items:center}
@@ -489,7 +494,8 @@ code{font-family:Consolas,"Cascadia Mono",monospace;font-size:12.5px;background:
           <section class="card"><div class="ch">About this tool</div><div class="cb" id="about"></div></section>
         </div>
         <div class="colc">
-          <section class="card"><div class="ch">Saved today with this tool<small id="mineCount"></small></div><div class="cb" id="mine"></div></section>
+          <section class="card" id="akCard"><div class="ch">After this tool<small id="akCount"></small></div><div class="cb" id="akBody"></div></section>
+          <section class="card" style="display:none"><div class="ch"><small id="mineCount"></small></div><div class="cb" id="mine"></div></section>
         </div>
       </div>
     </div></div>
@@ -917,15 +923,29 @@ async function igShow(r){const b=$('igPanel');if(!b)return;const pg=r.progress||
     const same=(sm.find(x=>x[0]==='Paragraphs with identical text')||[])[1]||'';const tot=(sm.find(x=>x[0]==='Paragraphs in the original')||[])[1]||'';
     window.igRows=ch;window.igFilter='all';window.igAll=false;window.igMeta={same,tot,flag:ch.filter(x=>/^FLAG$/i.test(x[2])).length,exp:ch.filter(x=>/^Expected$/i.test(x[2])).length};
     window.igFilter=window.igMeta.flag?'flag':'all';igDraw()}
-  catch(e){b.innerHTML='<div class="igh"><h4>Text integrity report</h4><span class="sp"></span><button type="button" class="btn" onclick="qeGet(window.igPath)">Open Excel report</button></div><div class="igf">The report could not be shown here. Use the button to download it.</div>'}}
+  catch(e){b.innerHTML='<div class="igh"><h4>Text integrity report</h4><span class="sp"></span><button type="button" class="btn" onclick="igOpen()">Open Excel report</button></div><div class="igf">The report could not be shown here. Use the button to download it.</div>'}}
 function igDraw(){const b=$('igPanel'),m=window.igMeta,rows=window.igRows;const f=window.igFilter;
   const list=rows.filter(x=>f==='all'?true:f==='flag'?/^FLAG$/i.test(x[2]):/^Expected$/i.test(x[2]));const shown=window.igAll?list:list.slice(0,8);
   const pass=m.flag===0;
-  b.innerHTML='<div class="igh"><h4>Text integrity report</h4><span class="chp '+(pass?'ok':'fp')+'">'+(pass?'Text check: all text preserved':m.flag+' change(s) need review')+'</span><span class="sp"></span><button type="button" class="btn" onclick="qeGet(window.igPath)">Open Excel report</button><button type="button" class="btn" onclick="igHide()">Hide</button></div>'+
+  b.innerHTML='<div class="igh"><h4>Text integrity report</h4><span class="chp '+(pass?'ok':'fp')+'">'+(pass?'Text check: all text preserved':m.flag+' change(s) need review')+'</span><span class="sp"></span><button type="button" class="btn" onclick="igOpen()">Open Excel report</button><button type="button" class="btn" onclick="igHide()">Hide</button></div>'+
    '<div class="igs">'+(m.tot?'<span class="chp">Paragraphs compared '+esc(m.tot)+'</span>':'')+(m.same?'<span class="chp ok">Unchanged '+esc(m.same)+'</span>':'')+'<span class="chp">Expected changes '+m.exp+'</span><span class="chp '+(m.flag?'fp':'')+'">Needs review '+m.flag+'</span><span class="sp"></span>'+
    ['all','flag','exp'].map(k=>'<button type="button" class="tab'+(f===k?' on':'')+'" onclick="window.igFilter=\''+k+'\';window.igAll=false;igDraw()">'+(k==='all'?'All '+rows.length:k==='flag'?'Needs review '+m.flag:'Expected '+m.exp)+'</button>').join('')+'</div>'+
    (list.length?'<table><tr><th>WHERE</th><th>STATUS</th><th>BEFORE</th><th>AFTER</th><th>WHY</th></tr>'+shown.map(x=>'<tr><td>'+esc(x[1]||'')+'</td><td><span class="tg '+(/^FLAG$/i.test(x[2])?'fp':'ok')+'">'+(/^FLAG$/i.test(x[2])?'Needs review':esc(x[2]))+'</span></td><td>'+esc(x[5]||'')+'</td><td>'+esc(x[6]||'')+'</td><td>'+esc(x[7]||'')+'</td></tr>').join('')+'</table>':'<div class="igf">'+(rows.length?'Nothing in this filter.':'No text differences were found.')+'</div>')+
    '<div class="igf">'+(list.length>shown.length?'Showing '+shown.length+' of '+list.length+' rows - <a onclick="window.igAll=true;igDraw()">Show all</a> - ':'')+'Only "Needs review" rows need a person to look.</div>';}
+
+const AFTER_LIST={"Word_Fixer.ps1": ["Open the fixed copy in Word and check the Title is the first two lines", "Open the Navigation pane: section titles are Heading 1 and no level is skipped", "Check the lists keep their ladder: I, A, 1, a, i", "Open the integrity report: no \"Needs review\" rows", "Run Check Accessibility in Word and clear what it lists"], "SLID_Macro.ps1": ["Check slides with repeated titles now show (1 of N)", "Open the integrity report: no \"Needs review\" rows", "Check reading order on slides with pictures: title, picture, credit, caption", "SDRS files only: sideways photo credits are upright and sit under their picture", "Run Check Accessibility in PowerPoint, then save the final deck"], "IMBK_Macro.ps1": ["Flip through the fixed deck and check the slides that were changed", "Check the backup of the original was kept next to the deck", "Open the integrity report: no \"Needs review\" rows", "Run Check Accessibility in PowerPoint and clear what it lists", "Save the final deck in the chapter folder"], "AltText_Tool.ps1": ["Spot-check the alt text on a few pictures: it describes the picture, not the file name", "Check decorative pictures are marked decorative", "Open the integrity report: no \"Needs review\" rows", "Run Check Accessibility and clear what it lists", "Save the final file in the chapter folder"], "Link_Fixer.ps1": ["Click-test a few of the fixed links", "Check the link text makes sense on its own (not \"click here\")", "Open the integrity report: link text changes should say \"Expected\"", "Run Check Accessibility and clear what it lists", "Save the final file in the chapter folder"], "Issue_Fixer.ps1": ["Read the rows marked \"Needs a person\" in the results and fix them by hand", "Check the \"Likely false positive\" rows and tell the tester why", "Open the fixed file and check each fixed slide or page", "Open the integrity report: no \"Needs review\" rows", "Send the fixed file and the Issue Report back to the tester"]};
+function akKey(){const t=TOOLS[cur];const f=(dz&&dz.items&&dz.items[0]&&dz.items[0].file)?dz.items[0].file.name:'';return 's4c_after|'+t.file+'|'+f}
+function akLoad(){try{return JSON.parse(localStorage.getItem(akKey())||'[]')}catch(e){return[]}}
+function akSave(a){try{localStorage.setItem(akKey(),JSON.stringify(a))}catch(e){}}
+function akItems(){const t=TOOLS[cur];return AFTER_LIST[t.file]||[]}
+function akDraw(){const b=$('akBody');if(!b)return;const its=akItems(),on=akLoad();const n=its.filter((x,i)=>on.includes(i)).length;
+  $('akCount').textContent=its.length?n+' of '+its.length+' done':'';
+  b.innerHTML=its.length?'<div class="akbar"><i style="width:'+(100*n/its.length)+'%"></i></div><div class="akh">Tick each step when done. Remembered per file on this PC.</div>'+its.map((x,i)=>'<div class="akit'+(on.includes(i)?' on':'')+'" onclick="akTick('+i+')"><span class="akb">'+(on.includes(i)?'&#10003;':'')+'</span><span>'+esc(x)+'</span></div>').join('')+'<div style="margin-top:10px"><button type="button" class="btn" onclick="akReset()">Reset</button></div>':'<div class="akh">No steps for this tool.</div>'}
+function akTick(i){const a=akLoad();const k=a.indexOf(i);if(k>=0)a.splice(k,1);else a.push(i);akSave(a);akDraw()}
+function akReset(){akSave([]);akDraw()}
+const _akSelect=select;select=function(i){_akSelect(i);try{akDraw()}catch(e){}};
+const _akDz=dzRender;dzRender=function(){_akDz.apply(this,arguments);try{akDraw()}catch(e){}};
+async function igOpen(){const pth=window.igPath;if(!pth)return;await qeGet(pth);try{await api('/api/openfile?path='+encodeURIComponent(pth))}catch(e){toast('warn','Downloaded','The report was downloaded. Excel could not be opened from here: open it from your Downloads folder.')}}
 async function qeGet(path){try{const rs=await fetch('/api/getfile?path='+encodeURIComponent(path),{headers:{'X-S4C':TOKEN}});if(!rs.ok)throw new Error('not found');const b=await rs.blob();const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=leafOf(path);document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500)}catch(e){toast('warn','Could not download',e.message)}}
 (function(){const i=$('qeIn');if(i){i.accept='.pptx,.docx';i.onchange=e=>{const f=e.target.files[0];e.target.value='';if(f&&/\.(pptx|docx)$/i.test(f.name))qeSetFile(f)}}})();
 /* ---------- run ---------- */

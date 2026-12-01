@@ -1,5 +1,5 @@
 # S4C HUB SCRIPT - the S4C Tools window. Runs a small page on this PC only (http://localhost) and opens it
-# S4C-FILE-VERSION: 3.28
+# S4C-FILE-VERSION: 3.29
 # in the browser. From the page you pick a tool, it checks GitHub for that one tool, then opens the tool
 # in its own window exactly as before. Close this window to close S4C Tools.
 $ErrorActionPreference = 'Stop'
@@ -815,6 +815,12 @@ while ($listener.IsListening -and -not $quit) {
             '/api/openfile' {
                 $p = [string]$q['path']
                 if ($p -and (Test-LoggedPath $p)) { try { Start-Process -FilePath ([IO.Path]::GetFullPath($p)) } catch { Write-HubLog ('open file failed: ' + $_.Exception.Message) } }
+                Send $res 200 'application/json' '{}' $null
+            }
+            '/api/openfile' {
+                # opens a report Excel on this PC (only the Issue / Integrity report files)
+                $p = [string]$q['path']
+                try { $full = [IO.Path]::GetFullPath($p); if ($full -match '(?i) (Issue|Integrity) Report\.xlsx$' -and (Test-Path -LiteralPath $full -PathType Leaf)) { Start-Process -FilePath $full } } catch { }
                 Send $res 200 'application/json' '{}' $null
             }
             '/api/openfolder' {
