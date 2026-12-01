@@ -3,7 +3,7 @@
 # Status / Owner / Comment columns. The text and objects of the deck are NEVER changed or added to.
 # Quick entry: instead of an issue sheet, the slide numbers and issue types can be typed in the hub page (env IF_LINES = a json file), and a new report is written.
 # S4C ISSUE FIXER SCRIPT
-$IF_VERSION = '1.5'   # shown at the start of the window; the updater compares this number with GitHub
+$IF_VERSION = '1.6'   # shown at the start of the window; the updater compares this number with GitHub
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -430,6 +430,100 @@ try {
     for ($i = 1; $i -le $slideParts.Count; $i++) { $titles[$i] = Slide-Title $i }
     $quizWords = @('review', 'review questions', 'chapter review', 'quiz', 'check your understanding', 'test your knowledge', 'knowledge check')
 
+
+    # ---- the real background of a slide (slide, then layout, then master) and whether a colour is really behind text
+    $themeCache = @{}
+    function Get-ThemeClr([string]$name, [string]$masterPart) {
+        $md = Get-Doc $masterPart; if (-not $md) { return $null }
+        $map = $md.SelectSingleNode('//p:clrMap', (Get-Nsm $md)); $k = $name
+        if ($map -and $map.HasAttribute($name)) { $k = $map.GetAttribute($name) }
+        $th = Rel-Target $masterPart 'theme'; if (-not $th) { return $null }
+        if (-not $themeCache.ContainsKey($th)) { $themeCache[$th] = (Read-Entry $zip $th) }
+        $mt = [regex]::Match([string]$themeCache[$th], '<a:' + $k + '>\s*<a:(?:srgbClr val|sysClr val="[^"]*" lastClr)="([0-9A-Fa-f]{6})"')
+        if ($mt.Success) { return $mt.Groups[1].Value.ToUpperInvariant() }
+        return $null
+    }
+    function Clr-Hex($clr, [string]$masterPart) {
+        if (-not $clr) { return $null }
+        $hx = $null
+        if ($clr.LocalName -eq 'srgbClr') { $hx = $clr.GetAttribute('val').ToUpperInvariant() }
+        elseif ($clr.LocalName -eq 'schemeClr') { $hx = Get-ThemeClr $clr.GetAttribute('val') $masterPart }
+        if (-not $hx) { return $null }
+        $lm = 1.0; $lo = 0.0
+        foreach ($ch in $clr.ChildNodes) {
+            if ($ch.NodeType -ne 'Element') { continue }
+            if ($ch.LocalName -eq 'lumMod') { $lm = [double]$ch.GetAttribute('val') / 100000.0 }
+            elseif ($ch.LocalName -eq 'lumOff') { $lo = [double]$ch.GetAttribute('val') / 100000.0 }
+            else { return $null }
+        }
+        if ($lm -ne 1.0 -or $lo -ne 0.0) {
+            $c3 = Hex-Rgb $hx; $hs = Rgb-Hsl $c3[0] $c3[1] $c3[2]
+            $l2 = [math]::Min(1.0, [math]::Max(0.0, $hs[2] * $lm + $lo)); $hx = Hsl-Hex $hs[0] $hs[1] $l2
+        }
+        return $hx
+    }
+    function Get-RealBg([string]$part, $d) {
+        $lay = Rel-Target $part 'slideLayout'; $mas = if ($lay) { Rel-Target $lay 'slideMaster' } else { $null }
+        if (-not $mas) { return $null }
+        foreach ($pt in @($part, $lay, $mas)) {
+            $dd = Get-Doc $pt; if (-not $dd) { continue }; $n = Get-Nsm $dd
+            $bg = $dd.SelectSingleNode('//p:cSld/p:bg', $n); if (-not $bg) { continue }
+            $sf = $bg.SelectSingleNode('p:bgPr/a:solidFill/*', $n)
+            if ($sf) { return (Clr-Hex $sf $mas) }
+            $br = $bg.SelectSingleNode('p:bgRef', $n)
+            if ($br -and $br.GetAttribute('idx') -eq '1001') { return (Clr-Hex $br.SelectSingleNode('a:schemeClr|a:srgbClr', $n) $mas) }
+            return $null
+        }
+        return $null
+    }
+    # every filled shape or picture behind the text, in drawing order (master, layout, then the slide); '?' = a picture or gradient, colour unknown
+    function Get-FillList([string]$part, $d) {
+        $lay = Rel-Target $part 'slideLayout'; $mas = if ($lay) { Rel-Target $lay 'slideMaster' } else { $null }
+        $out = New-Object System.Collections.Generic.List[object]
+        foreach ($pt in @($mas, $lay, $part)) {
+            if (-not $pt) { continue }
+            $dd = Get-Doc $pt; if (-not $dd) { continue }; $dn = Get-Nsm $dd
+            $tr = $dd.SelectSingleNode('//p:cSld/p:spTree', $dn); if (-not $tr) { continue }
+            foreach ($sh in (Shape-Children $tr)) {
+                if ($pt -ne $part -and $sh.SelectSingleNode('p:nvSpPr/p:nvPr/p:ph', $dn)) { continue }
+                $hx = $null
+                if ($sh.LocalName -eq 'pic') { $hx = '?' }
+                elseif ($sh.LocalName -eq 'sp') {
+                    $c = $sh.SelectSingleNode('p:spPr/a:solidFill/*', $dn)
+                    if ($c) { $hx = Clr-Hex $c $mas; if (-not $hx) { $hx = '?' } }
+                    elseif ($sh.SelectSingleNode('p:spPr/a:gradFill|p:spPr/a:blipFill|p:spPr/a:pattFill', $dn)) { $hx = '?' }
+                } elseif ($sh.LocalName -eq 'grpSp') { $hx = '?' }
+                if (-not $hx) { continue }
+                $bd = Get-Bounds $sh $pt; if (-not $bd) { continue }
+                $out.Add(@{ Sh = $sh; B = $bd; Hex = $hx })
+            }
+        }
+        return ,$out
+    }
+    # the colour right behind a top-level text shape: the topmost filled shape under its centre, otherwise the slide background
+    function Get-BehindHex([string]$part, $d, $sh, $fills) {
+        $tb = Get-Bounds $sh $part; if (-not $tb) { return '?' }
+        $cx = $tb[0] + $tb[2] / 2.0; $cy = $tb[1] + $tb[3] / 2.0
+        $res = Get-RealBg $part $d; if (-not $res) { $res = '?' }
+        foreach ($fl in $fills) {
+            if ($fl.Sh -eq $sh) { if ($fl.B[0] -le $cx -and $cx -le $fl.B[0] + $fl.B[2] -and $fl.B[1] -le $cy -and $cy -le $fl.B[1] + $fl.B[3]) { $res = $fl.Hex }; break }
+            if ($fl.B[0] -le $cx -and $cx -le $fl.B[0] + $fl.B[2] -and $fl.B[1] -le $cy -and $cy -le $fl.B[1] + $fl.B[3]) { $res = $fl.Hex }
+        }
+        return $res
+    }
+    $script:lastBehind = ''
+    function Test-BgBehindText([string]$part, $d, [string]$bgHex) {
+        $n = Get-Nsm $d; $script:lastBehind = ''
+        $tree = $d.SelectSingleNode('//p:cSld/p:spTree', $n); $fills = Get-FillList $part $d; $any = $false
+        foreach ($sh in (Shape-Children $tree)) {
+            if (-not (Shape-Text $sh).Trim() -and $sh.LocalName -ne 'graphicFrame') { continue }
+            $any = $true; $h = Get-BehindHex $part $d $sh $fills
+            if ($h -eq '?' -or $h -eq $bgHex) { return $true }
+            if (-not $script:lastBehind) { $script:lastBehind = $h }
+        }
+        if (-not $any) { return $true }
+        return $false
+    }
     # quick entry only: the sheet's "what it means" text is not there, so colours and languages are read from the slide itself
     $script:deckLang = $null
     function Get-DeckLang {
@@ -453,36 +547,17 @@ try {
     }
     function Quick-Contrast($d, [string]$part) {
         $n = Get-Nsm $d
-        $bgHex = $null; $bgN = $d.SelectSingleNode('//p:cSld/p:bg/p:bgPr/a:solidFill/a:srgbClr', $n); if ($bgN) { $bgHex = $bgN.GetAttribute('val').ToUpperInvariant() }
-        if (-not $bgHex) {
-            $lay = Rel-Target $part 'slideLayout'
-            if ($lay) {
-                $ld = Get-Doc $lay; if ($ld) { $b2 = $ld.SelectSingleNode('//p:cSld/p:bg/p:bgPr/a:solidFill/a:srgbClr', (Get-Nsm $ld)); if ($b2) { $bgHex = $b2.GetAttribute('val').ToUpperInvariant() } }
-                if (-not $bgHex) { $mas = Rel-Target $lay 'slideMaster'; if ($mas) { $md = Get-Doc $mas; if ($md) { $b3 = $md.SelectSingleNode('//p:cSld/p:bg/p:bgPr/a:solidFill/a:srgbClr', (Get-Nsm $md)); if ($b3) { $bgHex = $b3.GetAttribute('val').ToUpperInvariant() } } } }
-            }
-        }
-        if (-not $bgHex) {
-            # the plain theme background (bg1 = light 1, bg2 = light 2) of the master
-            $lay2 = Rel-Target $part 'slideLayout'; $mas2 = if ($lay2) { Rel-Target $lay2 'slideMaster' } else { $null }
-            if ($mas2) {
-                $md2 = Get-Doc $mas2; $br = if ($md2) { $md2.SelectSingleNode('//p:cSld/p:bg/p:bgRef/a:schemeClr', (Get-Nsm $md2)) } else { $null }
-                $th = Rel-Target $mas2 'theme'
-                if ($br -and $th) {
-                    $key = @{ bg1 = 'lt1'; bg2 = 'lt2' }[$br.GetAttribute('val')]
-                    if ($key) { $tt = Read-Entry $zip $th; $mt = [regex]::Match($tt, '<a:' + $key + '>\s*<a:(?:srgbClr val|sysClr val="[^"]*" lastClr)="([0-9A-Fa-f]{6})"'); if ($mt.Success) { $bgHex = $mt.Groups[1].Value.ToUpperInvariant() } }
-                }
-            }
-        }
+        $bgHex = Get-RealBg $part $d; $fills = Get-FillList $part $d
         $fixed = 0; $skipped = 0; $low = 0; $minAfter = 99.0
+        $explicitN = @($d.SelectNodes('//a:rPr[a:solidFill/a:srgbClr]', $n)).Count
         foreach ($rp in @($d.SelectNodes('//a:rPr[a:solidFill/a:srgbClr]', $n))) {
             $fg = $rp.SelectSingleNode('a:solidFill/a:srgbClr', $n); $fgv = $fg.GetAttribute('val').ToUpperInvariant()
             $bg = $bgHex
             $sp = $rp.SelectSingleNode('ancestor::p:sp[1]', $n)
             if ($sp) {
-                if ($sp.SelectSingleNode('p:spPr/a:gradFill|p:spPr/a:blipFill|p:spPr/a:pattFill', $n)) { $skipped++; continue }
-                $sf = $sp.SelectSingleNode('p:spPr/a:solidFill/a:srgbClr', $n)
-                if ($sf) { $bg = $sf.GetAttribute('val').ToUpperInvariant() }
-                elseif ($sp.SelectSingleNode('p:spPr/a:solidFill', $n)) { $skipped++; continue }
+                if ($sp.ParentNode.LocalName -ne 'spTree') { $skipped++; continue }
+                $bg = Get-BehindHex $part $d $sp $fills
+                if ($bg -eq '?') { $skipped++; continue }
             }
             if (-not $bg) { $skipped++; continue }
             $sz = 0; $szA = $rp.GetAttribute('sz'); if ($szA) { $sz = [int]$szA }; $bold = ($rp.GetAttribute('b') -eq '1')
@@ -498,6 +573,7 @@ try {
         if ($fixed) { Mark-Dirty $part; $w = 'Darkened the text colour of ' + $fixed + ' run(s) so the contrast is at least ' + [math]::Round($minAfter, 2).ToString($ci) + ':1. Only the colour changed, no text.'; if ($low + $skipped) { $w += ' ' + ($low + $skipped) + ' run(s) were left for a person (dark, picture or theme background).' }; return @{ Status = 'Fixed'; Why = $w } }
         if ($low) { return @{ Status = 'Not fixed - needs a person'; Why = 'The text is light on a dark background, so darkening would not help. The text or the background colour has to be chosen by a person.' } }
         if ($skipped) { return @{ Status = 'Not fixed - needs a person'; Why = 'The text sits on a picture, gradient or theme colour, so the real contrast could not be worked out here. Check it by eye.' } }
+        if ($explicitN -eq 0) { [void](Test-BgBehindText $part $d 'none'); $bh = $script:lastBehind; return @{ Status = 'False positive (likely)'; Why = 'No text colour is set on this slide itself; the text takes its colour from the theme' + $(if ($bh -and $bh -ne '?') { ' and sits on #' + $bh } else { '' }) + '. The checker says its theme resolution is approximate, so this is most likely a false positive. Nothing changed.' } }
         return @{ Status = 'False positive (likely)'; Why = 'The colours set on this slide already have enough contrast. Nothing changed.' }
     }
 
@@ -514,14 +590,15 @@ try {
         try {
         if (-not $d) { $why = 'The slide named in this finding was not found in the deck.' }
         elseif ($f.Cond -match '(?i)different regional language') {
-            $mm = [regex]::Match($f.Mean, "declare '([A-Za-z-]+)' while the presentation's default is '([A-Za-z-]+)'")
+            $mm = [regex]::Match($f.Mean, "declare\s+['\u2018\u2019""]?([A-Za-z]{2,3}(?:-[A-Za-z0-9]+)*)['\u2018\u2019""]?\s+while the presentation['\u2018\u2019]?s default is\s+['\u2018\u2019""]?([A-Za-z]{2,3}(?:-[A-Za-z0-9]+)*)")
+            $done = $false
             if ($mm.Success) {
                 $from = $mm.Groups[1].Value; $to = $mm.Groups[2].Value; $n = Get-Nsm $d; $cnt = 0
-                foreach ($nd in @($d.SelectNodes('//a:rPr[@lang]|//a:endParaRPr[@lang]|//a:defRPr[@lang]', $n))) { if ($nd.GetAttribute('lang') -eq $from) { $nd.SetAttribute('lang', $to); $cnt++ } }
-                if ($cnt) { Mark-Dirty $part; $status = 'Fixed'; $why = 'Set ' + $cnt + ' text run(s) from ' + $from + ' to ' + $to + ' (the presentation default). Only the language tag changed, no text.' }
-                else { $why = 'No text with the ' + $from + ' tag was found on this slide any more.' }
+                foreach ($nd in @($d.SelectNodes('//a:rPr[@lang]|//a:endParaRPr[@lang]|//a:defRPr[@lang]', $n))) { if ($nd.GetAttribute('lang') -ieq $from) { $nd.SetAttribute('lang', $to); $cnt++ } }
+                if ($cnt) { Mark-Dirty $part; $status = 'Fixed'; $why = 'Set ' + $cnt + ' text run(s) from ' + $from + ' to ' + $to + ' (the presentation default). Only the language tag changed, no text.'; $done = $true }
             }
-            elseif ($f.Quick) { $qr = Quick-Lang $d $part; $status = $qr.Status; $why = $qr.Why }
+            # the sheet text was missing, in a different wording, or the tag was already gone: compare the slide with the deck's language instead
+            if (-not $done) { $qr = Quick-Lang $d $part; $status = $qr.Status; $why = $qr.Why }
         }
         elseif ($f.Cond -match '(?i)duplicate slide title') {
             $mm = [regex]::Match($f.Mean, "repeats the title '(.*)' \(also on slide (\d+)\)")
@@ -537,11 +614,23 @@ try {
             $mm = [regex]::Match($f.Mean, 'text #([0-9A-Fa-f]{6}) on background #([0-9A-Fa-f]{6}) has a contrast ratio of ([0-9.]+):1, below the required ([0-9.]+):1')
             if ($mm.Success) {
                 $fg = $mm.Groups[1].Value.ToUpperInvariant(); $bg = $mm.Groups[2].Value.ToUpperInvariant(); $need = [double]::Parse($mm.Groups[4].Value, $ci)
-                $new = Get-Darker $fg $bg ($need + 0.2); $ratio = Get-Ratio $new $bg
-                $n = Get-Nsm $d; $cnt = 0
-                foreach ($nd in @($d.SelectNodes('//a:rPr/a:solidFill/a:srgbClr|//a:endParaRPr/a:solidFill/a:srgbClr|//a:defRPr/a:solidFill/a:srgbClr', $n))) { if ($nd.GetAttribute('val').ToUpperInvariant() -eq $fg) { $nd.SetAttribute('val', $new); $cnt++ } }
-                if ($cnt) { Mark-Dirty $part; $status = 'Fixed'; $why = 'Darkened the text colour of ' + $cnt + ' run(s) from #' + $fg + ' to #' + $new + ' (contrast on #' + $bg + ' is now ' + [math]::Round($ratio, 2).ToString($ci) + ':1, needed ' + $need.ToString($ci) + ':1). Only the colour changed, no text.' }
-                else { $why = 'The colour #' + $fg + ' is not set on the text of this slide (it comes from the theme or layout), so it was left alone.' }
+                $skipFix = $false
+                if (-not (Test-BgBehindText $part $d $bg)) {
+                    $real = $script:lastBehind; $rr = Get-Ratio $fg $real
+                    if ($rr -ge $need) { $skipFix = $true; $status = 'False positive (likely)'; $why = 'The checker measured against #' + $bg + ', but nothing with that colour sits behind the text on this slide (it is a band or other decoration elsewhere on the layout). The text sits on #' + $real + ', where its contrast is ' + [math]::Round($rr, 2).ToString($ci) + ':1 (needed ' + $need.ToString($ci) + ':1). Nothing changed.' }
+                    else { $bg = $real }
+                }
+                if (-not $skipFix) {
+                    $bb = Hex-Rgb $bg
+                    if ((Get-Lum $bb[0] $bb[1] $bb[2]) -lt 0.4) { $status = 'Not fixed - needs a person'; $why = 'The text is dark on a dark background (#' + $bg + '), so darkening would not help. The text or the background colour has to be chosen by a person.' }
+                    else {
+                        $new = Get-Darker $fg $bg ($need + 0.2); $ratio = Get-Ratio $new $bg
+                        $n = Get-Nsm $d; $cnt = 0
+                        foreach ($nd in @($d.SelectNodes('//a:rPr/a:solidFill/a:srgbClr|//a:endParaRPr/a:solidFill/a:srgbClr|//a:defRPr/a:solidFill/a:srgbClr', $n))) { if ($nd.GetAttribute('val').ToUpperInvariant() -eq $fg) { $nd.SetAttribute('val', $new); $cnt++ } }
+                        if ($cnt) { Mark-Dirty $part; $status = 'Fixed'; $why = 'Darkened the text colour of ' + $cnt + ' run(s) from #' + $fg + ' to #' + $new + ' (contrast on #' + $bg + ' is now ' + [math]::Round($ratio, 2).ToString($ci) + ':1, needed ' + $need.ToString($ci) + ':1). Only the colour changed, no text.' }
+                        else { $why = 'The colour #' + $fg + ' is not set on the text of this slide (it comes from the theme or layout), so it was left alone.' }
+                    }
+                }
             }
             elseif ($f.Quick) { $qr = Quick-Contrast $d $part; $status = $qr.Status; $why = $qr.Why }
         }
