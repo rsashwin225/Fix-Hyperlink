@@ -1,5 +1,5 @@
 # S4C HUB SCRIPT - the S4C Tools window. Runs a small page on this PC only (http://localhost) and opens it
-# S4C-FILE-VERSION: 3.22
+# S4C-FILE-VERSION: 3.28
 # in the browser. From the page you pick a tool, it checks GitHub for that one tool, then opens the tool
 # in its own window exactly as before. Close this window to close S4C Tools.
 $ErrorActionPreference = 'Stop'
@@ -259,7 +259,7 @@ function Start-Job2([string]$file, [bool]$launch, [string[]]$files = @(), [hasht
     return $id
 }
 function Step-Job($j) {
-    if ($j.State -eq 'updating' -and $j.Upd.HasExited -and ((-not $script:selfProc) -or $script:selfProc.HasExited -or ((Get-Date) - $j.Started).TotalSeconds -gt 75)) {
+    if ($j.State -eq 'updating' -and $j.Upd.HasExited -and ((-not $script:selfProc) -or $script:selfProc.HasExited -or ((Get-Date) - $j.Started).TotalSeconds -gt 65)) {
         $txt = ''; try { $txt = [IO.File]::ReadAllText($j.Out) } catch {}
         $j.Status = Read-Status $txt
         if (Test-Path -LiteralPath $j.Sf) {
@@ -305,7 +305,7 @@ function Step-Job($j) {
 
 
 function Get-JobProgress($j) {
-    $p = [ordered]@{ total = [int]$j.Total; done = 0; current = ''; lookDone = 0; lookTotal = 0; serving = $false; saved = 0; flagged = 0; errors = @(); results = @(); integrity = ''; integrityReport = '' }
+    $p = [ordered]@{ total = [int]$j.Total; done = 0; current = ''; lookDone = 0; lookTotal = 0; serving = $false; saved = 0; flagged = 0; errors = @(); results = @(); integrity = ''; integrityReport = ''; integrityFailed = $false }
     if (-not $j.Log -or -not (Test-Path -LiteralPath $j.Log)) { return $p }
     $txt = ''
     try { $fs = New-Object IO.FileStream($j.Log, 'Open', 'Read', 'ReadWrite'); $sr = New-Object IO.StreamReader($fs); $txt = $sr.ReadToEnd(); $sr.Close() } catch { return $p }
@@ -317,6 +317,7 @@ function Get-JobProgress($j) {
         elseif ($t -match '^Saved:') { $p.saved++ }
         elseif ($t -match 'The review page is open at') { $p.serving = $true }
         elseif ($t -match '^Result:\s*([^|]*)\|([^|]*)\|([^|]*)\|(.*)$') { if ($p.results.Count -lt 800) { $p.results += , @{ slide = $Matches[1]; issue = $Matches[2]; status = $Matches[3]; why = $Matches[4] } } }
+        elseif ($t -match '^(Integrity check (skipped|could not finish)|The text integrity check could not run)') { $p.integrityFailed = $true }
         elseif ($t -match '^Integrity:\s*(.+)$') { $p.integrity = $Matches[1] }
         elseif ($t -match '^Integrity report:\s*(.+)$') { $p.integrityReport = $Matches[1].Trim() }
         elseif ($t -match '^Integrity flagged:\s*(\d+)') { $p.flagged += [int]$Matches[1] }
@@ -620,6 +621,7 @@ function ToJson($o) { return ($o | ConvertTo-Json -Depth 6 -Compress) }
 
 function Write-HubLog([string]$m) { try { $lb = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [IO.Path]::GetTempPath() }; $ld = Join-Path $lb 'S4C_Tools'; if (-not (Test-Path -LiteralPath $ld)) { [void](New-Item -ItemType Directory -Path $ld -Force) }; $lf = Join-Path $ld 'hub.log'; if ((Test-Path -LiteralPath $lf) -and (Get-Item -LiteralPath $lf).Length -gt 200000) { Remove-Item -LiteralPath $lf -Force }; [IO.File]::AppendAllText($lf, ((Get-Date).ToString('yyyy-MM-dd HH:mm:ss') + '  ' + $m + [Environment]::NewLine)) } catch {} }
 Write-HubLog ('hub started, script ' + $startVer + ', port ' + $port + ', pid ' + $PID + ', PowerShell ' + $PSVersionTable.PSVersion + ', language mode ' + $ExecutionContext.SessionState.LanguageMode)
+try { Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter 's4c_*' -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-3) } | ForEach-Object { try { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop } catch { } } } catch { }
 $quit = $false
 while ($listener.IsListening -and -not $quit) {
     try { $ctx = $listener.GetContext() } catch { Write-HubLog ('GetContext failed: ' + $_.Exception.Message); Start-Sleep -Milliseconds 300; continue }
@@ -627,7 +629,17 @@ while ($listener.IsListening -and -not $quit) {
     try {
         $path = $req.Url.AbsolutePath
         if ($path -ne '/api/job' -and $path -ne '/api/hub' -and $path -ne '/api/pickresult') { Write-HubLog ('request ' + $req.HttpMethod + ' ' + $path) }
-        $q = @{}; foreach ($k in $req.QueryString.AllKeys) { if ($k) { $q[$k] = $req.QueryString[$k] } }
+        $q = @{}
+        $rq = [string]$req.Url.Query
+        if ($rq.StartsWith('?')) { $rq = $rq.Substring(1) }
+        foreach ($pair in $rq.Split([char]'&')) {
+            if (-not $pair) { continue }
+            $eq = $pair.IndexOf('=')
+            $k = if ($eq -ge 0) { $pair.Substring(0, $eq) } else { $pair }
+            $v = if ($eq -ge 0) { $pair.Substring($eq + 1) } else { '' }
+            try { $k = [Uri]::UnescapeDataString($k.Replace('+', ' ')); $v = [Uri]::UnescapeDataString($v.Replace('+', ' ')) } catch { }
+            if ($k) { $q[$k] = $v }
+        }
         if ($path -eq '/' -or $path -eq '/index.html') {
             $html = [IO.File]::ReadAllText((Join-Path $here 'S4C_Hub.html'), [Text.Encoding]::UTF8).Replace('__S4C_TOKEN__', $token)
             Send $res 200 'text/html; charset=utf-8' $html $null; continue
@@ -683,7 +695,7 @@ while ($listener.IsListening -and -not $quit) {
                 Send $res 200 'application/json; charset=utf-8' (ToJson @{ done = $done; files = $files; error = $err }) $null
             }
             '/api/locate' {
-                $items = @((Read-Body $req) | ConvertFrom-Json)
+                $items = @(((Read-Body $req) | ConvertFrom-Json) | ForEach-Object { $_ })
                 $found = Find-Originals $items
                 $out = @(); foreach ($it in $items) { $k = ([string]$it.name).ToLowerInvariant(); $out += [ordered]@{ name = $it.name; path = $(if ($found.ContainsKey($k)) { $found[$k] } else { '' }) } }
                 Send $res 200 'application/json; charset=utf-8' (ToJson @{ files = $out }) $null
@@ -695,11 +707,9 @@ while ($listener.IsListening -and -not $quit) {
                 $dir = [string]$q['dir']
                 if ($dir -and (Test-Path -LiteralPath $dir -PathType Container)) { } else { $dir = Get-OutputDir }
                 $dest = Join-Path $dir $leaf
-                if ((Test-Path -LiteralPath $dest -PathType Leaf) -and ([long](Get-Item -LiteralPath $dest).Length -eq [long]$req.ContentLength64)) {
-                    $null = $req.InputStream.CopyTo([IO.Stream]::Null)
-                } else {
-                    $fs = [IO.File]::Create($dest); try { $req.InputStream.CopyTo($fs) } finally { $fs.Close() }
-                }
+                # always the file as dropped now (an older copy of the same size must not be used); if the old copy is locked it is kept
+                $fs = $null; try { $fs = [IO.File]::Create($dest) } catch { $fs = $null }
+                if ($fs) { try { $req.InputStream.CopyTo($fs) } finally { $fs.Close() } } else { $null = $req.InputStream.CopyTo([IO.Stream]::Null) }
                 Send $res 200 'application/json; charset=utf-8' (ToJson @{ path = $dest }) $null
             }
             '/api/runfiles' {
@@ -709,6 +719,9 @@ while ($listener.IsListening -and -not $quit) {
                 if (-not $TOOLS.Contains($f) -or -not $allow.ContainsKey($f)) { Send $res 400 'text/plain' 'this tool does not take chosen files' $null; break }
                 $ok = @($b.files | Where-Object { $_ -and ($_.IndexOf(';') -lt 0) -and (Test-Path -LiteralPath $_ -PathType Leaf) -and ($allow[$f] -contains [IO.Path]::GetExtension($_).ToLowerInvariant()) })
                 if ($ok.Count -eq 0) { Send $res 400 'text/plain' 'no usable files' $null; break }
+                $badZip = $null
+                foreach ($zf in $ok) { if ($zf -match '(?i)\.(pptx|docx|xlsx)$') { try { Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue; $za = [IO.Compression.ZipFile]::OpenRead($zf); $za.Dispose() } catch { $badZip = [IO.Path]::GetFileName($zf); break } } }
+                if ($badZip) { Send $res 400 'text/plain' ($badZip + ' could not be opened. It may be damaged or not a real Office file - open it in Office, save it again and retry.') $null; break }
                 $envs = @{}; $jobFiles = $ok
                 if ($f -eq 'AltText_Tool.ps1') {
                     $pp = @($ok | Where-Object { $_.ToLowerInvariant().EndsWith('.pptx') -or $_.ToLowerInvariant().EndsWith('.docx') }); $xx = @($ok | Where-Object { $_.ToLowerInvariant().EndsWith('.xlsx') }); $cc = @($ok | Where-Object { $_.ToLowerInvariant().EndsWith('.csv') })
@@ -738,7 +751,12 @@ while ($listener.IsListening -and -not $quit) {
                 # ends a tool that is waiting for the person to finish in its review page
                 $j = $jobs[$q['id']]
                 if ($j -and $j.Tool -and -not $j.Tool.HasExited -and $j.Tool.Id -eq 0) { try { $j.Tool.Stop() } catch {} }
-                elseif ($j -and $j.Tool -and -not $j.Tool.HasExited) { try { & taskkill.exe /PID $j.Tool.Id /T /F 2>&1 | Out-Null } catch { try { Stop-Process -Id $j.Tool.Id -Force } catch {} } }
+                elseif ($j -and $j.Tool -and -not $j.Tool.HasExited) {
+                    # stop only the tool running inside the wrapper, so the wrapper still runs the integrity check
+                    $kids = @(); try { $kids = @(Get-CimInstance Win32_Process -Filter ('ParentProcessId=' + $j.Tool.Id) -ErrorAction Stop) } catch { }
+                    if ($kids.Count -gt 0) { foreach ($kp in $kids) { try { & taskkill.exe /PID $kp.ProcessId /T /F 2>&1 | Out-Null } catch { } } }
+                    else { try { & taskkill.exe /PID $j.Tool.Id /T /F 2>&1 | Out-Null } catch { try { Stop-Process -Id $j.Tool.Id -Force } catch {} } }
+                }
                 Send $res 200 'application/json' '{}' $null
             }
             '/api/integrity' {

@@ -3,7 +3,7 @@
 # Status / Owner / Comment columns. The text and objects of the deck are NEVER changed or added to.
 # Quick entry: instead of an issue sheet, the slide numbers and issue types can be typed in the hub page (env IF_LINES = a json file), and a new report is written.
 # S4C ISSUE FIXER SCRIPT
-$IF_VERSION = '1.8'   # shown at the start of the window; the updater compares this number with GitHub
+$IF_VERSION = '1.9'   # shown at the start of the window; the updater compares this number with GitHub
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -178,7 +178,7 @@ foreach ($r in ($rowsEl | Select-Object -Skip 1)) {
 }
 } else {
     if (-not $LinesPath -or -not (Test-Path -LiteralPath $LinesPath)) { throw 'No issue sheet and no typed issues were given.' }
-    $lj = @((([IO.File]::ReadAllText($LinesPath, $utf8)) | ConvertFrom-Json))
+    $lj = @(([IO.File]::ReadAllText($LinesPath, $utf8) | ConvertFrom-Json) | ForEach-Object { $_ })
     $rowNo = 2
     foreach ($ln in $lj) {
         $cond = ([string]$ln.cond).Trim(); if (-not $cond) { continue }
@@ -199,8 +199,8 @@ foreach ($r in ($rowsEl | Select-Object -Skip 1)) {
 Write-Host ('Looking up ' + $findings.Count + ' of ' + $findings.Count + ' findings')
 
 # ---------------------------------------------------------------- 2. the deck
-Copy-Item -LiteralPath $src -Destination $outPptx -Force
-$zip = [IO.Compression.ZipFile]::Open($outPptx, 'Update')
+try { Copy-Item -LiteralPath $src -Destination $outPptx -Force; Set-ItemProperty -LiteralPath $outPptx -Name IsReadOnly -Value $false; $zip = [IO.Compression.ZipFile]::Open($outPptx, 'Update') }
+catch { Remove-Item -LiteralPath $outPptx -Force -ErrorAction SilentlyContinue; throw ('The file could not be opened. Close it in PowerPoint and check that it is a normal .pptx file. (' + $_.Exception.Message + ')') }
 $docs = @{}; $dirty = @{}; $origText = @{}
 $nsP = 'http://schemas.openxmlformats.org/presentationml/2006/main'; $nsA = 'http://schemas.openxmlformats.org/drawingml/2006/main'
 try {
@@ -848,7 +848,7 @@ $dir = Split-Path -Parent $src; $base = [IO.Path]::GetFileNameWithoutExtension($
 $outDocx = Join-Path $dir ($base + ' Fixed.docx'); $outXlsx = Join-Path $dir ($base + ' Issue Report.xlsx')
 Write-Host ('Fixing: ' + [IO.Path]::GetFileName($src))
 if (-not $LinesPath -or -not (Test-Path -LiteralPath $LinesPath)) { throw 'Word files need the issues typed in the S4C Tools page.' }
-$lj = @((([IO.File]::ReadAllText($LinesPath, $utf8)) | ConvertFrom-Json))
+$lj = @(([IO.File]::ReadAllText($LinesPath, $utf8) | ConvertFrom-Json) | ForEach-Object { $_ })
 $tableConds = @('repeat header row', 'table has no header row marked')
 $findings = New-Object System.Collections.Generic.List[object]; $rowNo = 2
 foreach ($ln in $lj) {
@@ -869,8 +869,8 @@ foreach ($ln in $lj) {
 }
 if ($findings.Count -eq 0) { throw 'No issues were typed in.' }
 Write-Host ('Looking up ' + $findings.Count + ' of ' + $findings.Count + ' findings')
-Copy-Item -LiteralPath $src -Destination $outDocx -Force
-$zip = [IO.Compression.ZipFile]::Open($outDocx, 'Update')
+try { Copy-Item -LiteralPath $src -Destination $outDocx -Force; Set-ItemProperty -LiteralPath $outDocx -Name IsReadOnly -Value $false; $zip = [IO.Compression.ZipFile]::Open($outDocx, 'Update') }
+catch { Remove-Item -LiteralPath $outDocx -Force -ErrorAction SilentlyContinue; throw ('The file could not be opened. Close it in Word and check that it is a normal .docx file. (' + $_.Exception.Message + ')') }
 $res = @{}
 try {
     $nsW = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'

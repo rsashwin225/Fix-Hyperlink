@@ -22,7 +22,7 @@
 # (it must be a Link Fixer script of a higher version that PowerShell can read) and then used for this run, and
 # a copy is kept for when there is no connection. Without an address, or without a connection, the version inside
 # this file is used. Nothing is sent to the address, the tool only reads from it.
-$LF_VERSION = 15
+$LF_VERSION = 16
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -329,7 +329,7 @@ function Scan-Pptx($zip, [bool]$apply, $texts, [int]$fi = 0) {
 
 function Scan-File([string]$path, [bool]$apply, $texts, [string]$outPath, [int]$fi = 0) {
     $ext = [IO.Path]::GetExtension($path).ToLowerInvariant()
-    if ($apply) { Copy-Item -LiteralPath $path -Destination $outPath -Force; $zip = [IO.Compression.ZipFile]::Open($outPath, 'Update') }
+    if ($apply) { Copy-Item -LiteralPath $path -Destination $outPath -Force; Set-ItemProperty -LiteralPath $outPath -Name IsReadOnly -Value $false; $zip = [IO.Compression.ZipFile]::Open($outPath, 'Update') }
     else { $zip = [IO.Compression.ZipFile]::OpenRead($path) }
     try {
         if ($ext -eq '.docx') { return (Scan-Docx $zip $apply $texts $fi) }

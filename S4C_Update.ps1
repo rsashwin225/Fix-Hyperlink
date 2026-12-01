@@ -1,5 +1,5 @@
 # S4C UPDATE SCRIPT - checks the 'testing' branch on GitHub for ONE tool and replaces the local copy
-# S4C-FILE-VERSION: 1.7
+# S4C-FILE-VERSION: 1.9
 # The copy here always matches the 'testing' branch: when the GitHub file is different (newer, same number or older), it replaces the copy here.
 # Used by "S4C Tools.cmd" for the tool you pick. Never stops the tool from running.
 param([string]$Tool)
@@ -33,14 +33,14 @@ function Get-Ver([string]$t) { $m = [regex]::Match($t, $VerRx); if ($m.Success) 
 # two GitHub addresses x two download methods (both use the Windows proxy with your sign-in), then one more round.
 function Get-GitHubText {
     $script:why = ''
-    $deadline = (Get-Date).AddSeconds(120)
+    $deadline = (Get-Date).AddSeconds(60)
     try { $px = [Net.WebRequest]::GetSystemWebProxy(); $px.Credentials = [Net.CredentialCache]::DefaultCredentials; [Net.WebRequest]::DefaultWebProxy = $px } catch {}
     for ($round = 1; $round -le 2; $round++) {
         foreach ($b in $bases) {
             $url = $b + $File + '?t=' + [DateTime]::UtcNow.Ticks
             $left = [int]($deadline - (Get-Date)).TotalSeconds
             if ($left -lt 5) { return $null }
-            $limit = [math]::Min(45, $left)
+            $limit = [math]::Min(20, $left)
             try {
                 $r = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec $limit
                 $t = if ($r.Content -is [byte[]]) { [Text.Encoding]::UTF8.GetString($r.Content) } else { [string]$r.Content }

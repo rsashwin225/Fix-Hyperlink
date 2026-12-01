@@ -1,5 +1,5 @@
 # S4C INTEGRITY SCRIPT - compares the text of a file before and after a tool ran and writes an Excel report next to the fixed file.
-# S4C-FILE-VERSION: 1.2
+# S4C-FILE-VERSION: 1.4
 # Nothing in the original or the fixed file is changed here: both are only read.
 # Every paragraph is compared exactly (spaces and punctuation included). A change a tool is allowed to make (for example the slide counter,
 # a typed list label that became a real list, hyperlink text) is marked "Expected". Anything else is marked FLAG for a person to check.
@@ -112,7 +112,7 @@ function IG-ReadDocx([string]$path) {
                     if ($x.LocalName -eq 't') { [void]$sb.Append($x.InnerText) } elseif ($x.LocalName -eq 'tab') { [void]$sb.Append("`t") } else { [void]$sb.Append("`n") }
                 }
                 $txt = $sb.ToString()
-                if ($txt.Trim().Length -gt 0) { $list.Add([pscustomobject]@{ Idx = $k; Text = $txt; Link = [bool]$p.SelectSingleNode('.//w:hyperlink | .//w:fldSimple', $nsm) }) }
+                if ($txt.Trim().Length -gt 0) { $list.Add([pscustomobject]@{ Idx = $k; Text = $txt; Link = [bool]$p.SelectSingleNode(".//w:hyperlink | .//w:fldSimple | .//w:instrText[contains(., 'HYPERLINK')]", $nsm) }) }
             }
             $label = switch -regex ($nm) { 'document' { 'Paragraph' } 'header' { 'Header' } 'footer' { 'Footer' } 'footnotes' { 'Footnote' } default { 'Endnote' } }
             $out.Add([pscustomobject]@{ Key = $nm; Label = $label; Paras = $list })
@@ -262,7 +262,7 @@ function IG-ComparePart([string]$tool, [string]$label, $origList, $fixList, $row
                     $acc += (IG-Strip (IG-NoLabels $remA[$k].Text)); $ids += $k
                     if ($acc -ceq $as -and $ids.Count -ge 2) {
                         $usedA[$j] = $true; foreach ($q in $ids) { $usedR[$q] = $true }
-                        $rows.Add((IG-Row 'Expected' 'Paragraphs joined' (Loc $label $remA[$i].Idx) ($ids.Count + ' paragraphs became 1') (($ids | ForEach-Object { $remA[$_].Text }) -join ' || ') $addA[$j].Text 'Word Tool joined paragraphs that belong together. The words are the same.'))
+                        $rows.Add((IG-Row 'Expected' 'Paragraphs joined' (Loc $label $remA[$i].Idx) ([string]$ids.Count + ' paragraphs became 1') (($ids | ForEach-Object { $remA[$_].Text }) -join ' || ') $addA[$j].Text 'Word Tool joined paragraphs that belong together. The words are the same.'))
                         break
                     }
                     if (-not $as.StartsWith($acc)) { break }

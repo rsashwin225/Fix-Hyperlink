@@ -1,6 +1,6 @@
 # ALT TEXT TOOL SCRIPT
 # PPT Alt-Text Filler (S4Carlisle). Self-updates from GitHub through AltText_Update.ps1.
-$ALT_VERSION = '3.8'   # shown at the start of the window; the updater compares this number with GitHub
+$ALT_VERSION = '3.9'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -1226,7 +1226,7 @@ render();
 # Apply (used by Step 2 and by the button on the review page)
 # =====================================================================
 function Invoke-ApplyDoc([string]$docx, $lookup, $map, [string]$outPath, [bool]$replace = $false) {
-    Copy-Item -LiteralPath $docx -Destination $outPath -Force
+    Copy-Item -LiteralPath $docx -Destination $outPath -Force; Set-ItemProperty -LiteralPath $outPath -Name IsReadOnly -Value $false
     $issues = New-Object System.Collections.Generic.List[string]
     $keptList = New-Object System.Collections.Generic.List[string]
     $unmatched = New-Object System.Collections.Generic.List[string]
@@ -1315,7 +1315,7 @@ function Invoke-ApplyDoc([string]$docx, $lookup, $map, [string]$outPath, [bool]$
 
 function Invoke-Apply([string]$pptx, $lookup, $map, [string]$outPath, [bool]$replace = $false) {
     if ([IO.Path]::GetExtension($pptx).ToLowerInvariant() -eq '.docx') { return (Invoke-ApplyDoc $pptx $lookup $map $outPath $replace) }
-    Copy-Item -LiteralPath $pptx -Destination $outPath -Force
+    Copy-Item -LiteralPath $pptx -Destination $outPath -Force; Set-ItemProperty -LiteralPath $outPath -Name IsReadOnly -Value $false
     $issues = New-Object System.Collections.Generic.List[string]
     $keptList = New-Object System.Collections.Generic.List[string]
     $unmatched = New-Object System.Collections.Generic.List[string]

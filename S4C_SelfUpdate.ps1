@@ -1,5 +1,5 @@
 # S4C SELFUPDATE SCRIPT - keeps the S4C Tools page files up to date from the 'testing' branch on GitHub.
-# S4C-FILE-VERSION: 1.4
+# S4C-FILE-VERSION: 1.6
 # Started in the background by S4C_Hub.ps1. A file is replaced only when GitHub has a HIGHER version number
 # and the downloaded file is complete. The tool scripts are not touched here (each tool is checked when it is run).
 $ErrorActionPreference = 'Stop'
@@ -29,7 +29,7 @@ foreach ($f in $files) {
     $new = $null
     foreach ($b in $bases) {
         try {
-            $r = Invoke-WebRequest -Uri ($b + $f.F + '?t=' + [DateTime]::UtcNow.Ticks) -UseBasicParsing -TimeoutSec 30
+            $r = Invoke-WebRequest -Uri ($b + $f.F + '?t=' + [DateTime]::UtcNow.Ticks) -UseBasicParsing -TimeoutSec 20
             $new = if ($r.Content -is [byte[]]) { [Text.Encoding]::UTF8.GetString($r.Content) } else { [string]$r.Content }
             $reached = $true; break
         } catch { if ($_.Exception.Message -match '404|Not Found') { $reached = $true; break } }
@@ -48,7 +48,7 @@ foreach ($f in $files) {
 try {
     $cl = Join-Path $PSScriptRoot 'S4C_Config.json'; $cnew = $null
     foreach ($b in $bases) {
-        try { $r = Invoke-WebRequest -Uri ($b + 'S4C_Config.json?t=' + [DateTime]::UtcNow.Ticks) -UseBasicParsing -TimeoutSec 30; $cnew = if ($r.Content -is [byte[]]) { [Text.Encoding]::UTF8.GetString($r.Content) } else { [string]$r.Content }; $reached = $true; break }
+        try { $r = Invoke-WebRequest -Uri ($b + 'S4C_Config.json?t=' + [DateTime]::UtcNow.Ticks) -UseBasicParsing -TimeoutSec 20; $cnew = if ($r.Content -is [byte[]]) { [Text.Encoding]::UTF8.GetString($r.Content) } else { [string]$r.Content }; $reached = $true; break }
         catch { if ($_.Exception.Message -match '404|Not Found') { $reached = $true; break } }
     }
     if ($cnew) {
