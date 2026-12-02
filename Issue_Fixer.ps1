@@ -3,7 +3,7 @@
 # Status / Owner / Comment columns. The text and objects of the deck are NEVER changed or added to.
 # Quick entry: instead of an issue sheet, the slide numbers and issue types can be typed in the hub page (env IF_LINES = a json file), and a new report is written.
 # S4C ISSUE FIXER SCRIPT
-$IF_VERSION = '2.1'   # shown at the start of the window; the updater compares this number with GitHub
+$IF_VERSION = '2.2'   # shown at the start of the window; the updater compares this number with GitHub
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -934,21 +934,41 @@ try {
                     $hid = @{}; $normId = $null
                     if ($styles) { foreach ($st in @($styles.SelectNodes('//w:style[@w:type="paragraph"]', $sn))) { $nm = $st.SelectSingleNode('w:name', $sn); if ($nm -and $nm.GetAttribute('val', $nsW) -match '(?i)^heading\s*\d') { $hid[$st.GetAttribute('styleId', $nsW)] = $true }; if ($st.GetAttribute('default', $nsW) -eq '1') { $normId = $st.GetAttribute('styleId', $nsW) } } }
                     $nEmpty = 0; $nKeep = 0
-                    foreach ($pa in @($doc.SelectNodes('//w:p', $dn))) {
+                    $hlv = @{}; if ($styles) { foreach ($st in @($styles.SelectNodes('//w:style[@w:type="paragraph"]', $sn))) { $nm = $st.SelectSingleNode('w:name', $sn); if ($nm) { $mh = [regex]::Match($nm.GetAttribute('val', $nsW), '(?i)^heading\s*(\d)'); if ($mh.Success) { $hlv[$st.GetAttribute('styleId', $nsW)] = [int]$mh.Groups[1].Value } } } }
+                    $allP = @($doc.SelectNodes('//w:p', $dn))
+                    # page numbers: Word saves a page-break marker where each page starts; without markers only the section is given
+                    $useMarks = ($doc.SelectNodes('//w:lastRenderedPageBreak', $dn).Count -gt 0)
+                    $page = 1; $sec = 'Start of the document'; $pgSec = New-Object System.Collections.Specialized.OrderedDictionary
+                    foreach ($pa in $allP) {
+                        if ($useMarks) { $page += $pa.SelectNodes('.//w:lastRenderedPageBreak', $dn).Count }
+                        else { if ($pa.SelectSingleNode('w:pPr/w:pageBreakBefore', $dn)) { $page++ }; $page += $pa.SelectNodes('.//w:br[@w:type="page"]', $dn).Count }
                         $ps = $pa.SelectSingleNode('w:pPr/w:pStyle', $dn); if (-not $ps) { continue }
-                        if (-not $hid.ContainsKey($ps.GetAttribute('val', $nsW))) { continue }
+                        $sid0 = $ps.GetAttribute('val', $nsW)
+                        if ($hlv.ContainsKey($sid0) -and $hlv[$sid0] -le 2) { $tx0 = ''; foreach ($tn in @($pa.SelectNodes('.//w:t', $dn))) { $tx0 += $tn.InnerText }; if ($tx0.Trim().Length -gt 0) { $sec = ($tx0.Trim() -replace '[|;]', ' ') ; if ($sec.Length -gt 60) { $sec = $sec.Substring(0, 60) } } }
+                        if (-not $hid.ContainsKey($sid0)) { continue }
                         $txt = ''; foreach ($tn in @($pa.SelectNodes('.//w:t', $dn))) { $txt += $tn.InnerText }
                         if ($txt.Trim().Length -gt 0) { continue }
                         if ($pa.SelectSingleNode('.//w:drawing | .//w:pict | .//w:object | .//w:sym | .//w:fldChar | .//w:fldSimple | .//w:instrText | .//w:footnoteReference | .//w:endnoteReference | .//w:commentReference | .//*[local-name()="oMath"]', $dn)) { $nKeep++; continue }
                         if ($normId) { [void]$ps.SetAttribute('val', $nsW, $normId) } else { [void]$ps.ParentNode.RemoveChild($ps) }
                         $ol = $pa.SelectSingleNode('w:pPr/w:outlineLvl', $dn); if ($ol) { [void]$ol.ParentNode.RemoveChild($ol) }
                         $nEmpty++
+                        $kk = $sec + '|' + $page; if ($pgSec.Contains($kk)) { $pgSec[$kk] = [int]$pgSec[$kk] + 1 } else { $pgSec[$kk] = 1 }
+                    }
+                    $whereTxt = ''
+                    if ($nEmpty) {
+                        $secs = New-Object System.Collections.Specialized.OrderedDictionary; $allPages = @()
+                        foreach ($kk in @($pgSec.Keys)) { $sp = $kk.Split([char]'|'); $sn1 = $sp[0]; $pg1 = [int]$sp[1]; $cn1 = [int]$pgSec[$kk]; $allPages += $pg1
+                            $lab = $(if ($useMarks) { 'page ' + $pg1 + ' (' } else { '(' }) + $cn1 + $(if ($cn1 -eq 1) { ' heading)' } else { ' headings)' })
+                            if ($secs.Contains($sn1)) { $secs[$sn1] = $secs[$sn1] + ', ' + $lab } else { $secs[$sn1] = $lab } }
+                        $lines = @(); foreach ($k1 in @($secs.Keys)) { $lines += ($k1 + ': ' + $secs[$k1]) }
+                        if ($useMarks) { $mn = ($allPages | Measure-Object -Minimum).Minimum; $mx = ($allPages | Measure-Object -Maximum).Maximum; $head = $(if ($mn -eq $mx) { 'Page ' + $mn } else { 'Pages ' + $mn + ' - ' + $mx }) } else { $head = 'Page numbers not saved in this file' }
+                        $whereTxt = $head + ' :: ' + ($lines -join ' ; ')
                     }
                     if ($nEmpty) { $dirty['word/document.xml'] = $true }
-                    $cache['emptyh'] = @{ Fixed = $nEmpty; Kept = $nKeep }
+                    $cache['emptyh'] = @{ Fixed = $nEmpty; Kept = $nKeep; Where = $whereTxt }
                 }
                 $eh = $cache['emptyh']
-                if ($eh.Fixed) { $status = 'Fixed'; $why = 'Changed ' + $eh.Fixed + ' empty heading paragraph(s) to Normal. Nothing else changed, no text was added or removed.'; if ($eh.Kept) { $why += ' ' + $eh.Kept + ' empty-looking heading(s) hold a picture or field and were left alone.' } }
+                if ($eh.Fixed) { $status = 'Fixed'; if ($eh.Where) { $f.Loc = $eh.Where }; $why = 'Changed ' + $eh.Fixed + ' empty heading paragraph(s) to Normal. Nothing else changed, no text was added or removed.'; if ($eh.Kept) { $why += ' ' + $eh.Kept + ' empty-looking heading(s) hold a picture or field and were left alone.' } }
                 elseif ($eh.Kept) { $why = 'The empty-looking heading(s) hold a picture, field or note reference, so they were left alone. A person should check them.' }
                 else { $status = 'False positive (likely)'; $why = 'No empty heading was found in the document. Nothing changed.' }
             }

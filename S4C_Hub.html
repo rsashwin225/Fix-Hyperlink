@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="s4c-hub-version" content="3.28">
+<meta name="s4c-hub-version" content="3.29">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>S4C Tools</title>
 <style>
@@ -886,17 +886,35 @@ async function qeRun(){if(job)return;const rows=qe.rows.filter(qeValid);if(!qe.f
   catch(e){x.state='ready';x.msg='Fixed copy will be saved in Documents\\S4C Output'}
   window.qeLines=rows.map(r=>({slides:(qeKind()==='word'&&!qeTbl(r.cond))?'':r.slides,cond:r.cond,note:r.note}));dzRender();startDrop()}
 function qeNorm(v){if(!Array.isArray(v))return[];if(v.length&&!Array.isArray(v[0]))return[v];return v}
-function qeResults(r){const rs=((r.progress||{}).results)||[];const box=$('qeRes');if(!rs.length){box.style.display='none';return}
-  const pg=r.progress||{};
-  const cls=s=>/^Fixed/.test(s)?'ok':/^False/.test(s)?'fp':'np';const lab=s=>/^Fixed/.test(s)?'Fixed':/^False/.test(s)?'Likely false positive':'Needs a person';
-  const it=dz.items.find(x=>x.outPath);const isW=!!window.qeWord;
+function qeResults(r){const pg=r.progress||{};const rs=pg.results||[];const box=$('qeRes');if(!rs.length){box.style.display='none';return}
+  const it=dz.items.find(x=>x.outPath);
   window.qeReport=it?it.outPath.replace(/ Fixed\.(pptx|docx)$/i,' Issue Report.xlsx'):'';window.qeFolder=it?it.outPath:'';
-  window.qeIgPath=pg.integrityReport||(it?it.outPath.replace(/\.(pptx|docx)$/i,' Integrity Report.xlsx'):'');
-  const c={ok:0,fp:0,np:0};rs.forEach(x=>c[cls(x.status)]++);
-  const ig=pg.integrity||'';const pass=/^PASS/i.test(ig)&&!(pg.flagged>0)&&!pg.integrityFailed;
-  const igBar=pg.integrityFailed?'<div class="qg wb"><span class="tg fp">NOT CHECKED</span><span>The integrity check could not finish. The text was not compared. Run the file again or compare it by hand.</span></div>':ig?'<div class="qg '+(pass?'okb':'wb')+'"><span class="tg '+(pass?'ok':'fp')+'">'+(pass?'PASS':'CHECK')+'</span><span>Integrity check: '+esc(pass?'all text is preserved, nothing was added or removed':(pg.flagged>0?pg.flagged+' change(s) need a look':ig))+'</span><span class="sp"></span><button type="button" class="btn" onclick="qeInteg()">View integrity report</button></div>':'';
-  box.innerHTML='<div class="qg"><span>'+rs.length+(isW?' finding':' slide')+(rs.length===1?'':'s')+' checked: '+c.ok+' fixed, '+c.fp+' likely false positive, '+c.np+' need a person</span><span class="sp"></span>'+(window.qeReport?'<button type="button" class="btn" onclick="qeGet(window.qeReport)">Download the issue report</button>':'')+'</div>'+igBar+'<div class="qig" id="qeIg"></div>'+
-   '<table><tr><th>'+(isW?'Where':'Slide')+'</th><th>Issue</th><th>Result</th><th>What the tool did</th></tr>'+rs.map(x=>'<tr><td>'+esc(x.slide)+'</td><td>'+esc(x.issue)+'</td><td><span class="tg '+cls(x.status)+'">'+lab(x.status)+'</span></td><td>'+esc(x.why)+'</td></tr>').join('')+'</table>';box.style.display=''}
+  window.qeIgPath=pg.integrityReport||(it?it.outPath.replace(/\.(pptx|docx)$/i,' Integrity Report.xlsx'):'');window.igPath=window.qeIgPath;
+  window.qeData={pg:pg,rs:rs,cnt:null,paras:''};qeDraw();
+  if(pg.integrity&&!pg.integrityFailed)qeCounts()}
+async function qeCounts(){try{const rs=await fetch('/api/integrity?path='+encodeURIComponent(window.qeIgPath),{headers:{'X-S4C':TOKEN}});if(!rs.ok)return;const j=await rs.json();
+  const sm=qeNorm(j.Summary),cn=qeNorm(j.Counts).slice(1);const want={Pictures:'Pictures',Charts:'Charts',Tables:'Tables',Hyperlinks:'Links'};
+  window.qeData.cnt=cn.filter(x=>want[x[0]]).map(x=>({n:want[x[0]],b:Number(x[1]||0),a:Number(x[2]||0),ok:/^Match/i.test(x[3]||'')}));
+  window.qeData.paras=(sm.find(x=>x[0]==='Paragraphs in the original')||[])[1]||'';qeDraw()}catch(e){}}
+function qeDraw(){const box=$('qeRes'),d=window.qeData;if(!d)return;const pg=d.pg,rs=d.rs;
+  const cls=s=>/^Fixed/.test(s)?'ok':/^False/.test(s)?'fp':'np';const lab=s=>/^Fixed/.test(s)?'Fixed':/^False/.test(s)?'Likely false positive':'Needs a person';
+  const isW=!!window.qeWord;const c={ok:0,fp:0,np:0};rs.forEach(x=>c[cls(x.status)]++);
+  const ig=pg.integrity||'';const flagged=Number(pg.flagged||0);const cnt=d.cnt||[];const bad=cnt.filter(x=>!x.ok);
+  let bar='';
+  if(pg.integrityFailed)bar='<div class="qg wb"><span class="tg fp">NOT CHECKED</span><span>The text check could not finish, so the text was not compared. Run the file again or compare it by hand.</span><span class="sp"></span><button type="button" class="btn" onclick="qeGet(window.qeReport)">Issue report</button></div>';
+  else if(ig){const pass=/^PASS/i.test(ig)&&flagged===0&&bad.length===0;
+    const msg=pass?'All text preserved. Nothing was added or removed.':(flagged>0?flagged+' text change(s) need a look.':(bad.length?bad.length+' item'+(bad.length===1?' needs':'s need')+' a look: '+bad.map(x=>x.n+' went from '+x.b+' to '+x.a).join(', ')+'.':ig));
+    bar='<div class="qg '+(pass?'okb':'wb')+'"><span class="tg '+(pass?'ok':'fp')+'">'+(pass?'PASS':'CHECK')+'</span><span>'+esc(msg)+'</span><span class="sp"></span><button type="button" class="btn" onclick="igOpen()">Open Excel report</button><button type="button" class="btn" onclick="qeGet(window.qeReport)">Issue report</button><button type="button" class="btn" onclick="if(window.qeFolder)api(\'/api/openfolder?path=\'+encodeURIComponent(window.qeFolder))">Open folder</button></div>'}
+  else bar='<div class="qg"><span>'+rs.length+' finding'+(rs.length===1?'':'s')+' checked</span><span class="sp"></span><button type="button" class="btn" onclick="qeGet(window.qeReport)">Issue report</button></div>';
+  let sumLine='';
+  if(ig&&!pg.integrityFailed){const allZero=cnt.length&&cnt.every(x=>x.b===0&&x.a===0);
+    sumLine='<div class="qg" style="font-weight:400;color:var(--fg2)"><span>'+(d.paras?esc(d.paras)+' paragraphs compared, ':'')+flagged+' text change'+(flagged===1?'':'s')+'.'+(allZero?' No pictures, charts, tables or links before or after.':'')+'</span><span class="sp"></span><a style="text-decoration:underline;cursor:pointer;font-size:13px" onclick="qeInteg()">Show details</a></div>';
+    if(cnt.length&&!allZero)sumLine+='<table style="margin:0"><tr><th></th><th>Before</th><th>After</th><th>Result</th></tr>'+cnt.map(x=>'<tr><td>'+esc(x.n)+'</td><td>'+x.b+'</td><td'+(x.ok?'':' style="background:var(--warn-bg);color:var(--warn);font-weight:700"')+'>'+x.a+'</td><td><span class="tg '+(x.ok?'ok':'fp')+'">'+(x.ok?'&#10003;':'Check')+'</span></td></tr>').join('')+'</table>'}
+  const where=x=>{const s=String(x.slide||'');const k=s.indexOf(' :: ');if(k<0)return esc(s);return '<b>'+esc(s.slice(0,k))+'</b><div style="color:var(--fg2);font-size:13px;margin-top:3px">'+s.slice(k+4).split(' ; ').map(esc).join('<br>')+'</div>'};
+  const pgNote=rs.some(x=>/^Pages? \d/.test(String(x.slide||'')))?'<div style="padding:10px 18px;color:var(--fg2);font-size:12.5px">Page numbers come from the page breaks Word saved in the file, so they can be one page off. The section name is always exact.</div>':'';
+  box.innerHTML=bar+sumLine+'<div class="qig" id="qeIg"></div>'+
+   '<table><tr><th>'+(isW?'Issue':'Slide')+'</th>'+(isW?'':'<th>Issue</th>')+'<th>Result</th>'+(isW?'<th>Where</th>':'')+'<th>What the tool did</th></tr>'+
+   rs.map(x=>isW?'<tr><td><b>'+esc(x.issue)+'</b></td><td><span class="tg '+cls(x.status)+'">'+lab(x.status)+'</span></td><td>'+where(x)+'</td><td>'+esc(x.why)+'</td></tr>':'<tr><td>'+esc(x.slide)+'</td><td>'+esc(x.issue)+'</td><td><span class="tg '+cls(x.status)+'">'+lab(x.status)+'</span></td><td>'+esc(x.why)+'</td></tr>').join('')+'</table>'+pgNote;box.style.display=''}
 async function qeInteg(){const b=$('qeIg');if(b.dataset.open==='1'){b.style.display='none';b.dataset.open='0';return}
   b.dataset.open='1';b.style.display='block';b.innerHTML='<div style="padding:10px 18px;color:var(--fg2)">Reading the integrity report...</div>';
   try{const rs=await fetch('/api/integrity?path='+encodeURIComponent(window.qeIgPath),{headers:{'X-S4C':TOKEN}});if(!rs.ok)throw new Error('not found');const j=await rs.json();
