@@ -3,7 +3,7 @@
 # Status / Owner / Comment columns. The text and objects of the deck are NEVER changed or added to.
 # Quick entry: instead of an issue sheet, the slide numbers and issue types can be typed in the hub page (env IF_LINES = a json file), and a new report is written.
 # S4C ISSUE FIXER SCRIPT
-$IF_VERSION = '1.9'   # shown at the start of the window; the updater compares this number with GitHub
+$IF_VERSION = '2.1'   # shown at the start of the window; the updater compares this number with GitHub
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -928,6 +928,29 @@ try {
                 if ($h.Changed) { $status = 'Fixed'; $why = 'Moved ' + $h.Changed + ' heading(s) up one level at a time so no level is skipped (for example Heading 1 then Heading 3 became Heading 1 then Heading 2). Text is unchanged; the headings may look different.'; if ($h.Missing) { $why += ' ' + $h.Missing + ' could not be changed because the style is missing.' } }
                 elseif ($h.Missing) { $why = 'A heading level is skipped but the document has no style for the level that is needed. A person should fix it.' }
                 else { $status = 'False positive (likely)'; $why = 'No heading level is skipped in the document. Nothing changed.' }
+            }
+            elseif ($c -eq 'empty heading' -or $c -match 'heading.*has no text') {
+                if (-not $cache.ContainsKey('emptyh')) {
+                    $hid = @{}; $normId = $null
+                    if ($styles) { foreach ($st in @($styles.SelectNodes('//w:style[@w:type="paragraph"]', $sn))) { $nm = $st.SelectSingleNode('w:name', $sn); if ($nm -and $nm.GetAttribute('val', $nsW) -match '(?i)^heading\s*\d') { $hid[$st.GetAttribute('styleId', $nsW)] = $true }; if ($st.GetAttribute('default', $nsW) -eq '1') { $normId = $st.GetAttribute('styleId', $nsW) } } }
+                    $nEmpty = 0; $nKeep = 0
+                    foreach ($pa in @($doc.SelectNodes('//w:p', $dn))) {
+                        $ps = $pa.SelectSingleNode('w:pPr/w:pStyle', $dn); if (-not $ps) { continue }
+                        if (-not $hid.ContainsKey($ps.GetAttribute('val', $nsW))) { continue }
+                        $txt = ''; foreach ($tn in @($pa.SelectNodes('.//w:t', $dn))) { $txt += $tn.InnerText }
+                        if ($txt.Trim().Length -gt 0) { continue }
+                        if ($pa.SelectSingleNode('.//w:drawing | .//w:pict | .//w:object | .//w:sym | .//w:fldChar | .//w:fldSimple | .//w:instrText | .//w:footnoteReference | .//w:endnoteReference | .//w:commentReference | .//*[local-name()="oMath"]', $dn)) { $nKeep++; continue }
+                        if ($normId) { [void]$ps.SetAttribute('val', $nsW, $normId) } else { [void]$ps.ParentNode.RemoveChild($ps) }
+                        $ol = $pa.SelectSingleNode('w:pPr/w:outlineLvl', $dn); if ($ol) { [void]$ol.ParentNode.RemoveChild($ol) }
+                        $nEmpty++
+                    }
+                    if ($nEmpty) { $dirty['word/document.xml'] = $true }
+                    $cache['emptyh'] = @{ Fixed = $nEmpty; Kept = $nKeep }
+                }
+                $eh = $cache['emptyh']
+                if ($eh.Fixed) { $status = 'Fixed'; $why = 'Changed ' + $eh.Fixed + ' empty heading paragraph(s) to Normal. Nothing else changed, no text was added or removed.'; if ($eh.Kept) { $why += ' ' + $eh.Kept + ' empty-looking heading(s) hold a picture or field and were left alone.' } }
+                elseif ($eh.Kept) { $why = 'The empty-looking heading(s) hold a picture, field or note reference, so they were left alone. A person should check them.' }
+                else { $status = 'False positive (likely)'; $why = 'No empty heading was found in the document. Nothing changed.' }
             }
             elseif ($c -eq 'different language tag') {
                 if (-not $cache.ContainsKey('lang')) {
