@@ -1,7 +1,7 @@
 # SLID Macro - numbers repeated slide titles (1 of 4), renames shapes, puts sideways photo credits under their picture (SDRS files only), fixes language tags.
 # Saves a remediated copy next to the original. (Self-updates from GitHub via SLID_Update.ps1.)
 # SLID MACRO SCRIPT
-$SLID_VERSION = '2.0'   # shown at the start of the window; the updater compares this number with GitHub
+$SLID_VERSION = '2.2'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -138,6 +138,70 @@ try {
         return ([regex]::Replace($t, '\s+', ' ')).Trim()
     }
     function Get-TitleKey($shape, $m) { return (Get-ShapeText $shape $m).ToLowerInvariant() }
+
+    # 0. title slide: when the chapter title sits in the Title placeholder in the middle and the "CHAPTER n" label sits above it in the Subtitle
+    #    placeholder, the label is read second. The two texts are swapped (label into Title at the top, chapter title into Subtitle below it) so the
+    #    reading order follows the page. Only the first slide, only when the Title starts below the label. The words are not changed.
+    $chapterSwap = ''
+    function Get-EffGeom($sp, $shape) {
+        $m = $nss[$sp]
+        $off = $shape.SelectSingleNode('p:spPr/a:xfrm/a:off', $m); $ext = $shape.SelectSingleNode('p:spPr/a:xfrm/a:ext', $m)
+        if ($off -and $ext) { return @([double]$off.GetAttribute('x'), [double]$off.GetAttribute('y'), [double]$ext.GetAttribute('cx'), [double]$ext.GetAttribute('cy')) }
+        $ph = $shape.SelectSingleNode('p:nvSpPr/p:nvPr/p:ph', $m); if (-not $ph) { return $null }
+        $idx = $ph.GetAttribute('idx'); $type = $ph.GetAttribute('type')
+        $layout = Get-RelTarget $sp '/slideLayout'; $chain = @($layout)
+        if ($layout) { $master = Get-RelTarget $layout '/slideMaster'; if ($master) { $chain += $master } }
+        foreach ($part in $chain) {
+            if (-not $part) { continue }
+            $ld = Read-Part $part; $lm = New-Ns $ld; $cand = $null
+            if ($idx) { $cand = $ld.SelectSingleNode('//p:sp[p:nvSpPr/p:nvPr/p:ph[@idx="' + $idx + '"]]', $lm) }
+            if (-not $cand -and $type) { $cand = $ld.SelectSingleNode('//p:sp[p:nvSpPr/p:nvPr/p:ph[@type="' + $type + '"]]', $lm) }
+            if ($cand) { $o2 = $cand.SelectSingleNode('p:spPr/a:xfrm/a:off', $lm); $e2 = $cand.SelectSingleNode('p:spPr/a:xfrm/a:ext', $lm)
+                if ($o2 -and $e2) { return @([double]$o2.GetAttribute('x'), [double]$o2.GetAttribute('y'), [double]$e2.GetAttribute('cx'), [double]$e2.GetAttribute('cy')) } }
+        }
+        return $null
+    }
+    function Set-Geom($sp, $shape, $g) {
+        $m = $nss[$sp]; $d = $docs[$sp]; $aNs = 'http://schemas.openxmlformats.org/drawingml/2006/main'; $pNs = 'http://schemas.openxmlformats.org/presentationml/2006/main'
+        $pr = $shape.SelectSingleNode('p:spPr', $m)
+        if (-not $pr) { $pr = $d.CreateElement('p', 'spPr', $pNs); $tb = $shape.SelectSingleNode('p:txBody', $m); [void]$shape.InsertBefore($pr, $tb) }
+        $xf = $pr.SelectSingleNode('a:xfrm', $m)
+        if (-not $xf) { $xf = $d.CreateElement('a', 'xfrm', $aNs); if ($pr.FirstChild) { [void]$pr.InsertBefore($xf, $pr.FirstChild) } else { [void]$pr.AppendChild($xf) } }
+        $o = $xf.SelectSingleNode('a:off', $m); if (-not $o) { $o = $d.CreateElement('a', 'off', $aNs); [void]$xf.AppendChild($o) }
+        $e = $xf.SelectSingleNode('a:ext', $m); if (-not $e) { $e = $d.CreateElement('a', 'ext', $aNs); [void]$xf.AppendChild($e) }
+        [void]$o.SetAttribute('x', [string][long]$g[0]); [void]$o.SetAttribute('y', [string][long]$g[1]); [void]$e.SetAttribute('cx', [string][long]$g[2]); [void]$e.SetAttribute('cy', [string][long]$g[3])
+    }
+    function Set-RunLook($sp, $tx, [int]$size) {
+        $m = $nss[$sp]; $d = $docs[$sp]; $aNs = 'http://schemas.openxmlformats.org/drawingml/2006/main'
+        foreach ($r in @($tx.SelectNodes('a:p/a:r', $m))) {
+            $rp = $r.SelectSingleNode('a:rPr', $m); if (-not $rp) { $rp = $d.CreateElement('a', 'rPr', $aNs); if ($r.FirstChild) { [void]$r.InsertBefore($rp, $r.FirstChild) } else { [void]$r.AppendChild($rp) } }
+            [void]$rp.SetAttribute('sz', [string]$size); [void]$rp.SetAttribute('b', '1')
+            if (-not $rp.SelectSingleNode('a:latin', $m)) { foreach ($tag in @('latin', 'cs')) { $f = $d.CreateElement('a', $tag, $aNs); [void]$f.SetAttribute('typeface', 'Arial'); [void]$rp.AppendChild($f) } }
+        }
+    }
+    if ($slideParts.Count -gt 0) {
+        $s1 = $slideParts[0]; $m1 = $nss[$s1]
+        $tShape = $docs[$s1].SelectSingleNode('//p:cSld/p:spTree/p:sp[p:nvSpPr/p:nvPr/p:ph[@type="ctrTitle" or @type="title"]]', $m1)
+        $sShape = $docs[$s1].SelectSingleNode('//p:cSld/p:spTree/p:sp[p:nvSpPr/p:nvPr/p:ph[@type="subTitle"]]', $m1)
+        if ($tShape -and $sShape) {
+            $tText = Get-ShapeText $tShape $m1; $sText = Get-ShapeText $sShape $m1
+            if ($tText -and ($sText -match '^(?i)chapter\s+([0-9]+|[ivxlc]+|[a-z]+)$')) {
+                $gT = Get-EffGeom $s1 $tShape; $gS = Get-EffGeom $s1 $sShape
+                if ($gT -and $gS -and ($gT[1] -gt $gS[1])) {
+                    $tBody = $tShape.SelectSingleNode('p:txBody', $m1); $sBody = $sShape.SelectSingleNode('p:txBody', $m1)
+                    $tPars = @($tBody.SelectNodes('a:p', $m1)); $sPars = @($sBody.SelectNodes('a:p', $m1))
+                    foreach ($pp in $tPars) { [void]$tBody.RemoveChild($pp) }
+                    foreach ($pp in $sPars) { [void]$sBody.RemoveChild($pp) }
+                    foreach ($pp in $sPars) { [void]$tBody.AppendChild($pp) }
+                    foreach ($pp in $tPars) { [void]$sBody.AppendChild($pp) }
+                    Set-Geom $s1 $tShape $gS; Set-Geom $s1 $sShape $gT
+                    Set-RunLook $s1 $tBody 3200; Set-RunLook $s1 $sBody 6000
+                    $chapterSwap = 'Slide 1: "' + $sText + '" moved into the Title (top) and "' + $tText + '" into the Subtitle (below it), so the reading order follows the slide'
+                }
+            }
+        }
+    }
+    if ($chapterSwap) { $report.Add($chapterSwap) } else { $report.Add('Title slide order: not changed (the chapter title is not in the middle below a CHAPTER label)') }
 
     # 1. repeated titles
     $keys = @{}
@@ -437,6 +501,15 @@ try {
                         $sorted.RemoveAt($i); $sorted.Insert($j, $s1); $moved = $true; break
                     }
                 }
+            }
+        }
+        # slide 1 only: the order is Title, then Subtitle, then the rest (picture and so on)
+        if ($slideParts.IndexOf($sp) -eq 0) {
+            $swSub = @($sorted | Where-Object { $_.Kind -eq 'Subtitle' }) | Select-Object -First 1
+            if ($swSub) {
+                $sorted.RemoveAt($sorted.IndexOf($swSub)); $swPos = 0
+                for ($q = 0; $q -lt $sorted.Count; $q++) { if ($sorted[$q].RK -eq 0) { $swPos = $q + 1 } }
+                $sorted.Insert($swPos, $swSub)
             }
         }
         $sorted = $sorted.ToArray()
