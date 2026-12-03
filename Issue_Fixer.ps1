@@ -3,7 +3,7 @@
 # Status / Owner / Comment columns. The text and objects of the deck are NEVER changed or added to.
 # Quick entry: instead of an issue sheet, the slide numbers and issue types can be typed in the hub page (env IF_LINES = a json file), and a new report is written.
 # S4C ISSUE FIXER SCRIPT
-$IF_VERSION = '2.2'   # shown at the start of the window; the updater compares this number with GitHub
+$IF_VERSION = '2.3'   # shown at the start of the window; the updater compares this number with GitHub
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -385,6 +385,7 @@ try {
     # the only text on the first slide gets the subtitle placeholder. Position, size, text and look stay as they are (the box keeps its own xfrm; bullets and spacing the
     # master would add to a body placeholder are switched off, and a missing font size is set to the 18 pt a text box has).
     $script:convNodes = New-Object System.Collections.Generic.List[object]
+    $script:relEdits = @{}
     function Convert-Loose([string]$part, [int]$slideIdx) {
         $out = [pscustomobject]@{ Credit = 0; Title = 0; Subtitle = 0; Body = 0 }
         $d = Get-Doc $part; $n = Get-Nsm $d
@@ -710,6 +711,83 @@ try {
             }
             else { $qr = Quick-Contrast $d $part; $status = $qr.Status; $why = $qr.Why }
         }
+        elseif ($f.Cond -match '(?i)(no|missing|without|empty)\s+(non-?empty\s+)?title\s+placeholder|title\s+placeholder\s+(is\s+)?(missing|empty)' -or $f.Mean -match '(?i)no\s+non-?empty\s+title\s+placeholder') {
+            # a slide whose title is not tied to the layout's title placeholder (typical after slides were pasted between decks): re-tie it. Text, position, size and look stay as they are.
+            $n = Get-Nsm $d; $tree = $d.SelectSingleNode('//p:cSld/p:spTree', $n)
+            $titleSh = @(); foreach ($s0 in (Shape-Children $tree)) { if ($s0.LocalName -ne 'sp') { continue }; $ph0 = $s0.SelectSingleNode('p:nvSpPr/p:nvPr/p:ph', $n); if ($ph0 -and (@('title', 'ctrTitle') -contains $ph0.GetAttribute('type'))) { $titleSh += $s0 } }
+            $layoutIdx = $null; $layoutHas = $false; $layout = Rel-Target $part 'slideLayout'
+            if ($layout) { $ld = Get-Doc $layout; if ($ld) { $ln = Get-Nsm $ld; foreach ($p2 in @($ld.SelectNodes('//p:sp/p:nvSpPr/p:nvPr/p:ph', $ln))) { if (@('title', 'ctrTitle') -contains $p2.GetAttribute('type')) { $layoutHas = $true; $layoutIdx = $p2.GetAttribute('idx'); break } } } }
+            $switched = $null
+            if (-not $layoutHas -and $layout) {
+                # the layout (usually Blank) has no title placeholder: move the slide to a layout of the same master that has one. Shapes keep their own position and size.
+                $hasBodyPh = $false; foreach ($s0 in (Shape-Children $tree)) { if ($s0.LocalName -eq 'sp') { $q0 = $s0.SelectSingleNode('p:nvSpPr/p:nvPr/p:ph', $n); if ($q0 -and (@('title', 'ctrTitle', 'subTitle') -notcontains $q0.GetAttribute('type'))) { $hasBodyPh = $true } } }
+                $curRel = Read-Entry $zip (($layout -replace '[^/]+$', '_rels/') + [IO.Path]::GetFileName($layout) + '.rels'); $curMaster = [regex]::Match($curRel, 'slideMasters/([^"]+)"').Groups[1].Value
+                $best = $null; $bestScore = -1
+                foreach ($en in @($zip.Entries | Where-Object { $_.FullName -match '^ppt/slideLayouts/slideLayout\d+\.xml$' })) {
+                    $lx = Read-Entry $zip $en.FullName; if (-not $lx) { continue }
+                    $lr = Read-Entry $zip ('ppt/slideLayouts/_rels/' + $en.Name + '.rels'); if ([regex]::Match($lr, 'slideMasters/([^"]+)"').Groups[1].Value -ne $curMaster) { continue }
+                    $phs = @([regex]::Matches($lx, '<p:ph\b[^>]*/?>') | ForEach-Object { $_.Value })
+                    $tcount = @($phs | Where-Object { $_ -match 'type="title"' -and $_ -notmatch 'orient="vert"' }).Count
+                    if ($tcount -ne 1) { continue }
+                    $others = @($phs | Where-Object { $_ -notmatch 'type="title"' })
+                    $score = 0
+                    if ($hasBodyPh) { if ($others.Count -eq 1 -and $others[0] -match 'idx="1"' -and $others[0] -notmatch 'orient=|sz="half"|type="pic"|type="body" sz') { $score = 3 } elseif ($others.Count -ge 1) { $score = 1 } }
+                    else { if ($others.Count -eq 0) { $score = 3 } else { $score = 1 } }
+                    if ($score -gt $bestScore) { $best = $en.FullName; $bestScore = $score }
+                }
+                if ($best) {
+                    $relPath = ($part -replace '[^/]+$', '_rels/') + [IO.Path]::GetFileName($part) + '.rels'
+                    if (-not $script:relEdits.ContainsKey($relPath)) { $script:relEdits[$relPath] = Read-Entry $zip $relPath }
+                    $oldName = [IO.Path]::GetFileName($layout); $newName = [IO.Path]::GetFileName($best)
+                    $script:relEdits[$relPath] = [regex]::Replace($script:relEdits[$relPath], 'slideLayouts/' + [regex]::Escape($oldName) + '"', 'slideLayouts/' + $newName + '"')
+                    $oldLayName = [regex]::Match((Read-Entry $zip $layout), '<p:cSld\s+name="([^"]*)"').Groups[1].Value; if (-not $oldLayName) { $oldLayName = 'a layout' }
+                    $newLayName = [regex]::Match((Read-Entry $zip $best), '<p:cSld\s+name="([^"]*)"').Groups[1].Value; if (-not $newLayName) { $newLayName = 'with a title' }
+                    $layout = $best; $switched = $newName
+                    $ld = Get-Doc $layout; $layoutHas = $false; $layoutIdx = $null
+                    if ($ld) { $ln = Get-Nsm $ld; foreach ($p2 in @($ld.SelectNodes('//p:sp/p:nvSpPr/p:nvPr/p:ph', $ln))) { if (@('title', 'ctrTitle') -contains $p2.GetAttribute('type')) { $layoutHas = $true; $layoutIdx = $p2.GetAttribute('idx'); break } } }
+                    # a text placeholder whose number does not exist on the new layout is tied to the layout's content placeholder
+                    if ($layoutHas -and $hasBodyPh) {
+                        $lidx = @{}; if ($ld) { foreach ($p2 in @($ld.SelectNodes('//p:sp/p:nvSpPr/p:nvPr/p:ph', $ln))) { $lidx[$p2.GetAttribute('idx')] = $p2.GetAttribute('type') } }
+                        $cidx = $null; foreach ($k in $lidx.Keys) { if ($k -and (@('', 'body', 'obj') -contains $lidx[$k]) -and -not $cidx) { $cidx = $k } }
+                        if ($cidx) { foreach ($s0 in (Shape-Children $tree)) { if ($s0.LocalName -ne 'sp') { continue }; $q0 = $s0.SelectSingleNode('p:nvSpPr/p:nvPr/p:ph', $n); if ($q0 -and (@('title', 'ctrTitle', 'subTitle') -notcontains $q0.GetAttribute('type')) -and -not $lidx.ContainsKey($q0.GetAttribute('idx'))) { $q0.SetAttribute('idx', $cidx); break } } }
+                    }
+                    Mark-Dirty $part
+                }
+            }
+            if (-not $layoutHas) { $why = 'The layout this slide uses has no title placeholder and no layout with a title was found in the deck, so the slide title cannot be tied to one. Choose a layout with a title (Home > Layout) and put the title text in it.' }
+            elseif ($titleSh.Count -gt 0) {
+                $withText = @($titleSh | Where-Object { (Shape-Text $_).Trim() })
+                if ($withText.Count -eq 0) { $why = 'The title placeholder on this slide is empty. Writing the title text is a content decision, so this tool leaves it to a person.' }
+                else {
+                    $want = if ($layoutIdx) { $layoutIdx } else { '' }; $cnt = 0
+                    foreach ($ts in $withText) {
+                        $ph1 = $ts.SelectSingleNode('p:nvSpPr/p:nvPr/p:ph', $n); $cur = $ph1.GetAttribute('idx'); $curN = if ($cur) { $cur } else { '0' }; $wantN = if ($want) { $want } else { '0' }
+                        if ($curN -ne $wantN) { if ($want) { $ph1.SetAttribute('idx', $want) } else { [void]$ph1.Attributes.RemoveNamedItem('idx') }; $cnt++ }
+                    }
+                    if ($cnt -or $switched) { Mark-Dirty $part; $status = 'Fixed'; $why = $(if ($switched) { 'The slide used a layout with no title placeholder (' + '"' + $oldLayName + '"), so its title could not be recognised. The slide now uses the layout "' + $newLayName + '" and the title is tied to its title placeholder. ' } else { 'The slide title had a placeholder number that does not exist on the layout (typical after pasting slides from another deck), so it was not recognised as the title. It is now tied to the layout title placeholder. ' }) + 'Text, position, size and look are unchanged.' }
+                    else { $status = 'False positive (likely)'; $why = 'The slide already has a title placeholder with text that is tied to the layout title. Nothing changed.' }
+                }
+            }
+            else {
+                # no title placeholder at all: the topmost loose text box in the top fifth of the slide becomes the title placeholder
+                $sldH2 = 6858000.0; $mH2 = [regex]::Match($pres, '<p:sldSz\s[^>]*?cy="(\d+)"'); if ($mH2.Success) { $sldH2 = [double]$mH2.Groups[1].Value }
+                $cand = $null; $candY = 1e12
+                foreach ($s0 in (Shape-Children $tree)) {
+                    if ($s0.LocalName -ne 'sp' -or $s0.SelectSingleNode('p:nvSpPr/p:nvPr/p:ph', $n)) { continue }
+                    $tx = (Shape-Text $s0).Trim(); if (-not $tx -or $tx -match '^\s*.?\s*(©|\(c\))') { continue }
+                    $bb2 = Get-Bounds $s0 $part; if (-not $bb2) { continue }
+                    if ([double]$bb2[1] -lt ($sldH2 * 0.2) -and [double]$bb2[1] -lt $candY) { $cand = $s0; $candY = [double]$bb2[1] }
+                }
+                if (-not $cand) { $why = 'The slide has no title placeholder and no text box near the top that could be the title. A person has to add the title.' }
+                else {
+                    $nvPr = $cand.SelectSingleNode('p:nvSpPr/p:nvPr', $n); $ph2 = $d.CreateElement('p', 'ph', $nsP); $ph2.SetAttribute('type', 'title'); [void]$nvPr.PrependChild($ph2)
+                    $cnv = $cand.SelectSingleNode('p:nvSpPr/p:cNvSpPr', $n)
+                    if ($cnv) { if ($cnv.GetAttribute('txBox')) { [void]$cnv.Attributes.RemoveNamedItem('txBox') }; if (-not $cnv.SelectSingleNode('a:spLocks', $n)) { $lk = $d.CreateElement('a', 'spLocks', $nsA); $lk.SetAttribute('noGrp', '1'); [void]$cnv.AppendChild($lk) } }
+                    $nv = $cand.SelectSingleNode('p:nvSpPr/p:cNvPr', $n); if ($nv -and $nv.GetAttribute('name') -notmatch '^Title') { $nv.SetAttribute('name', 'Title 1') }
+                    Mark-Dirty $part; $status = 'Fixed'; $why = 'The slide had no title placeholder, so the text box at the top of the slide ("' + ((Shape-Text $cand).Trim() -replace '\s+', ' ') + '") was made the title placeholder. Text, position, size and look are unchanged.'
+                }
+            }
+        }
         elseif ($f.Cond -match '(?i)title is not first') {
             $tree = $d.SelectSingleNode('//p:cSld/p:spTree', (Get-Nsm $d)); $sh = Shape-Children $tree
             $t = $null; foreach ($s in $sh) { if (Is-Title $s) { $t = $s; break } }
@@ -776,6 +854,7 @@ try {
         if ($bagB -ne $bagA) { throw ('Stopped: the text on ' + $part + ' would have changed. Nothing was saved.') }
     }
     foreach ($part in @($dirty.Keys)) { Write-Entry $zip $part (Save-Xml $docs[$part]) }
+    foreach ($rk in @($script:relEdits.Keys)) { Write-Entry $zip $rk $script:relEdits[$rk] }
 } catch {
     try { $zip.Dispose() } catch {}
     Remove-Item -LiteralPath $outPptx -Force -ErrorAction SilentlyContinue

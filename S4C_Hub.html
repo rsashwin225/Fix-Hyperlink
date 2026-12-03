@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="s4c-hub-version" content="3.29">
+<meta name="s4c-hub-version" content="3.30">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>S4C Tools</title>
 <style>
@@ -853,7 +853,7 @@ function dzDone(was,r){const t=TOOLS.find(x=>x.file===was.tool);
   const _sel=select;select=function(i){_sel(i);dzRender()};
 })();
 /* ---------- Issues Fix quick entry ---------- */
-const QE_PPT=[['Text contrast may be insufficient','Text contrast'],['Different regional language','Different language tag'],['Reading order may not match','Reading order'],['Loose text box','Loose text box']];
+const QE_PPT=[['Text contrast may be insufficient','Text contrast'],['Different regional language','Different language tag'],['Reading order may not match','Reading order'],['Loose text box','Loose text box'],['No non-empty title placeholder','No title placeholder']];
 const QE_WORD=[['Repeat header row','Repeat header row'],['Table has no header row marked','Table has no header row marked'],['Heading level skipped','Heading level skipped'],['Different language tag','Different language tag'],['Document title not set','Document title not set'],['Empty heading','Empty heading']];
 let qe={rows:[{slides:'',cond:'',note:''}],file:null};
 function qeKind(){return !qe.file?null:/\.docx$/i.test(qe.file.name)?'word':'ppt'}
