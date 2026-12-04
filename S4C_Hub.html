@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>S4C Tools</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="s4c-hub-version" content="2.4">
+<meta name="s4c-hub-version" content="2.5">
 <style>
 :root{--sans:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
 --bg:#f4f6fb;--bg2:#ffffff;--card:#ffffff;--card2:#eef1f8;--line:#dfe4ee;--fg:#152033;--fg2:#44506a;--fg3:#77839b;
@@ -173,7 +173,7 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 </style></head>
 <body>
 <div class="wrap">
-<div class="hdr"><div class="logo">S4C <i>Tools</i></div><span class="pill" style="font-size:11.5px;padding:3px 10px;color:var(--fg3)" id="verPill">Hub v2.4</span><small>Accessibility remediation tools</small><div class="sp"></div>
+<div class="hdr"><div class="logo">S4C <i>Tools</i></div><span class="pill" style="font-size:11.5px;padding:3px 10px;color:var(--fg3)" id="verPill">Hub v2.5</span><small>Accessibility remediation tools</small><div class="sp"></div>
 <div class="upd"><button class="pill" id="updBtn" aria-haspopup="true" aria-expanded="false" onclick="checkUpd()">Check for updates</button><div class="pop hide" id="updPop"></div></div>
 <div class="upd"><button class="pill" id="setBtn" aria-haspopup="true" aria-expanded="false" onclick="openSet()">Settings</button><div class="pop hide" id="setPop"></div></div>
 <button class="pill" id="tgPop" aria-pressed="false" aria-label="Switch to dark theme" title="Dark theme" style="width:42px;height:42px;padding:0;display:grid;place-items:center;font-size:18px;line-height:1" onclick="toggleTheme()">&#9790;</button>
@@ -228,7 +228,7 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 /* ========== S4C Hub v2.0 — wired to real backend ========== */
 var TOKEN='__S4C_TOKEN__';
 var $=function(i){return document.getElementById(i)};
-var PAGE_VER='2.4';
+var PAGE_VER='2.5';
 
 /* ---- tool metadata ---- */
 var TOOLS=[
@@ -462,21 +462,31 @@ function setGH(k){GH_STATE=k;var g=GH_MAP[k]||GH_MAP.chk;$('gh').className='gh '
 
 /* ---- global update popup ---- */
 var HUBU=null;
-function hubRow(){var h=HUBU;if(!h)return '';var cur='v'+(h.version||PAGE_VER);
- if(h.status==='available')return '<div class="urow"><b>S4C Tools (Hub)</b><em>'+cur+(h.next&&h.next!==h.version?' → v'+esc(h.next):'')+'</em><span class="new">Update available</span></div><div class="ufiles">Will replace: '+esc((h.files||[]).map(function(f){return f.split(' ')[0]}).join(', '))+'</div>';
- if(h.status==='updated')return '<div class="urow"><b>S4C Tools (Hub)</b><em>'+(h.next?'v'+esc(h.next):cur)+'</em><span class="ok">Updated</span></div>'+(h.restart&&!h.canRestart?'<div class="ufiles">Close S4C Tools and open it again to finish the update.</div>':'');
- if(h.status==='offline')return '<div class="urow"><b>S4C Tools (Hub)</b><em>'+cur+'</em><span class="new">Not connected</span></div>';
- return '<div class="urow"><b>S4C Tools (Hub)</b><em>'+cur+'</em><span class="ok">Up to date</span></div>'+(h.restart&&!h.canRestart?'<div class="ufiles">Close S4C Tools and open it again to finish the update.</div>':'')}
-function updHtml(){var n=VER.filter(function(v){return v[1]!==v[2]}).length+(HUBU&&HUBU.status==='available'?1:0),pk=Object.keys(PREV).length;
- if(window._updState==='checking')return '<h4>Checking for updates</h4><p class="s"><span class="spin"></span>Contacting GitHub...</p>';
- if(window._updState==='updating')return '<h4>Updating</h4><p class="s"><span class="spin"></span>Downloading and installing...</p>';
- var rows=VER.map(function(v){var o=v[1]===v[2];return '<div class="urow"><b>'+v[0]+'</b><em>'+(o?'v'+v[1]:'v'+v[1]+' → v'+v[2])+'</em><span class="'+(o?'ok':'new')+'">'+(o?'Up to date':'Update available')+'</span></div>'+(o?'':'<div class="ufiles">Will replace: '+esc(v[3])+'</div>')}).join('');rows=hubRow()+rows;
+/* "Check for updates" checks GitHub AND installs anything newer: the S4C Tools page/hub first, then every tool */
+function stTag(st){return st==='updated'?['ok','Updated']:st==='available'?['new','Update available']:st==='offline'?['new','Could not check']:st==='kept'?['new','Kept your copy']:['ok','Up to date']}
+function hubRow(){var h=HUBU;if(!h)return '';var st=h.status==='unknown'?'offline':h.status,ver=st==='updated'&&h.next?h.next:(h.version||PAGE_VER),tg=stTag(st);
+ var note=st==='updated'?(h.restart?(h.canRestart?'Restarting S4C Tools to use the new version...':'Close S4C Tools and open it again to finish the update.'):'Reloading the page...'):st==='offline'?('Could not reach GitHub'+(h.reason?': '+h.reason:'')+'.'):'';
+ return '<div class="urow"><b>S4C Tools (Hub)</b><em>v'+esc(ver)+'</em><span class="'+tg[0]+'">'+tg[1]+'</span></div>'+(note?'<div class="ufiles">'+esc(note)+'</div>':'')}
+function updHtml(){var pk=Object.keys(PREV).length;
+ if(window._updState==='checking'||window._updState==='updating')return '<h4>Checking for updates</h4><p class="s"><span class="spin"></span>Checking GitHub and installing any new version. This can take up to a minute.</p>';
+ var nUpd=VER.filter(function(v){return v[4]==='updated'}).length+(HUBU&&HUBU.status==='updated'?1:0);
+ var off=VER.some(function(v){return v[4]==='offline'})||(HUBU&&(HUBU.status==='offline'||HUBU.status==='unknown'));
+ var rows=hubRow()+VER.map(function(v){var st=v[4]||'latest',tg=stTag(st);return '<div class="urow"><b>'+v[0]+'</b><em>'+(st==='updated'&&v[6]&&v[6]!==v[1]?'v'+v[6]+' → v'+v[1]:'v'+v[1])+'</em><span class="'+tg[0]+'">'+tg[1]+'</span></div>'}).join('');
  var undo=pk?'<div class="undo"><span>Updated just now. The previous version is kept.</span><button class="btn sm" onclick="undoAll()">Undo update</button></div>':'';
- return '<h4>'+(n?n+' update'+(n>1?'s':'')+' available':'You are up to date')+'</h4><p class="s">'+(n?'Only the files listed below change. The old version is kept, so you can undo.':'All tools are on the latest version.')+'</p>'+rows+undo+'<div style="display:flex;gap:8px;margin-top:12px;justify-content:flex-end"><button class="btn" onclick="closeUpd()">Close</button>'+(n?'<button class="btn pri" onclick="doUpd()">Update now</button>':'<button class="btn" onclick="checkUpd(true)">Check again</button>')+'</div>'}
+ var title=nUpd?nUpd+' update'+(nUpd>1?'s':'')+' installed':off?'Could not reach GitHub':'You are up to date';
+ var sub=nUpd?'The previous version is kept, so you can undo.'+(off?' Some items could not be checked.':''):off?'Some items could not be checked. Check the internet or proxy connection, then try again.':'S4C Tools and every tool are on the latest version.';
+ return '<h4>'+title+'</h4><p class="s">'+sub+'</p>'+rows+undo+'<div style="display:flex;gap:8px;margin-top:12px;justify-content:flex-end"><button class="btn" onclick="closeUpd()">Close</button><button class="btn" onclick="checkUpd(true)">Check again</button></div>'}
 function closeUpd(){$('updPop').classList.add('hide');$('updBtn').setAttribute('aria-expanded','false')}
-function checkUpd(force){var p=$('updPop');if(!force&&!p.classList.contains('hide')){closeUpd();return}p.classList.remove('hide');$('updBtn').setAttribute('aria-expanded','true');window._updState='checking';p.innerHTML=updHtml();setGH('chk');api('/api/updateall?mode=check',{quiet:true}).then(function(){pollUpdateAll()}).catch(function(){window._updState='';p.innerHTML=updHtml()})}
-function pollUpdateAll(){var iv=setInterval(function(){api('/api/updateallstatus',{quiet:true}).then(function(d){if(!d.done)return;clearInterval(iv);d.tools.forEach(function(t){var v=vOf(t.name);if(!v)return;if(t.status==='available'){var m=t.message.match(/version (\S+)/);if(m)v[2]=m[1]}else if(t.status==='updated'){v[1]=v[2]}else if(t.status==='latest')v[2]=v[1]});HUBU=d.hub||null;if(d.tools.some(function(t){return t.status==='offline'})||(HUBU&&HUBU.status==='offline'))setGH('off');else setGH('ok');window._updState='';$('updPop').innerHTML=updHtml();refresh();
- if(HUBU&&(HUBU.status==='updated'||HUBU.status==='latest')){if(HUBU.restart&&HUBU.canRestart){toast('S4C Tools was updated. Restarting...');setTimeout(function(){api('/api/restart',{quiet:true}).then(function(){setTimeout(function(){location.reload()},2500)}).catch(function(){})},1200)}else if(!HUBU.restart&&HUBU.version&&HUBU.version!==PAGE_VER){toast('S4C Tools was updated. Reloading...');setTimeout(function(){location.reload()},1500)}}
+function checkUpd(force){var p=$('updPop');if(!force&&!p.classList.contains('hide')){closeUpd();return}p.classList.remove('hide');$('updBtn').setAttribute('aria-expanded','true');window._updState='checking';p.innerHTML=updHtml();setGH('chk');api('/api/updateall',{quiet:true}).then(function(){pollUpdateAll()}).catch(function(){window._updState='';p.innerHTML=updHtml()})}
+function applyHubUpdate(h){if(!h)return;
+ if(h.restart&&h.canRestart){toast('S4C Tools was updated. Restarting...');setTimeout(function(){api('/api/restart',{quiet:true}).catch(function(){});var tries=0,iv=setInterval(function(){tries++;fetch('/?t='+Date.now(),{cache:'no-store'}).then(function(r){if(r.ok){clearInterval(iv);location.reload()}}).catch(function(){});if(tries>40){clearInterval(iv);location.reload()}},1500)},1200)}
+ else if(!h.restart&&h.version&&h.version!==PAGE_VER){toast('S4C Tools was updated. Reloading...');setTimeout(function(){location.reload()},1500)}}
+function pollUpdateAll(){var iv=setInterval(function(){api('/api/updateallstatus',{quiet:true}).then(function(d){if(!d.done)return;clearInterval(iv);
+ d.tools.forEach(function(t){var v=vOf(t.name);if(!v)return;v[4]=t.status;v[5]=t.message;
+  if(t.status==='updated'){var m=(t.message||'').match(/Updated (\S+) -> (\S+)/),m2=(t.message||'').match(/\((\S+)\)/);v[6]=v[1];if(m){v[6]=m[1];v[1]=m[2]}else if(m2)v[1]=m2[1];v[2]=v[1];PREV[t.name]=1}
+  else if(t.status==='available'){var m3=(t.message||'').match(/version (\S+)/);if(m3)v[2]=m3[1]}else v[2]=v[1]});
+ HUBU=d.hub||null;if(d.tools.some(function(t){return t.status==='offline'})||(HUBU&&HUBU.status==='offline'))setGH('off');else setGH('ok');window._updState='';$('updPop').innerHTML=updHtml();refresh();
+ if(HUBU&&(HUBU.status==='updated'||HUBU.status==='latest'))applyHubUpdate(HUBU);
 }).catch(function(){clearInterval(iv);window._updState='';$('updPop').innerHTML=updHtml()})},1000)}
 function doUpd(){window._updState='updating';$('updPop').innerHTML=updHtml();api('/api/updateall',{quiet:true}).then(function(){pollUpdateAll()}).catch(function(){window._updState='';$('updPop').innerHTML=updHtml()})}
 function undoAll(){var tasks=Object.keys(PREV);if(!tasks.length)return;var done=0;tasks.forEach(function(n){var t=TOOLS.filter(function(x){return x.n===n})[0];if(!t){done++;return}api('/api/undoupdate?file='+encodeURIComponent(t.file),{quiet:true}).then(function(){delete PREV[n];if(++done>=tasks.length)loadState()}).catch(function(){if(++done>=tasks.length)loadState()})})}
@@ -539,5 +549,7 @@ function loadState(){api('/api/state'+(DAY&&DAY!==TODAY?'?day='+encodeURICompone
 function loadWorkLog(){api('/api/state'+(DAY&&DAY!==TODAY?'?day='+encodeURIComponent(DAY):''),{quiet:true}).then(function(d){LOG=d.rows||[];drawLog()}).catch(function(){})}
 
 /* ---- init ---- */
-(function(){loadPrefs();loadState();setInterval(function(){api('/api/hub',{quiet:true}).then(function(d){if(d&&d.version&&d.version!==PAGE_VER){$('verPill').textContent='Hub v'+d.version;if(d.restart&&d.canRestart){toast('A new version is ready. Restarting...');setTimeout(function(){api('/api/restart',{quiet:true}).then(function(){setTimeout(function(){location.reload()},2000)})},1500)}}}).catch(function(){})},30000)})();
+(function(){loadPrefs();loadState();setInterval(function(){if(JOB_POLL||window._updState)return;api('/api/hub',{quiet:true}).then(function(d){if(!d||!d.done)return;var newer=d.version&&d.version!==PAGE_VER;if(!newer&&!d.restart)return;$('verPill').textContent='Hub v'+(d.version||PAGE_VER);
+ if(d.restart&&!d.canRestart){if(!window._toldReopen){window._toldReopen=1;toast('A new version of S4C Tools is ready. Close it and open it again.')}return}
+ applyHubUpdate({restart:d.restart,canRestart:d.canRestart,version:d.version})}).catch(function(){})},20000)})();
 </script></body></html>
