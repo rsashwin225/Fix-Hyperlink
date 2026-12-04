@@ -9,6 +9,7 @@ $info = @{
     'SLID_Macro.ps1'   = @('SLID Tool',    'SLID MACRO SCRIPT',    "SLID_VERSION\s*=\s*'([^']+)'")
     'AltText_Tool.ps1' = @('Alt Text Tool', 'ALT TEXT TOOL SCRIPT', "ALT_VERSION\s*=\s*'([^']+)'")
     'Issue_Fixer.ps1'  = @('Issues Fix',   'S4C ISSUE FIXER SCRIPT', "IF_VERSION\s*=\s*'([^']+)'")
+    'Skill_Drill.ps1'  = @('Skill Drill Tool', 'SKILL DRILL TOOL SCRIPT', "SD_VERSION\s*=\s*'([^']+)'")
     'Link_Fixer.ps1'   = @('Hyperlink Tool',    '# Link_Fixer.ps1',     '(?m)^\$LF_VERSION\s*=\s*(\d+)')
 }[$Tool]
 if (-not $info) { Write-Host ('Unknown tool: ' + $Tool) -ForegroundColor Red; exit 0 }

@@ -27,7 +27,7 @@ if (Test-Path -LiteralPath $logPath) {
     foreach ($l in [IO.File]::ReadAllLines($logPath, [Text.Encoding]::UTF8)) {
         $c = $l.Split("`t")
         if ($c.Count -lt 8 -or $c[0] -ne $key) { continue }
-        $rows += [pscustomobject]@{ Time = $c[1]; User = $c[2]; Tool = $(switch ($c[3]) { 'Word Fixer' { 'Word Tool' } 'SLID Macro' { 'SLID Tool' } 'IMBK Macro' { 'IMBK Tool' } 'Issue Fixer' { 'Issues Fix' } 'Link Fixer' { 'Hyperlink Tool' } default { $c[3] } }); In = $c[4]; Out = $c[5]; Count = $c[6]; Unit = $c[7] }
+        $rows += [pscustomobject]@{ Time = $c[1]; User = $c[2]; Tool = $(switch ($c[3]) { 'Word Fixer' { 'Word Tool' } 'SLID Macro' { 'SLID Tool' } 'IMBK Macro' { 'IMBK Tool' } 'Issue Fixer' { 'Issues Fix' } 'Link Fixer' { 'Hyperlink Tool' } 'Skill Drill' { 'Skill Drill Tool' } default { $c[3] } }); In = $c[4]; Out = $c[5]; Count = $c[6]; Unit = $c[7] }
     }
 }
 

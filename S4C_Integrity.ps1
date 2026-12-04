@@ -371,6 +371,7 @@ $script:IG_Rules = @{
     'IMBK Macro'  = 'Allowed: figures moved and boxes resized (no text change). Any added, removed or changed text is flagged.'
     'Alt Text Tool' = 'Allowed: alt text on pictures (it is not slide text). Any slide text change is flagged.'
     'Link Fixer'  = 'Allowed: hyperlink text rewritten in paragraphs that contain a hyperlink. Spacing or punctuation-only changes are always flagged.'
+    'Skill Drill' = 'Allowed: the Skill Drill title line restyled as Heading 1 (no text change). Any added, removed or changed text is flagged.'
     'Issue Fixer' = 'Allowed: language tags, reading order, shape names, colours and title placeholders. No text may change; any text change is flagged.'
 }
 
@@ -493,7 +494,7 @@ function Test-Integrity([string]$tool, [string]$orig, [string]$fixed, [string]$r
 
 # ---------------------------------------------------------------- after a tool has run: check every file it saved
 function Invoke-IntegrityRun([string]$toolFile, [datetime]$since) {
-    $names = @{ 'Word_Fixer.ps1' = 'Word Fixer'; 'SLID_Macro.ps1' = 'SLID Macro'; 'IMBK_Macro.ps1' = 'IMBK Macro'; 'AltText_Tool.ps1' = 'Alt Text Tool'; 'Link_Fixer.ps1' = 'Link Fixer'; 'Issue_Fixer.ps1' = 'Issue Fixer' }
+    $names = @{ 'Word_Fixer.ps1' = 'Word Fixer'; 'SLID_Macro.ps1' = 'SLID Macro'; 'IMBK_Macro.ps1' = 'IMBK Macro'; 'AltText_Tool.ps1' = 'Alt Text Tool'; 'Link_Fixer.ps1' = 'Link Fixer'; 'Issue_Fixer.ps1' = 'Issue Fixer'; 'Skill_Drill.ps1' = 'Skill Drill' }
     if (-not $names.ContainsKey($toolFile)) { return }
     $tool = $names[$toolFile]
     $base = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [IO.Path]::GetTempPath() }

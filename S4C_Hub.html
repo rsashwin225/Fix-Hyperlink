@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="s4c-hub-version" content="3.30">
+<meta name="s4c-hub-version" content="3.32">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>S4C Tools</title>
 <style>
@@ -414,6 +414,186 @@ code{font-family:Consolas,"Cascadia Mono",monospace;font-size:12.5px;background:
 .hbtn.pill{width:auto;padding:0 14px;gap:8px;border-radius:18px;display:flex;align-items:center;font:500 13px var(--sans);color:var(--fg2);margin-right:10px;white-space:nowrap}
 .hbtn.pill svg{width:16px;height:16px}.hbtn.pill:disabled{opacity:.7;cursor:default}
 .hbtn.spinning svg{animation:rnsp 1s linear infinite}
+/* ======================= S4C Tools 3.31 design layer ======================= */
+:root{
+ --sans:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;--serif:var(--sans);
+ --bg:#f4f6fb;--nav:#eef1f8;--card:#ffffff;--card2:#eef1f8;--stroke:#dfe4ee;--stroke2:#cdd5e4;
+ --fg:#152033;--fg2:#44506a;--fg3:#77839b;--fg4:#97a1b6;
+ --brand:#3556d8;--brand-h:#2a45b5;--brand-bg:#e8edfd;--brand-st:#b9c6f5;--on-brand:#ffffff;
+ --ok:#15803d;--ok-bg:#e6f4ea;--ok-st:#b7dfc3;--warn:#b45309;--warn-bg:#fdf0dc;--warn-st:#f0d3a1;
+ --err:#b42318;--err-bg:#fdecea;--err-st:#f3bdb7;--info-bg:#eef1f8;--info-st:#dfe4ee;
+ --sh1:0 1px 2px rgba(21,32,51,.06);--sh2:0 1px 2px rgba(21,32,51,.06),0 8px 24px rgba(21,32,51,.06);
+ --sh3:0 2px 4px rgba(21,32,51,.08),0 16px 36px rgba(21,32,51,.16);
+ --word:#2b6cb0;--ppt:#c2410c;--both:#6d28d9;--paper:#ffffff;
+}
+body.dark{
+ --bg:#0f1420;--nav:#171d2c;--card:#171d2c;--card2:#212a3e;--stroke:#2a3347;--stroke2:#3a4560;
+ --fg:#eef1f8;--fg2:#bcc5d9;--fg3:#8793ac;--fg4:#6b7690;
+ --brand:#8aa4ff;--brand-h:#a5b9ff;--brand-bg:#1c2547;--brand-st:#34437e;--on-brand:#0b1020;
+ --ok:#5fd68a;--ok-bg:#17301f;--ok-st:#2c5a3a;--warn:#f2b45a;--warn-bg:#33260f;--warn-st:#6a4a1a;
+ --err:#ff9d92;--err-bg:#3a1d18;--err-st:#6e3128;--info-bg:#212a3e;--info-st:#2a3347;
+ --sh1:0 1px 2px rgba(0,0,0,.3);--sh2:0 8px 24px rgba(0,0,0,.35);--sh3:0 16px 36px rgba(0,0,0,.5);
+ --word:#6aa5ea;--ppt:#f08a5a;--both:#a98bf0;--paper:#171d2c;
+}
+html,body{height:auto}
+body{min-height:100vh;font:15px/22px var(--sans)}
+.shell{display:block;height:auto}
+.nav,.waffle,.appname,.hsearch{display:none!important}
+.content{overflow:visible}
+.n-old{display:none!important}
+.page{max-width:1100px;margin:0 auto;padding:0 22px 150px}
+.hdr{height:auto;background:transparent;border:0;padding:20px 22px;max-width:1144px;margin:0 auto;gap:10px;flex-wrap:wrap}
+.n-tagline{color:var(--fg3);padding-left:12px;border-left:1.5px solid var(--stroke);font-size:13.5px}
+.n-logo{font-weight:800;font-size:21px;letter-spacing:-.02em}.n-logo i{font-style:normal;color:var(--brand)}
+
+.n-tabs{display:flex;gap:4px;margin-left:12px}
+.n-tab{border:0;background:none;padding:7px 14px;border-radius:999px;font-weight:600;color:var(--fg2);cursor:pointer;font-size:14px}
+.n-tab:hover{background:var(--card2)}
+.n-tab.on{background:var(--brand-bg);color:var(--brand)}
+.n-tab small{margin-left:6px;font-size:11.5px;font-weight:700;background:var(--card2);border-radius:999px;padding:1px 7px;color:var(--fg2)}
+.n-tab small:empty{display:none}
+.hbtn{border:1.5px solid var(--stroke);background:var(--card);color:var(--fg)}
+.hbtn.pill{width:auto;padding:0 16px;border-radius:999px;font-weight:600;font-size:13px;gap:8px;display:inline-flex;align-items:center;height:36px}
+.hbtn.pill.spinning svg{animation:rnsp 1s linear infinite}
+#theme{font-size:18px;line-height:1}
+.avatar{background:var(--brand-bg);color:var(--brand);font-family:var(--sans);font-weight:700}
+.btn{border-radius:12px;border:1.5px solid var(--stroke);font-weight:600}
+.btn.pri{background:var(--brand);border-color:var(--brand);color:var(--on-brand);box-shadow:none}
+.btn.pri:hover{background:var(--brand-h);border-color:var(--brand-h)}
+.card,.stat{border-radius:18px;box-shadow:var(--sh2)}
+.phead h1{font-family:var(--sans);font-weight:800;letter-spacing:-.03em}
+.dlg h3{font-family:var(--sans);font-weight:800}
+.off{background:rgba(15,20,32,.45)}
+/* stepper */
+.n-steps{display:flex;gap:10px;margin:6px 0 22px;flex-wrap:wrap}
+.n-st{display:flex;align-items:center;gap:10px;padding:8px 16px 8px 8px;border-radius:999px;border:1.5px solid var(--stroke);color:var(--fg3);font-weight:600;font-size:13.5px;background:var(--card)}
+.n-st b{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:var(--card2);font-size:12px}
+.n-st.on{color:var(--fg);border-color:var(--brand)}.n-st.on b{background:var(--brand);color:var(--on-brand)}
+.n-st.done{color:var(--fg2)}.n-st.done b{background:var(--ok);color:#fff}
+.n-h1{font-size:clamp(30px,5vw,44px);line-height:1.05;letter-spacing:-.035em;margin:6px 0 8px;font-weight:800}
+.n-sub{color:var(--fg2);margin:0 0 20px;font-size:15.5px}
+/* mode switching */
+.n-page[data-mode=pick] #nRunArea{display:none}
+.n-page[data-mode=run] #nPick,.n-page[data-mode=run] #nToday,.n-page[data-mode=run] #greet,.n-page[data-mode=run] #nDoneBar,.n-page[data-mode=run] #nDoneList{display:none}
+.n-page[data-mode=done] #nPick,.n-page[data-mode=done] #nToday,.n-page[data-mode=done] #greet{display:none}
+#nCk{display:none}#nCk.show{display:flex}
+/* tool cards */
+.n-bento{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:26px}
+.n-tile{position:relative;text-align:left;color:var(--fg);background:var(--card);border:1.5px solid var(--stroke);border-radius:18px;box-shadow:var(--sh2);padding:18px;min-height:150px;display:flex;flex-direction:column;cursor:pointer;transition:transform .2s,border-color .2s,box-shadow .2s}
+.n-tile:hover{transform:translateY(-3px);border-color:var(--brand-st)}
+.n-tile.sel{border-color:var(--brand);box-shadow:0 0 0 3px color-mix(in srgb,var(--brand) 22%,transparent)}
+.n-tile h3{margin:10px 0 2px;font-size:19px;font-weight:800;letter-spacing:-.02em;font-family:var(--sans)}
+.n-tile p{margin:0;color:var(--fg2);font-size:13.5px;line-height:1.45}
+.n-last{margin-top:auto;padding-top:10px;font-size:12.5px;color:var(--fg3);display:flex;align-items:center;gap:7px}
+.n-dot{width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none}
+.n-ver{margin-left:auto;font-variant-numeric:tabular-nums}
+.n-go{position:absolute;top:14px;right:14px;width:32px;height:32px;border-radius:11px;background:var(--card2);display:grid;place-items:center;font-weight:800;transition:all .2s}
+.n-tile:hover .n-go,.n-tile.sel .n-go{background:var(--brand);color:var(--on-brand)}
+.n-tag{font-weight:800;font-size:11px;letter-spacing:.06em;padding:3px 9px;border-radius:8px;color:#fff;align-self:flex-start}
+.n-tag.t-word{background:var(--word)}.n-tag.t-ppt{background:var(--ppt)}.n-tag.t-both{background:var(--both)}
+body.dark .n-tag{color:#0b1020}
+.hidtag{font-style:normal;font-size:10.5px;font-weight:700;text-transform:uppercase;background:var(--warn-bg);color:var(--warn);border-radius:6px;padding:1px 6px;margin-left:6px;vertical-align:middle}
+/* file box (above the cards) */
+.n-panel{padding:14px 16px;margin:0 0 16px;animation:rnpop .3s both}
+.n-panel h2{margin:0 0 2px;font-size:18px;letter-spacing:-.02em;font-weight:800}
+.n-what{color:var(--fg2);margin:0 0 10px;font-size:13.5px}
+.n-drop{padding:10px 12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;border:1.5px dashed var(--stroke2);border-radius:14px;background:var(--card);cursor:pointer;transition:border-color .2s,background .2s}
+.n-drop.over{border-color:var(--brand);background:color-mix(in srgb,var(--brand) 8%,var(--card))}
+.n-blob{width:34px;height:34px;border-radius:10px;background:var(--brand);color:var(--on-brand);display:grid;place-items:center;font-size:18px;font-weight:800;flex:none}
+.n-l{flex:1;min-width:160px}.n-l b{display:block;font-size:14px}.n-l span{color:var(--fg2);font-size:12.5px}
+.n-drop .btn{height:32px;padding:0 12px;font-size:13px}
+.n-runrow{display:flex;gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap}
+.n-runrow .btn{height:38px;padding:0 18px;font-size:14px}
+#nRunHint{color:var(--fg3);font-size:13px}
+.n-panel.n-issue .n-drop,.n-panel.n-issue .n-runrow{display:none}
+.n-panel .fl{margin:10px 0 0}
+.n-panel .qe{margin:10px 0 0}
+/* run screen */
+.n-run{padding:26px 28px;margin-top:4px}
+.n-runtop{display:flex;align-items:flex-start;gap:14px;flex-wrap:wrap}
+.n-run h2{margin:0 0 4px;font-size:26px;letter-spacing:-.02em;font-weight:800}
+.n-fn{color:var(--fg2);font-size:14px;word-break:break-all}
+.n-gh{margin-left:auto;display:inline-flex;align-items:center;gap:8px;border:1.5px solid var(--stroke);background:var(--card);border-radius:999px;padding:5px 14px 5px 6px;font-size:13px;font-weight:600;color:var(--fg)}
+.n-gh i{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-size:13px;font-weight:800;color:#fff;background:var(--ok)}
+.n-gh small{display:block;font-weight:500;color:var(--fg3);font-size:11px;line-height:1.1}
+.n-gh.n-off{border-color:var(--warn)}.n-gh.n-off i{background:var(--warn)}
+.n-gh.n-chk i{background:var(--fg3)}
+.n-bar{height:12px;background:var(--card2);border-radius:999px;overflow:hidden;margin:18px 0;border:1.5px solid var(--stroke)}
+.n-bar i{display:block;height:100%;width:0;border-radius:999px;background:var(--brand);transition:width .6s}
+.n-stl{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.n-stl li{display:flex;gap:12px;align-items:center;color:var(--fg3);font-weight:600}
+.n-mk{width:22px;height:22px;border-radius:7px;border:2px solid var(--stroke2);display:grid;place-items:center;font-size:12px;color:#fff;flex:none}
+.n-stl li.on{color:var(--fg)}.n-stl li.on .n-mk{border-color:var(--brand)}
+.n-stl li.dn{color:var(--ok)}.n-stl li.dn .n-mk{background:var(--ok);border-color:var(--ok)}
+#rnB .btn{margin-top:16px}
+/* result */
+.rnc.rnd{padding:10px 16px;gap:12px;border-color:var(--ok);background:var(--ok-bg);align-items:center;flex-wrap:wrap}
+.rnc.rnd.bad{border-color:var(--warn);background:var(--warn-bg)}
+.rnk{width:26px;height:26px;font-size:15px;background:var(--ok)}.rnd.bad .rnk{background:var(--warn)}
+.rnd h4{font-size:16px;color:var(--ok)}.rnd.bad h4{color:var(--warn)}.rnd p{font-size:13px;color:var(--fg2)}.rnd.bad p{color:var(--fg2)}
+.rnd .btn{height:32px;padding:0 14px;font-size:13px}
+#nDoneBar{display:flex;gap:10px;margin:18px 0 0;flex-wrap:wrap}
+.igp,.fl,.qe,.rnc{border-radius:18px;border-color:var(--stroke);background:var(--card)}
+.igp .igh h4{font-family:var(--sans);font-weight:800;font-size:16px}
+.igp .igh{padding:12px 18px}
+.qe .tabs button.on{border-bottom-color:var(--brand)}
+.fl .st.ok{color:var(--ok)}.fl .st.bad{color:var(--err)}
+/* today's work summary */
+.n-sec{margin-top:8px}
+.n-sec h2{margin:0 0 2px;font-size:22px;font-weight:800;letter-spacing:-.02em}
+.n-sec .n-sub{margin-bottom:14px;font-size:14px}
+.n-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:0 0 14px}
+.n-stat{padding:14px 18px;background:var(--card);border:1px solid var(--stroke);border-radius:18px;box-shadow:var(--sh2)}
+.n-stat b{display:block;font-size:34px;line-height:1.05;font-weight:800;letter-spacing:-.03em}
+.n-stat small{color:var(--fg2);font-weight:600;font-size:13px}
+.n-more{margin:0 0 10px}
+.nfoot{margin-top:14px;background:var(--card);border:1px solid var(--stroke);border-radius:18px;padding:14px 18px;box-shadow:var(--sh2)}
+.n-wl{background:var(--card);border:1px solid var(--stroke);border-radius:18px;box-shadow:var(--sh2);overflow:hidden}
+.n-wr{display:grid;grid-template-columns:90px 1fr 120px;gap:10px;padding:11px 18px;border-top:1px solid var(--stroke);align-items:center;font-size:13.5px}
+.n-wr:first-child{border-top:0}
+.n-wr.h{color:var(--fg3);font-weight:700;font-size:12px;text-transform:uppercase;letter-spacing:.05em;background:var(--card2)}
+.n-empty{padding:18px;color:var(--fg3)}
+/* work view rows: title above file name */
+.ttl2{display:block;font-weight:700;font-size:15px;line-height:1.25;margin-bottom:3px;color:var(--fg);cursor:pointer}
+.ttl2:hover{color:var(--brand);text-decoration:underline;text-underline-offset:3px}
+.fnb{all:unset;cursor:pointer;color:var(--fg)!important;font-weight:500;font-size:14px;word-break:break-all;border-bottom:1px dashed var(--fg4)}
+.ttl2+.fnb{font-size:12px}
+.fnb:hover,.fnb:focus-visible{color:var(--brand)!important;border-bottom:1.5px solid var(--brand);font-weight:600}
+.n-ted td{background:var(--card2);padding:12px 18px!important}
+.n-ted label{display:block;font-size:12.5px;font-weight:600;color:var(--fg2);margin-bottom:6px}
+.n-ted .r{display:flex;gap:8px}
+.n-ted input{flex:1;border:1.5px solid var(--stroke);background:var(--card);color:var(--fg);border-radius:10px;padding:8px 12px;font:inherit;font-size:14px}
+.n-ted input:focus{outline:2px solid var(--brand);outline-offset:1px}
+.n-ted small{display:block;margin-top:6px;color:var(--fg3);font-size:12px}
+.dg th{background:var(--card2)}
+.ttlc{color:var(--brand)}
+/* checklist drawer */
+#nCk{position:fixed;right:0;bottom:24px;width:340px;max-width:92vw;max-height:72vh;flex-direction:column;z-index:20;background:var(--card);border:1px solid var(--stroke);border-right:0;border-radius:18px 0 0 18px;box-shadow:var(--sh3);transform:translateX(100%);transition:transform .3s ease}
+#nCk.open{transform:translateX(0)}
+.n-cktab{position:absolute;left:-40px;bottom:18px;width:40px;height:56px;border:1px solid var(--stroke);border-right:0;border-radius:14px 0 0 14px;background:var(--card);color:var(--fg);box-shadow:var(--sh2);font-size:22px;font-weight:800;display:grid;place-items:center;cursor:pointer}
+.n-cktab span{transition:transform .3s}#nCk.open .n-cktab span{transform:rotate(180deg)}
+.n-ckcnt{position:absolute;left:-40px;bottom:78px;width:40px;padding:12px 0;text-align:center;font-size:12px;font-weight:800;letter-spacing:.06em;background:var(--brand);color:var(--on-brand);border-radius:10px 0 0 10px;writing-mode:vertical-rl;box-shadow:var(--sh2);cursor:pointer}
+#nCk.open .n-ckcnt{display:none}
+.n-ckin{padding:16px 16px 8px;overflow:auto;flex:1}
+.n-ckin h4{margin:0 0 10px;font-size:15.5px;font-weight:800;display:flex;align-items:center;gap:10px}
+.n-ring{width:36px;height:36px;border-radius:50%;background:conic-gradient(var(--brand) calc(var(--p)*1%),var(--card2) 0);display:grid;place-items:center;transition:background .4s}
+.n-ring::after{content:attr(data-t);width:28px;height:28px;border-radius:50%;background:var(--card);display:grid;place-items:center;font-size:10.5px;font-weight:800}
+.n-ckin label{display:flex;gap:9px;align-items:flex-start;padding:5px 0;font-size:13.5px;cursor:pointer;font-weight:600}
+.n-ckin input{width:17px;height:17px;margin-top:2px;accent-color:var(--ok)}
+.n-ckin label small{display:block;font-weight:500;color:var(--fg2);font-size:12.5px}
+.n-ckin label.d b,.n-ckin label.d span{color:var(--ok);text-decoration:none}
+.n-ckf{padding:10px 16px 14px;border-top:1px solid var(--stroke);display:flex;align-items:center;gap:10px}
+.n-ckf span{color:var(--fg2);font-size:12.5px;font-weight:600;flex:1}
+.n-ckf .btn{height:32px;padding:0 14px;font-size:13px}
+@media(max-width:820px){.n-bento{grid-template-columns:repeat(2,1fr)}.n-stats{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:560px){.n-bento{grid-template-columns:1fr}}
+
+.rnc.n-run{display:block}
+.greet .tip{display:none}
+.hdr{flex-wrap:nowrap}
+@media(max-width:1280px){.n-tagline{display:none}}
+@media(max-width:980px){.hdr{flex-wrap:wrap}}
+[hidden]{display:none!important}
 </style>
 </head>
 <body>
@@ -442,13 +622,13 @@ code{font-family:Consolas,"Cascadia Mono",monospace;font-size:12.5px;background:
 </svg>
 
 <header class="hdr">
-  <button class="waffle" title="S4C Tools"><svg class="i"><use href="#i-waffle"/></svg></button>
-  <div class="appname"><b>S4C Tools</b><span>S4Carlisle remediation</span></div>
-  <label class="hsearch"><svg class="s"><use href="#i-search"/></svg><input id="q" placeholder="Search tools"><kbd>Ctrl+K</kbd></label>
+  <div class="n-logo">S4C <i>Tools</i></div><small class="n-tagline">Accessibility remediation tools</small>
+  <nav class="n-tabs" aria-label="Pages"><button type="button" class="n-tab on" data-tab="tools">Tools</button><button type="button" class="n-tab" data-tab="work">Today's work<small id="nTabWork"></small></button><button type="button" class="n-tab" data-tab="help">Help</button></nav>
+  <label class="hsearch"><input id="q" placeholder="Search tools"></label>
   <div class="sp"></div>
   <button class="hbtn pill" id="updAll" title="Check GitHub for a newer S4C Tools and newer versions of every tool"><svg class="i"><use href="#i-sync"/></svg><span>Check for updates</span></button>
-  <button class="hbtn" id="settingsBtn" title="Settings" aria-label="Settings" onclick="setOpen()"><svg class="i"><use href="#i-gear"/></svg></button>
-  <button class="hbtn" id="theme" title="Dark mode"><svg class="i"><use href="#i-moon"/></svg></button>
+  <button class="hbtn pill" id="settingsBtn" title="Settings" aria-label="Settings" onclick="setOpen()"><span>Settings</span></button>
+  <button class="hbtn" id="theme" title="Dark theme" aria-label="Switch to dark theme">&#9790;</button>
   <div class="persona" id="persona" title="Change your name"><div class="avatar" id="avatar">S4</div><div><b id="uname">S4Carlisle</b><small id="upc">This PC</small></div><svg class="pen" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M10.5 2.5l3 3L5 14H2v-3z"/></svg></div>
 </header>
 
@@ -459,16 +639,42 @@ code{font-family:Consolas,"Cascadia Mono",monospace;font-size:12.5px;background:
     <button class="nitem" data-view="help"><svg class="i"><use href="#i-help"/></svg>Help</button>
     <div class="nsec">Tools<span>Version</span></div>
     <div id="toolNav"></div>
-    <div class="nfoot" id="nfoot"></div>
   </nav>
 
   <main class="content">
     <div id="teamMsg"></div>
     <!-- ============ TOOLS ============ -->
-    <div class="view on" id="v-tools"><div class="page">
+    <div class="view on" id="v-tools"><div class="page n-page" data-mode="pick">
       <div class="greet" id="greet"></div>
-      <div class="crumb">Tools<svg><use href="#i-chev"/></svg><span id="crumbGroup"></span></div>
-      <section class="card hero">
+      <div class="n-steps" id="nSteps"></div>
+      <section id="nPick">
+        <h1 class="n-h1">Select a tool</h1>
+        <p class="n-sub">Choose the tool you need, add your file, then run it. Each tool tells you which files it accepts.</p>
+        <section class="card n-panel" id="nPanel" hidden>
+          <h2 id="nPT"></h2><p class="n-what" id="nPW"></p>
+          <div id="nQeHost"><div class="qe" id="qeCard" style="display:none"></div></div>
+          <div class="n-drop" id="nDrop" tabindex="0" role="button" aria-label="Add your file"><span class="n-blob">+</span><div class="n-l"><b>Your file</b><span id="nDropHint"></span></div><button type="button" class="btn" id="nChoose">Choose file</button></div>
+          <div id="nListHost"><div class="fl" id="dzList" style="display:none"></div></div>
+          <div class="n-runrow"><button type="button" class="btn pri" id="nRun" hidden>Run tool</button><span id="nRunHint"></span></div>
+        </section>
+        <div class="n-bento" id="nBento"></div>
+      </section>
+      <section id="nRunArea">
+        <div class="rnc" id="rnCard" style="display:none"></div>
+        <div class="igp" id="igPanel" style="display:none"></div>
+        <div class="qr" id="qeRes" style="display:none"></div>
+        <div id="nDoneList"></div>
+        <div id="nDoneBar"><button type="button" class="btn pri" onclick="nAnother()">Run another file</button><button type="button" class="btn" onclick="nBack()">Choose a different tool</button></div>
+      </section>
+      <section class="n-sec" id="nToday">
+        <h2>Today's work</h2><p class="n-sub">Everything you ran today on this computer.</p>
+        <div class="n-stats" id="nStats"></div>
+        <div class="n-wl" id="nWl"></div>
+        <div class="n-more"><button type="button" class="btn" onclick="view('work')">Open Today's work</button></div>
+        <div class="nfoot" id="nfoot"></div>
+      </section>
+      <div class="n-old">
+        <section class="card hero">
         <div class="hero-l">
           <div class="ttl"><div class="tile lg" id="bigTile">W</div><div><div class="eyebrow" id="eyebrow"></div><h1 id="title"></h1></div></div>
           <p class="lede" id="tagline"></p>
@@ -480,30 +686,17 @@ code{font-family:Consolas,"Cascadia Mono",monospace;font-size:12.5px;background:
         </div>
         <div class="hero-r" id="stage"><div class="art" id="art"></div>
           <div class="legend"><span><i style="background:#d98b3a"></i>to GitHub</span><span><i style="background:#5f9a52"></i>update back</span><span><i style="background:var(--fg3)"></i>your file</span></div></div>
-      </section>
-      <input type="file" id="dzIn" multiple hidden>
-      <div class="qe" id="qeCard" style="display:none"></div>
-      <div class="rnc" id="rnCard" style="display:none"></div>
-      <div class="qr" id="qeRes" style="display:none"></div>
-      <input type="file" id="qeIn" accept=".pptx" hidden>
-      <div class="fl" id="dzList" style="display:none"></div>
-      <div class="igp" id="igPanel" style="display:none"></div>
-      <div class="cards4" id="stats"></div>
-      <div class="grid2">
-        <div class="colc">
-          <section class="card"><div class="ch">About this tool</div><div class="cb" id="about"></div></section>
-        </div>
-        <div class="colc">
-          <section class="card" id="akCard"><div class="ch">After this tool<small id="akCount"></small></div><div class="cb" id="akBody"></div></section>
-          <section class="card" style="display:none"><div class="ch"><small id="mineCount"></small></div><div class="cb" id="mine"></div></section>
-        </div>
+      </section><input type="file" id="dzIn" multiple hidden><input type="file" id="qeIn" accept=".pptx" hidden>
+        <div class="crumb"><span id="crumbGroup"></span></div>
+        <div class="cards4" id="stats"></div><section class="card"><div class="ch">About this tool</div><div class="cb" id="about"></div></section><section class="card" style="display:none"><div class="ch"><small id="mineCount"></small></div><div class="cb" id="mine"></div></section>
+        <small id="akCount"></small>
       </div>
     </div></div>
 
     <!-- ============ TODAY'S WORK ============ -->
     <div class="view" id="v-work"><div class="page">
       <div class="crumb">Reports<svg><use href="#i-chev"/></svg>Daily work</div>
-      <div class="phead"><div><h1>Today's work</h1><p>Every file a tool saves on this PC is noted automatically. Download the report at the end of the day. Name files like <b>Book Title_CH01</b> and the Title fills in by itself.</p></div></div>
+      <div class="phead"><div><h1>Today's work</h1><p>Every file a tool saves on this PC is noted automatically. Download the report at the end of the day. Click a title or file name to type a title; it applies to every file with the same number.</p></div></div>
       <div class="toolbar">
         <input type="date" class="date" id="day">
         <button class="btn sub" id="btnToday">Today</button>
@@ -516,7 +709,7 @@ code{font-family:Consolas,"Cascadia Mono",monospace;font-size:12.5px;background:
         <div class="card stat"><small><svg><use href="#i-file"/></svg>Word pages</small><b id="cPages">0</b><span>as saved by Word</span></div>
         <div class="card stat"><small><svg><use href="#i-sync"/></svg>Tool runs</small><b id="cRuns">0</b><span>files saved by tools</span></div>
       </div>
-      <section class="card"><table class="dg"><thead><tr><th style="width:36px">#</th><th style="width:120px">Title</th><th style="min-width:300px">File name</th><th class="n" style="width:92px">Slides / pages</th><th style="width:100px">Time</th><th style="width:130px">Check</th><th style="width:250px"></th></tr></thead><tbody id="tbody"></tbody></table></section>
+      <section class="card"><table class="dg"><thead><tr><th style="width:36px">#</th><th style="min-width:320px">File</th><th class="n" style="width:110px">Slides / pages</th><th style="width:110px">Time</th><th style="width:130px">Check</th><th style="width:250px"></th></tr></thead><tbody id="tbody"></tbody></table></section>
     </div></div>
 
     <!-- ============ HELP ============ -->
@@ -524,8 +717,8 @@ code{font-family:Consolas,"Cascadia Mono",monospace;font-size:12.5px;background:
       <div class="crumb">Help</div>
       <div class="phead"><div><h1>How S4C Tools works</h1><p>Everything runs on this PC. Only the GitHub update check goes online. <span id="hubVer" style="color:var(--fg4)"></span></p></div></div>
       <div class="help">
-        <div class="card"><h3><svg class="i"><use href="#i-run"/></svg>Pick a tool and press Run</h3><p>Choose a tool on the left and press <b>Run</b> (or Enter). S4C Tools checks GitHub for that one tool, then opens it in its own window, exactly as before. Pick your files in that window.</p></div>
-        <div class="card"><h3><svg class="i"><use href="#i-sync"/></svg>Updates from GitHub</h3><p>Only the tool you choose is checked. The bar at the top says <b>Newest version</b>, <b>Updated</b> or <b>Not connected</b>. If GitHub can't be reached, the copy on this PC is used and the tool still runs.</p></div>
+        <div class="card"><h3><svg class="i"><use href="#i-run"/></svg>Pick a tool and press Run</h3><p>Select a tool, add your file (drag it onto the box or press Choose file), then press <b>Run tool</b>. S4C Tools checks GitHub for that tool first, and the "Connected to GitHub" tick shows while it runs.</p></div>
+        <div class="card"><h3><svg class="i"><use href="#i-sync"/></svg>Updates from GitHub</h3><p>Only the tool you choose is checked. While a tool runs, the tick at the top right says <b>Connected to GitHub</b> or <b>Not connected</b>. If GitHub can't be reached, the copy on this PC is used and the tool still runs.</p></div>
         <div class="card"><h3><svg class="i"><use href="#i-shield"/></svg>Your files are safe</h3><p>Each tool saves a new copy next to your file (<code>Fixed</code>, <code>Remediated</code>, <code>AltText</code>, <code>Links</code>). IMBK Tool works on the file itself and keeps a backup named <code>_BEFORE_IMBKfix</code>.</p></div>
         <div class="card"><h3><svg class="i"><use href="#i-cal"/></svg>Daily report</h3><p>Every saved file is noted with its slide or page count. Open <b>Today's work</b> and press <b>Download report</b>. A chapter run through several tools counts once.</p></div>
         <div class="card"><h3><svg class="i"><use href="#i-window"/></svg>Keep the S4C Tools window open</h3><p>This page runs from the small S4C Tools window. Closing that window closes S4C Tools. Double-click <code>S4C Tools.cmd</code> to open it again.</p></div>
@@ -535,6 +728,10 @@ code{font-family:Consolas,"Cascadia Mono",monospace;font-size:12.5px;background:
   </main>
 </div>
 
+
+<aside id="nCk" aria-label="Checklist"><button type="button" class="n-cktab" id="nCkTab" aria-expanded="false" aria-controls="akBody" title="Checklist"><span>&#8249;</span></button><div class="n-ckcnt" id="nCkCnt">Checklist</div>
+ <div class="n-ckin"><h4><span class="n-ring" id="akRing" style="--p:0" data-t="0/0"></span>Checklist</h4><div id="akBody"></div></div>
+ <div class="n-ckf"><span id="akFoot">0 of 0 complete</span><button type="button" class="btn" onclick="akReset()">Reset</button></div></aside>
 <div class="toasts" id="toasts"></div>
 <div class="off" id="off"><div class="dlg"><h3>S4C Tools was closed</h3><p>The S4C Tools window was closed. Double-click <code>S4C Tools.cmd</code> to open it again.</p></div></div>
 
@@ -566,6 +763,13 @@ const TOOLS=[
   idea:'Only the structure changes, never the words. A safety check compares every word of the saved copy with your original.',
   steps:[['Choose files','In the tool window'],['Check GitHub','Newest version of this tool'],['Find headings and lists','The tool makes its suggestions'],['Review page','Pick each heading and list level'],['Save a copy','Remediated.docx'],['Note in today\'s work','For the daily report']],
   checks:['Title is the first two lines','Section titles are Heading 1','No heading level is skipped','Roman numerals are lists, not headings','List ladder: I, A, 1, a, i, (a), (i)']},
+ {file:'Skill_Drill.ps1',drop:'.docx',art:'doc',name:'Skill Drill Tool',key:'Skill Drill',group:0,letter:'W',tile:'var(--word)',out:'<name> Remediated.docx',unit:'pages',
+  tagline:'Makes the Skill Drill title a real Heading 1 so screen readers can find it.',
+  intro:['In the Skill Drill pages the title line (for example <code>Skill Drill 2-1</code>) is styled with a custom look only, so a screen reader does not hear it as a heading.',
+         'Skill Drill Tool turns that line into Heading 1, keeps the same look (left aligned, no page break), and sets the document title to match.'],
+  idea:'Only the style of the title line changes, never the words. A safety check compares every word of the saved copy with your original.',
+  steps:[['Choose files','In the tool window'],['Check GitHub','Newest version of this tool'],['Find the title line','Skill Drill 2-1'],['Set Heading 1','Same look as before'],['Save a copy','Remediated.docx'],['Note in today\'s work','For the daily report']],
+  checks:['Title line is Heading 1','Title is left aligned, no page break before it','Document title matches the heading','Table and all text are unchanged']},
  {file:'SLID_Macro.ps1',drop:'.pptx',art:'slide',name:'SLID Tool',key:'SLID Macro',group:1,letter:'P',tile:'var(--ppt)',out:'<name> Remediated.pptx',unit:'slides',
   tagline:'Slide titles, shape names and reading order. SDRS credit lines too.',
   intro:['Repeated slide titles sound identical to a screen reader, shapes named <code>Rectangle 6</code> say nothing, and loose caption and credit boxes are read in the wrong place.',
@@ -663,7 +867,7 @@ function drawNav(){const q=$('q').value.trim().toLowerCase();const tr=todayRows(
   $('toolNav').innerHTML=TOOLS.map((t,i)=>{const hit=!q||(t.name+' '+t.tagline+' '+GROUPS[t.group]).toLowerCase().includes(q);
     return '<button class="nitem tool'+(i===cur&&$('v-tools').classList.contains('on')?' on':'')+(hit?'':' hide')+'" data-i="'+i+'"><span class="tile" style="background:'+t.tile+'">'+t.letter+'</span>'+esc(t.name)+(t.hiddenTeam?'<i class="hidtag" title="Hidden for the team, visible on this admin PC">hidden</i>':'')+'<small>'+esc(state.tools[t.file]||'')+'</small></button>'}).join('');
   document.querySelectorAll('.nitem.tool').forEach(b=>{const i=+b.dataset.i;
-    b.onclick=()=>{view('tools');select(i)};
+    b.onclick=()=>{view('tools');nChoose(i)};
     b.oncontextmenu=e=>{e.preventDefault();openCtx(i,e.clientX,e.clientY)}});
   const tt=totals(tr);$('navWork').textContent=tt.files||'';if(typeof drawGoal==='function')drawGoal();
 }
@@ -744,7 +948,7 @@ async function dzAdd(files){const t=TOOLS[cur];if(!t.drop)return;
     const fl=[].concat(r.files||[]);
     mine.forEach(x=>{const m=fl.find(y=>y.name===x.file.name);if(m&&m.path){x.state='ready';x.path=m.path;x.msg='Found in '+folderOf(m.path)}else{x.state='ready';x.msg=miss}})
   }catch(e){mine.forEach(x=>{x.state='ready';x.msg=miss})}
-  dzRender();startDrop()}
+  dzRender()}
 async function startDrop(){try{igHide()}catch(e){}
   if(window.starting)return;window.starting=true;setTimeout(()=>{window.starting=false},4000);
   if(job){toast('warn','A tool is already running','Wait until it has finished.');return}
@@ -951,7 +1155,7 @@ function igDraw(){const b=$('igPanel'),m=window.igMeta,rows=window.igRows;const 
    (list.length?'<table><tr><th>WHERE</th><th>STATUS</th><th>BEFORE</th><th>AFTER</th><th>WHY</th></tr>'+shown.map(x=>'<tr><td>'+esc(x[1]||'')+'</td><td><span class="tg '+(/^FLAG$/i.test(x[2])?'fp':'ok')+'">'+(/^FLAG$/i.test(x[2])?'Needs review':esc(x[2]))+'</span></td><td>'+esc(x[5]||'')+'</td><td>'+esc(x[6]||'')+'</td><td>'+esc(x[7]||'')+'</td></tr>').join('')+'</table>':'<div class="igf">'+(rows.length?'Nothing in this filter.':'No text differences were found.')+'</div>')+
    '<div class="igf">'+(list.length>shown.length?'Showing '+shown.length+' of '+list.length+' rows - <a onclick="window.igAll=true;igDraw()">Show all</a> - ':'')+'Only "Needs review" rows need a person to look.</div>';}
 
-const AFTER_LIST={"Word_Fixer.ps1": ["Open the fixed copy in Word and check the Title is the first two lines", "Open the Navigation pane: section titles are Heading 1 and no level is skipped", "Check the lists keep their ladder: I, A, 1, a, i", "Open the integrity report: no \"Needs review\" rows", "Run Check Accessibility in Word and clear what it lists"], "SLID_Macro.ps1": ["Check slides with repeated titles now show (1 of N)", "Open the integrity report: no \"Needs review\" rows", "Check reading order on slides with pictures: title, picture, credit, caption", "SDRS files only: sideways photo credits are upright and sit under their picture", "Run Check Accessibility in PowerPoint, then save the final deck"], "IMBK_Macro.ps1": ["Flip through the fixed deck and check the slides that were changed", "Check the backup of the original was kept next to the deck", "Open the integrity report: no \"Needs review\" rows", "Run Check Accessibility in PowerPoint and clear what it lists", "Save the final deck in the chapter folder"], "AltText_Tool.ps1": ["Spot-check the alt text on a few pictures: it describes the picture, not the file name", "Check decorative pictures are marked decorative", "Open the integrity report: no \"Needs review\" rows", "Run Check Accessibility and clear what it lists", "Save the final file in the chapter folder"], "Link_Fixer.ps1": ["Click-test a few of the fixed links", "Check the link text makes sense on its own (not \"click here\")", "Open the integrity report: link text changes should say \"Expected\"", "Run Check Accessibility and clear what it lists", "Save the final file in the chapter folder"], "Issue_Fixer.ps1": ["Read the rows marked \"Needs a person\" in the results and fix them by hand", "Check the \"Likely false positive\" rows and tell the tester why", "Open the fixed file and check each fixed slide or page", "Open the integrity report: no \"Needs review\" rows", "Send the fixed file and the Issue Report back to the tester"]};
+const AFTER_LIST={"Skill_Drill.ps1": ["Open the fixed copy in Word and press Ctrl+F6 / open the Navigation pane: Skill Drill 2-1 shows as Heading 1", "Check the title looks the same as the original (left aligned, same font)", "Check File > Info shows the title Skill Drill 2-1"], "Word_Fixer.ps1": ["Open the fixed copy in Word and check the Title is the first two lines", "Open the Navigation pane: section titles are Heading 1 and no level is skipped", "Check the lists keep their ladder: I, A, 1, a, i", "Open the integrity report: no \"Needs review\" rows", "Run Check Accessibility in Word and clear what it lists"], "SLID_Macro.ps1": ["Check slides with repeated titles now show (1 of N)", "Open the integrity report: no \"Needs review\" rows", "Check reading order on slides with pictures: title, picture, credit, caption", "SDRS files only: sideways photo credits are upright and sit under their picture", "Run Check Accessibility in PowerPoint, then save the final deck"], "IMBK_Macro.ps1": ["Flip through the fixed deck and check the slides that were changed", "Check the backup of the original was kept next to the deck", "Open the integrity report: no \"Needs review\" rows", "Run Check Accessibility in PowerPoint and clear what it lists", "Save the final deck in the chapter folder"], "AltText_Tool.ps1": ["Spot-check the alt text on a few pictures: it describes the picture, not the file name", "Check decorative pictures are marked decorative", "Open the integrity report: no \"Needs review\" rows", "Run Check Accessibility and clear what it lists", "Save the final file in the chapter folder"], "Link_Fixer.ps1": ["Click-test a few of the fixed links", "Check the link text makes sense on its own (not \"click here\")", "Open the integrity report: link text changes should say \"Expected\"", "Run Check Accessibility and clear what it lists", "Save the final file in the chapter folder"], "Issue_Fixer.ps1": ["Read the rows marked \"Needs a person\" in the results and fix them by hand", "Check the \"Likely false positive\" rows and tell the tester why", "Open the fixed file and check each fixed slide or page", "Open the integrity report: no \"Needs review\" rows", "Send the fixed file and the Issue Report back to the tester"]};
 function akKey(){const t=TOOLS[cur];const f=(dz&&dz.items&&dz.items[0]&&dz.items[0].file)?dz.items[0].file.name:'';return 's4c_after|'+t.file+'|'+f}
 function akLoad(){try{return JSON.parse(localStorage.getItem(akKey())||'[]')}catch(e){return[]}}
 function akSave(a){try{localStorage.setItem(akKey(),JSON.stringify(a))}catch(e){}}
@@ -982,7 +1186,7 @@ async function poll(){
     if(r.update&&!job.seen){job.seen=1;gh[r.tool]=r.update;if(r.version)state.tools[r.tool]=r.version;
       const u=r.update;if(here)showGh(t,u);
       toast(u.status==='offline'?'err':u.status==='kept'?'warn':'ok',u.status==='offline'?'Not connected to GitHub':'Connected to GitHub',u.status==='offline'?'Using the copy on this PC.':u.message);
-      if(here){drawStats();drawNav()}}
+      if(here){drawStats();drawNav()}try{rnPaint()}catch(e){}}
     if(r.state==='running'&&!job.open){job.open=1;if(here&&!job.drop){phase=2;stage('running');mbar('info','<b>'+esc(t.name)+' is open in its own window.</b>Pick your files there. This page updates when you close it.');drawSteps()}if(job.drop){mbar(null);dz.items.forEach(x=>{if(x.state==='running')x.msg='Fixing...'});dzRender()}}
     if(r.state==='done'){const was=job;job=null;$('btnRun').disabled=$('btnCheck').disabled=false;
       if(was.launch){doneFor=r.tool;toast('ok',t.name+' finished','Today\'s work is updated.')}
@@ -1121,7 +1325,7 @@ document.addEventListener('keydown',e=>{
   if(e.ctrlKey||e.altKey||e.metaKey||pal)return;
   if(/^(INPUT|TEXTAREA|SELECT|BUTTON|A)$/.test(e.target.tagName))return;
   if(!$('v-tools').classList.contains('on'))return;
-  if(e.key==='ArrowDown'){e.preventDefault();select(cur+1)}else if(e.key==='ArrowUp'){e.preventDefault();select(cur-1)}else if(e.key==='Enter'){start(true)}});
+  });
 /* =================== extras =================== */
 /* settings (title, name, goal, theme...) are also kept in a file on this PC, because the page address changes every time S4C Tools starts and the browser would forget them */
 (function(){try{const x=new XMLHttpRequest();x.open('GET','/api/prefs',false);x.setRequestHeader('X-S4C',TOKEN);x.send();if(x.status===200){const d=JSON.parse(x.responseText||'{}');Object.keys(d).forEach(k=>{if(k.indexOf('s4c-')===0)try{localStorage.setItem(k,d[k])}catch(e){}})}}catch(e){}})();
@@ -1183,14 +1387,14 @@ function openCtx(i,x,y){const t=TOOLS[i];const m=$('ctx');
   m.innerHTML='<button data-a="run"><svg class="s"><use href="#i-run"/></svg>Run '+esc(t.name)+'<kbd>Enter</kbd></button><button data-a="chk"><svg class="s"><use href="#i-sync"/></svg>Check for updates<kbd>U</kbd></button><button data-a="open"><svg class="s"><use href="#i-info"/></svg>Open details</button><hr>'+
     '<button data-a="copy"><svg class="s"><use href="#i-file"/></svg>Copy script name</button><button data-a="work"><svg class="s"><use href="#i-cal"/></svg>Today\'s work</button>';
   m.style.left=Math.min(x,innerWidth-240)+'px';m.style.top=Math.min(y,innerHeight-220)+'px';m.classList.add('on');
-  m.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{m.classList.remove('on');const a=b.dataset.a;if(a==='work'){view('work');return}view('tools');select(i);
+  m.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{m.classList.remove('on');const a=b.dataset.a;if(a==='work'){view('work');return}view('tools');nChoose(i);
     if(a==='run')start(true);if(a==='chk')start(false);if(a==='copy'){navigator.clipboard&&navigator.clipboard.writeText(t.file).then(()=>toast('ok','Copied',t.file))}})}
 document.addEventListener('click',e=>{if(!e.target.closest('#ctx'))$('ctx').classList.remove('on')});
 
 /* ---------- command palette ---------- */
 let palSel=0,palItems=[];
-function palAll(){const a=[];TOOLS.forEach((t,i)=>{a.push({g:'Tools',k:'Run '+t.name,sub:GROUPS[t.group],tile:t,act:()=>{view('tools');select(i);start(true)}});});
-  TOOLS.forEach((t,i)=>a.push({g:'Tools',k:'Open '+t.name,sub:'details',tile:t,act:()=>{view('tools');select(i)}}));
+function palAll(){const a=[];TOOLS.forEach((t,i)=>{a.push({g:'Tools',k:'Run '+t.name,sub:GROUPS[t.group],tile:t,act:()=>{view('tools');nChoose(i);start(true)}});});
+  TOOLS.forEach((t,i)=>a.push({g:'Tools',k:'Open '+t.name,sub:'details',tile:t,act:()=>{view('tools');nChoose(i)}}));
   a.push({g:'Actions',k:'Download today\'s report',sub:'D',ico:'i-down',act:()=>{$('day').value=state.today;report()}});
   a.push({g:'Actions',k:'Today\'s work',sub:'W',ico:'i-cal',act:()=>view('work')});
   a.push({g:'Actions',k:'Check '+TOOLS[cur].name+' for updates',sub:'U',ico:'i-sync',act:()=>{view('tools');start(false)}});
@@ -1262,6 +1466,114 @@ async function updateAll(){if(updBusy)return;
   }catch(e){toast('err','Could not check for updates',e.message)}
   finally{updBusy=false;b.classList.remove('spinning');b.disabled=false;b.querySelector('span').textContent='Check for updates'}}
 $('updAll').onclick=updateAll;
+
+/* ======================= 3.31 design layer: logic ======================= */
+let nSel=false,nEditIdx=-1;
+const PPT_CL=[['Document title','Set the title in File > Info > Properties.'],['Accessibility check','Run the Accessibility Checker and clear all errors.'],['Language','Set the proofing language for the whole deck.'],['Slide titles','Every slide has a unique title.'],['Text box and picture numbering','Text boxes and pictures are named and numbered in the Selection Pane.'],['Keyboard focus','The Tab key reaches all content on every slide.'],['Hidden and reflow content','No hidden slides or off-slide objects; content stays readable when enlarged.'],['Reading order','The Selection Pane order matches the visual order.']];
+const PPT_ONLY=['SLID_Macro.ps1','IMBK_Macro.ps1'];
+const ACCEPT_TXT={'Word_Fixer.ps1':'Accepts .docx files.','SLID_Macro.ps1':'Accepts .pptx files.','IMBK_Macro.ps1':'Accepts .pptx files.','AltText_Tool.ps1':'Add the deck (.pptx) or Word file (.docx) and the Excel alt text file (.xlsx) together.','Link_Fixer.ps1':'Accepts .docx and .pptx files.','Issue_Fixer.ps1':''};
+function nMode(){const t=TOOLS[cur];if(rn&&t&&rn.tool===t.file)return rn.mode==='run'?'run':'done';return 'pick'}
+function nReady(){const t=TOOLS[cur];const all=dzOn();const it=all.filter(x=>x.state==='ready');
+  if(!all.length)return {ok:false,hint:'Add your file to continue.'};
+  if(all.some(x=>x.state==='looking'))return {ok:false,hint:'Preparing...'};
+  if(!it.length)return {ok:false,hint:'Add your file to continue.'};
+  if(t.file==='AltText_Tool.ps1'){const d=it.some(x=>/\.(pptx|docx)$/i.test(x.file.name)),xl=it.some(x=>/\.xlsx$/i.test(x.file.name));
+    if(!d)return {ok:false,hint:'Add the deck (.pptx) or Word file (.docx) to continue.'};
+    if(!xl)return {ok:false,hint:'Add the Excel alt text file (.xlsx) to continue.'}}
+  return {ok:true,hint:''}}
+function nSteps(m){const n=!nSel?1:m==='done'?3:2;
+  $('nSteps').innerHTML=['Select a tool','Add your file','Review results'].map((s,i)=>'<div class="n-st '+(i+1<n?'done':i+1===n?'on':'')+'"><b>'+(i+1<n?'✓':i+1)+'</b>'+s+'</div>').join('')}
+function nTiles(){const tr=todayRows();
+  $('nBento').innerHTML=TOOLS.map((t,i)=>{const mine=tr.filter(r=>r.tool===(t.key||t.name));const g=totals(mine);const sel=nSel&&i===cur;const k=['word','ppt','both'][t.group]||'ppt';
+    return '<button type="button" class="n-tile'+(sel?' sel':'')+'" data-i="'+i+'"><span class="n-tag t-'+k+'">'+(['WORD','PPT','WORD + PPT'][t.group]||'')+'</span><span class="n-go">'+(sel?'✓':'→')+'</span><h3>'+esc(t.name)+(t.hiddenTeam?'<i class="hidtag" title="Hidden for the team, visible on this admin PC">hidden</i>':'')+'</h3><p>'+esc(t.tagline)+'</p><div class="n-last"><span class="n-dot"></span>'+(g.files?'Last run today, '+g.files+(g.files===1?' file':' files'):'Not run today')+'<span class="n-ver">'+esc(state.tools[t.file]||'')+'</span></div></button>'}).join('');
+  $('nBento').querySelectorAll('.n-tile').forEach(b=>{const i=+b.dataset.i;b.onclick=()=>nChoose(i);b.oncontextmenu=e=>{e.preventDefault();openCtx(i,e.clientX,e.clientY)}})}
+function nPanel(m){const p=$('nPanel');const t=TOOLS[cur];const show=nSel&&m==='pick'&&t;p.hidden=!show;if(!show)return;
+  const iss=t.file==='Issue_Fixer.ps1';p.classList.toggle('n-issue',iss);
+  $('nPT').textContent=t.name;$('nPW').textContent=t.tagline+' '+(ACCEPT_TXT[t.file]||'');
+  const multi=t.file==='AltText_Tool.ps1'||(t.file!=='Issue_Fixer.ps1');
+  $('nDropHint').textContent=(multi?'Drag files here or choose them':'Drag a file here or choose one')+' ('+dropOf(t).join(', ')+')';
+  const r=nReady();$('nRun').hidden=!r.ok;$('nRunHint').textContent=r.ok?'':r.hint;$('nRun').textContent='Run '+t.name}
+function nTabs(){const w=$('v-work').classList.contains('on'),h=$('v-help').classList.contains('on');
+  document.querySelectorAll('.n-tab').forEach(b=>b.classList.toggle('on',b.dataset.tab==='work'?w:b.dataset.tab==='help'?h:(!w&&!h)));
+  const c=$('navWork')?$('navWork').textContent:'';$('nTabWork').textContent=c}
+function nToday(){const tt=totals(todayRows());
+  $('nStats').innerHTML=[[tt.files,'Files finished'],[tt.slides,'Slides worked'],[tt.pages,'Pages worked'],[todayRows().length,'Tool runs']].map(a=>'<div class="n-stat"><b>'+a[0]+'</b><small>'+a[1]+'</small></div>').join('');
+  const g=tt.groups.slice(-5).reverse();
+  $('nWl').innerHTML=g.length?'<div class="n-wr h"><span>Time</span><span>File</span><span>Worked</span></div>'+g.map(x=>{const ti=nTitleOf(x.name);return '<div class="n-wr"><span>'+esc(t12(x.last))+'</span><span>'+(ti?'<b>'+esc(ti)+'</b><br>':'')+'<span style="font-size:12px;color:var(--fg2)">'+esc(x.name)+'</span></span><span><b>'+esc((unitTxt(x)||'').split(' ')[0])+'</b> '+esc((unitTxt(x)||'').split(' ').slice(1).join(' '))+'</span></div>'}).join(''):'<div class="n-empty">Nothing saved yet today. Choose a tool above to start.</div>'}
+function nTitleOf(name){const ti=titleOf(name);const sh=(ti.shown||'').trim();if(!sh||/^\d{9,13}[\dXx]?$/.test(sh.replace(/[-\s]/g,'')))return '';return sh}
+function nApply(){const pg=document.querySelector('.n-page');if(!pg)return;const m=nMode();pg.dataset.mode=m;
+  const dl=$('dzList');const host=m==='pick'?$('nListHost'):$('nDoneList');if(dl&&dl.parentNode!==host)host.appendChild(dl);
+  const qc=$('qeCard');if(qc&&qc.parentNode!==$('nQeHost'))$('nQeHost').appendChild(qc);
+  nSteps(m);nTiles();nPanel(m);nTabs();nToday();nCkShow(m)}
+function nChoose(i){if(job){toast('warn','A tool is running','Wait until it has finished, then choose another tool.');return}
+  if(rn&&rn.mode!=='run')rn=null;
+  if(!nSel||i!==cur){dz={tool:'',items:[]};window.qeLines=null}
+  try{igHide()}catch(e){}$('qeRes').style.display='none';window.qeData=null;
+  nSel=true;select(i);window.scrollTo({top:0,behavior:'smooth'})}
+function nAnother(){rn=null;dz={tool:'',items:[]};try{igHide()}catch(e){}$('qeRes').style.display='none';window.qeData=null;window.qeLines=null;doneFor='';nSel=true;select(cur);window.scrollTo(0,0)}
+function nBack(){nAnother();nSel=false;nApply();window.scrollTo(0,0)}
+rnClose=function(){nAnother()};
+/* the file box: choose or drop, then Run tool */
+(function(){const d=$('nDrop');
+  d.addEventListener('click',e=>{if(e.target.closest('button'))return;pickFiles()});
+  $('nChoose').onclick=e=>{e.stopPropagation();pickFiles()};
+  ['dragenter','dragover'].forEach(n=>d.addEventListener(n,e=>{e.preventDefault();d.classList.add('over')}));
+  ['dragleave','drop'].forEach(n=>d.addEventListener(n,e=>{e.preventDefault();d.classList.remove('over')}));
+  d.addEventListener('drop',e=>{e.stopPropagation();dzAdd(e.dataTransfer.files)});
+  $('nRun').onclick=()=>startDrop();
+  document.querySelectorAll('.n-tab').forEach(b=>b.onclick=()=>view(b.dataset.tab));
+  $('nCkTab').onclick=$('nCkCnt').onclick=()=>nCkToggle();
+})();
+/* running screen: progress bar, steps and the GitHub tick */
+function nGh(){const t=TOOLS.find(x=>x.file===(rn&&rn.tool))||TOOLS[cur];
+  if(job&&job.tool===t.file&&!job.seen)return {c:'n-chk',i:'…',t:'Checking GitHub',s:'Please wait'};
+  const g=gh[t.file];if(!g)return {c:'n-chk',i:'…',t:'Checking GitHub',s:'Please wait'};
+  if(g.status==='offline')return {c:'n-off',i:'!',t:'Not connected',s:'Using the version on this PC'};
+  return {c:'',i:'✓',t:'Connected to GitHub',s:'Checked just now'}}
+rnDraw=function(){const c=$('rnCard');if(!rn||rn.tool!==TOOLS[cur].file){c.style.display='none';c.className='rnc';return}
+  c.style.display='';
+  if(rn.mode!=='run'){c.className='rnc rnd'+(rn.mode==='bad'?' bad':'');c.innerHTML=rn.html;return}
+  c.className='rnc n-run';const t=TOOLS[cur];const names=dzOn().map(x=>x.file.name);
+  c.innerHTML='<div class="n-runtop"><div><h2>Running '+esc(t.name)+'</h2><div class="n-fn">'+esc(names.length>1?names.length+' files':(names[0]||''))+'</div></div><span class="n-gh" id="nGh" role="status"><i id="nGhI"></i><span id="nGhT"></span></span></div>'+
+   '<div class="n-bar"><i id="rnBar"></i></div><ul class="n-stl" id="rnS">'+(RN_STEPS[rn.tool]||RN_STEPS.d).map(x=>'<li><span class="n-mk"></span>'+esc(disp(x))+'</li>').join('')+'</ul><div id="rnB"></div>';
+  rnPaint()};
+rnPaint=function(){if(!rn||rn.mode!=='run'||!$('rnBar'))return;
+  $('rnBar').style.width=Math.max(4,Math.min(100,rn.pct))+'%';
+  [...$('rnS').children].forEach((x,k)=>{x.className=k<rn.stage?'dn':k===rn.stage?'on':'';x.firstChild.textContent=k<rn.stage?'✓':''});
+  const g=nGh();const el=$('nGh');el.className='n-gh '+g.c;$('nGhI').textContent=g.i;$('nGhT').innerHTML=esc(g.t)+'<small>'+esc(g.s)+'</small>';
+  $('rnB').innerHTML=rn.serving?'<p style="color:var(--fg2);margin:16px 0 0">Finish in your browser, then press the button below.</p><button class="btn" onclick="rnStop()">I have finished in the review page</button>':''};
+/* results screen: the finished banner gets its buttons here */
+const _rnFinish=rnFinish;rnFinish=function(was,r){_rnFinish(was,r);nApply()};
+/* checklist drawer */
+function nCkShow(m){const its=akItems();const d=$('nCk');const on=m==='done'&&nSel&&!!its.length&&$('v-tools').classList.contains('on');d.classList.toggle('show',on);if(!on)d.classList.remove('open');akDraw()}
+function nCkToggle(){const o=$('nCk').classList.toggle('open');$('nCkTab').setAttribute('aria-expanded',o)}
+akItems=function(){const t=TOOLS[cur];if(!t)return[];if(PPT_ONLY.includes(t.file))return PPT_CL.map(x=>[x[0],x[1]]);return (AFTER_LIST[t.file]||[]).map(x=>[x,''])};
+akDraw=function(){const b=$('akBody');if(!b)return;const its=akItems(),on=akLoad();const n=its.filter((x,i)=>on.includes(i)).length;
+  $('akRing').style.setProperty('--p',its.length?n/its.length*100:0);$('akRing').dataset.t=n+'/'+its.length;$('akFoot').textContent=n+' of '+its.length+' complete';
+  b.innerHTML=its.map((x,i)=>'<label class="'+(on.includes(i)?'d':'')+'"><input type="checkbox" '+(on.includes(i)?'checked':'')+' onchange="akTick('+i+')"><span>'+(x[1]?'<b>'+(i+1)+'. '+esc(x[0])+'</b><small>'+esc(x[1])+'</small>':esc(x[0]))+'</span></label>').join('')};
+/* Today's work: title above the file name, click either one to type a title for every file with the same number */
+function nCap(v){return v.replace(/(^|\s)(\S)/g,(m,a,b)=>a+b.toUpperCase())}
+editTitle=function(key){const i=window.WG?window.WG.findIndex(g=>titleOf(g.name).key===key):-1;nEditIdx=nEditIdx===i?-1:i;drawWork();const x=$('nTtl');if(x){x.focus();x.select()}};
+function nSaveTitle(){const g=(window.WG||[])[nEditIdx];if(!g)return;const ti=titleOf(g.name),T=getTitles(),v=$('nTtl').value.trim();
+  if(v===''||v.toLowerCase()===ti.key)delete T[ti.key];else T[ti.key]=nCap(v);LS.set('titles',T);nEditIdx=-1;drawWork();toast('ok','Title saved','Applies to every file with the number '+(ti.key||'in the file name'))}
+drawWork=function(){const tt=totals(state.rows);window.WG=tt.groups;$('cFiles').textContent=tt.files;$('cSlides').textContent=tt.slides;$('cPages').textContent=tt.pages;$('cRuns').textContent=state.rows.length;
+  const rows=[];tt.groups.forEach((g,i)=>{const isW=/\.docx$/i.test(g.name);const ti=titleOf(g.name);const ttl=nTitleOf(g.name);const q=esc(ti.key).replace(/'/g,"\\'");
+    rows.push('<tr><td>'+(i+1)+'</td><td>'+(ttl?'<span class="ttl2" onclick="editTitle(\''+q+'\')" title="Click to edit the title">'+esc(ttl)+'</span>':'')+'<button type="button" class="fnb" onclick="editTitle(\''+q+'\')" title="Click to add or edit the title">'+esc(g.name)+'</button></td><td class="n">'+unitTxt(g)+'</td><td style="white-space:nowrap">'+esc(g.first===g.last?t12(g.first):t12(g.first)+' – '+t12(g.last))+'</td><td>'+chkBadge(g)+'</td><td class="n wkb"><button class="rm" data-i="'+i+'" onclick="wkOpen(this,\'file\')"'+(g.exists===false||!g.path?' disabled':'')+' title="Open the saved file">Open file</button> <button class="rm" data-i="'+i+'" onclick="rptOpen(this)"'+(g.check&&g.check.report?'':' disabled')+(g.check&&g.check.verdict==='REVIEW'?' style="border-color:#c8922a"':'')+' title="Show the Integrity Report here">Integrity report</button> <button class="rm" data-i="'+i+'" onclick="wkOpen(this,\'folder\')"'+(g.exists===false||!g.path?' disabled':'')+' title="Show the file in its folder">Open folder</button> <button class="rm" data-k="'+esc(g.key)+'" data-n="'+esc(g.name)+'" onclick="removeRow(this)" title="Remove this file from the log (use it when a file was run by mistake)">Remove</button></td></tr>');
+    if(nEditIdx===i){const same=tt.groups.filter(x=>titleOf(x.name).key===ti.key).length;
+      rows.push('<tr class="n-ted"><td colspan="6"><label for="nTtl">Title for file number '+esc(ti.key||'(no number in the name)')+'</label><div class="r"><input id="nTtl" type="text" value="'+esc(ttl)+'" placeholder="Type the title name" onkeydown="if(event.key===\'Enter\')nSaveTitle();if(event.key===\'Escape\')editTitle(\''+q+'\')"><button class="btn pri" onclick="nSaveTitle()">Apply</button><button class="btn" onclick="editTitle(\''+q+'\')">Cancel</button></div><small>Applies to all '+same+' file'+(same===1?'':'s')+' with this number in today\'s work.</small></td></tr>')}});
+  $('tbody').innerHTML=rows.length?rows.join(''):'<tr><td colspan="6" style="color:var(--fg3);padding:28px 16px">No files were saved by the tools on this day.</td></tr>';
+  try{nToday()}catch(e){}};
+/* hook the existing flow into the new screens */
+const _nSel=select;select=function(i){_nSel(i);nApply()};
+const _nRnd=dzRender;dzRender=function(){_nRnd.apply(this,arguments);try{nApply()}catch(e){}};
+const _nView=view;view=function(v){_nView(v);nTabs();try{nCkShow(nMode())}catch(e){}if(v==='tools')window.scrollTo(0,0)};
+const _nDN=drawNav;drawNav=function(){_nDN();try{nTabs();nTiles()}catch(e){}};
+/* theme: a moon / sun button, remembered on this PC */
+(function(){const b=$('theme');const set=()=>{const on=document.body.classList.contains('dark');b.textContent=on?'☀':'☾';b.title=on?'Light theme':'Dark theme';b.setAttribute('aria-label',on?'Switch to light theme':'Switch to dark theme');try{LS.set('theme',on?'dark':'light')}catch(e){}};
+  new MutationObserver(set).observe(document.body,{attributes:true,attributeFilter:['class']});
+  try{if(LS.get('theme','')==='dark')document.body.classList.add('dark')}catch(e){}set()})();
+nApply();
+
 load().then(()=>{loadDays();checkHub(0)}).catch(()=>$('off').classList.add('on'));
 </script>
 </body>

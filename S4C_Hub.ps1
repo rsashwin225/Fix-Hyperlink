@@ -1,5 +1,5 @@
 # S4C HUB SCRIPT - the S4C Tools window. Runs a small page on this PC only (http://localhost) and opens it
-# S4C-FILE-VERSION: 3.30
+# S4C-FILE-VERSION: 3.32
 # in the browser. From the page you pick a tool, it checks GitHub for that one tool, then opens the tool
 # in its own window exactly as before. Close this window to close S4C Tools.
 $ErrorActionPreference = 'Stop'
@@ -17,6 +17,7 @@ $TOOLS = [ordered]@{
     'AltText_Tool.ps1' = @{ Name = 'Alt Text Tool'; Rx = "ALT_VERSION\s*=\s*'([^']+)'" }
     'Issue_Fixer.ps1'  = @{ Name = 'Issues Fix';   Rx = "IF_VERSION\s*=\s*'([^']+)'" }
     'Link_Fixer.ps1'   = @{ Name = 'Hyperlink Tool';    Rx = '(?m)^\$LF_VERSION\s*=\s*(\d+)' }
+    'Skill_Drill.ps1'  = @{ Name = 'Skill Drill Tool'; Rx = "SD_VERSION\s*=\s*'([^']+)'" }
 }
 function Get-ToolVersion([string]$file) {
     $p = Join-Path $here $file
@@ -281,7 +282,7 @@ function Step-Job($j) {
             $env:S4C_GH_STATUS = [string]$j.Status.status; $env:S4C_GH_MSG = [string]$j.Status.message; $env:S4C_GH_REASON = [string]$j.Status.reason
             $a = '-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $here 'S4C_RunTool.ps1') + '" -Tool ' + $j.File
             # files chosen on the page: hand them to the tool and run it hidden, its messages go to a log the page reads
-            $fileEnv = @{ 'Word_Fixer.ps1' = 'WF_FILES'; 'SLID_Macro.ps1' = 'SLID_FILES'; 'IMBK_Macro.ps1' = 'IMBK_FILES'; 'Link_Fixer.ps1' = 'LF_FILES' }[$j.File]
+            $fileEnv = @{ 'Word_Fixer.ps1' = 'WF_FILES'; 'SLID_Macro.ps1' = 'SLID_FILES'; 'IMBK_Macro.ps1' = 'IMBK_FILES'; 'Link_Fixer.ps1' = 'LF_FILES'; 'Skill_Drill.ps1' = 'SD_FILES' }[$j.File]
             $hidden = ($j.Files -and $j.Files.Count -gt 0)
             $env:S4C_GH_STATUS = [string]$j.Status.status; $env:S4C_GH_MSG = [string]$j.Status.message; $env:S4C_GH_REASON = [string]$j.Status.reason
             if ($hidden) {
@@ -296,7 +297,7 @@ function Step-Job($j) {
                 $j.Tool = Start-Process @sp
             }
             else { $j.Tool = Start-Process -FilePath $exe -ArgumentList $a -PassThru }
-            Remove-Item Env:S4C_GH_STATUS, Env:S4C_GH_MSG, Env:S4C_GH_REASON, Env:S4C_AUTO, Env:WF_FILES, Env:SLID_FILES, Env:IMBK_FILES, Env:LF_FILES -ErrorAction SilentlyContinue
+            Remove-Item Env:S4C_GH_STATUS, Env:S4C_GH_MSG, Env:S4C_GH_REASON, Env:S4C_AUTO, Env:WF_FILES, Env:SLID_FILES, Env:IMBK_FILES, Env:LF_FILES, Env:SD_FILES -ErrorAction SilentlyContinue
             foreach ($k in $j.Envs.Keys) { Remove-Item -Path ('Env:' + $k) -ErrorAction SilentlyContinue }
             $j.State = 'running'
         } else { $j.State = 'done' }
@@ -519,6 +520,7 @@ $PICK_FILTERS = @{
     'AltText_Tool.ps1' = 'Deck or Word file and Excel (*.pptx;*.docx;*.xlsx;*.csv)|*.pptx;*.docx;*.xlsx;*.csv'
     'Issue_Fixer.ps1' = 'PowerPoint or Word file (*.pptx;*.docx;*.xlsx)|*.pptx;*.docx;*.xlsx'
     'Link_Fixer.ps1'   = 'Word and PowerPoint files (*.docx;*.pptx)|*.docx;*.pptx'
+    'Skill_Drill.ps1'  = 'Word documents (*.docx)|*.docx'
 }
 
 # ---------------------------------------------------------------- files dropped on the page: find the original, save uploads
@@ -715,7 +717,7 @@ while ($listener.IsListening -and -not $quit) {
             '/api/runfiles' {
                 $b = (Read-Body $req) | ConvertFrom-Json
                 $f = [string]$b.tool
-                $allow = @{ 'Word_Fixer.ps1' = @('.docx'); 'SLID_Macro.ps1' = @('.pptx'); 'IMBK_Macro.ps1' = @('.pptx'); 'AltText_Tool.ps1' = @('.pptx', '.docx', '.xlsx', '.csv'); 'Link_Fixer.ps1' = @('.docx', '.pptx'); 'Issue_Fixer.ps1' = @('.pptx', '.docx', '.xlsx') }
+                $allow = @{ 'Word_Fixer.ps1' = @('.docx'); 'SLID_Macro.ps1' = @('.pptx'); 'IMBK_Macro.ps1' = @('.pptx'); 'AltText_Tool.ps1' = @('.pptx', '.docx', '.xlsx', '.csv'); 'Link_Fixer.ps1' = @('.docx', '.pptx'); 'Issue_Fixer.ps1' = @('.pptx', '.docx', '.xlsx'); 'Skill_Drill.ps1' = @('.docx') }
                 if (-not $TOOLS.Contains($f) -or -not $allow.ContainsKey($f)) { Send $res 400 'text/plain' 'this tool does not take chosen files' $null; break }
                 $ok = @($b.files | Where-Object { $_ -and ($_.IndexOf(';') -lt 0) -and (Test-Path -LiteralPath $_ -PathType Leaf) -and ($allow[$f] -contains [IO.Path]::GetExtension($_).ToLowerInvariant()) })
                 if ($ok.Count -eq 0) { Send $res 400 'text/plain' 'no usable files' $null; break }
