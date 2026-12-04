@@ -1,7 +1,7 @@
 # Skill Drill Tool - the file already has its Heading 1; this copies that Heading 1 text into the document Title (File > Info > Title).
-# Saves a remediated copy next to the original. Nothing else in the file is changed.
+# Saves a copy with the same file name in a "Remediated" folder next to the original. Nothing else in the file is changed.
 # SKILL DRILL TOOL SCRIPT
-$SD_VERSION = '1.0'   # shown at the start of the window; the updater compares this number with GitHub
+$SD_VERSION = '1.1'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -36,7 +36,10 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 $src = (Resolve-Path -LiteralPath $Path).Path
 if (-not $OutPath) {
-    $OutPath = Join-Path (Split-Path -Parent $src) ([IO.Path]::GetFileNameWithoutExtension($src) + ' Remediated.docx')
+    # same file name as the original, in a "Remediated" folder next to it (the original is never touched)
+    $outDir = Join-Path (Split-Path -Parent $src) 'Remediated'
+    if (-not (Test-Path -LiteralPath $outDir)) { [void](New-Item -ItemType Directory -Path $outDir -Force) }
+    $OutPath = Join-Path $outDir ([IO.Path]::GetFileName($src))
 }
 if ($OutPath -eq $src) { throw 'OutPath must differ from Path so the original is kept.' }
 Copy-Item -LiteralPath $src -Destination $OutPath -Force
