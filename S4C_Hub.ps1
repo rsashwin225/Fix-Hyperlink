@@ -1,5 +1,5 @@
 # S4C HUB SCRIPT - the S4C Tools window. Runs a small page on this PC only (http://localhost) and opens it
-# S4C-FILE-VERSION: 1.0
+# S4C-FILE-VERSION: 1.1
 # in the browser. From the page you pick a tool, it checks GitHub for that one tool, then opens the tool
 # in its own window exactly as before. Close this window to close S4C Tools.
 $ErrorActionPreference = 'Stop'
@@ -461,7 +461,7 @@ function Start-UpdateAll([bool]$checkOnly = $false) {
         $sfile = Join-Path $here 'S4C_SelfUpdate.ps1'
         if (Test-Path -LiteralPath $sfile) {
             Remove-Item -LiteralPath $selfStatus -Force -ErrorAction SilentlyContinue
-            $script:selfProc = Start-InProc ("`$env:S4C_SELF_STATUS = '" + $selfStatus + "'; & '" + $sfile + "' *>&1 | Out-Null")
+            $script:selfProc = Start-InProc ("`$env:S4C_SELF_STATUS = '" + $selfStatus + "'; & '" + $sfile + "'" + $co + " *>&1 | Out-Null")
         }
     } catch { Write-HubLog ('update check: page update could not start: ' + $_.Exception.Message) }
     $upd = Join-Path $here 'S4C_Update.ps1'
@@ -946,7 +946,8 @@ while ($listener.IsListening -and -not $quit) {
                 Send $res 200 'application/json' '{}' $null
             }
             '/api/updateallstatus' {
-                $done = (-not $script:allProc) -or $script:allProc.HasExited
+                # done only when the tools AND the page files (the hub itself) have been checked
+                $done = ((-not $script:allProc) -or $script:allProc.HasExited) -and ((-not $script:selfProc) -or $script:selfProc.HasExited)
                 $list = @()
                 if ($done -and $script:allProc -and $null -eq $script:allText) {
                     try { $script:allText = (@($script:allProc.PS.EndInvoke($script:allProc.H)) | ForEach-Object { [string]$_ }) -join "`n" } catch { $script:allText = ''; Write-HubLog ('update check: ' + $_.Exception.Message) }
@@ -963,7 +964,18 @@ while ($listener.IsListening -and -not $quit) {
                         $list += [ordered]@{ file = $file; name = $TOOLS[$file].Name; status = $st.status; message = $st.message }
                     }
                 }
-                Send $res 200 'application/json' (ToJson ([ordered]@{ done = $done; tools = $list })) $null
+                $hub = $null
+                if ($done) {
+                    $hl = @(); try { if (Test-Path -LiteralPath $selfStatus) { $hl = @([IO.File]::ReadAllText($selfStatus).Split("`n") | ForEach-Object { $_.Trim() } | Where-Object { $_ }) } } catch {}
+                    $hv = ''; try { $hv = [regex]::Match([IO.File]::ReadAllText((Join-Path $here 'S4C_Hub.html')), 'name="s4c-hub-version" content="([0-9.]+)"').Groups[1].Value } catch {}
+                    $avail = @($hl | Where-Object { $_ -like 'available: S4C_*' } | ForEach-Object { $_.Substring(11) })
+                    $didUpd = @($hl | Select-Object -Skip 1 | Where-Object { $_ -like 'S4C_*' -and $_ -notlike 'S4C_Config*' })
+                    $next = ''; foreach ($x in ($avail + $didUpd)) { if ($x -match '^S4C_Hub\.html \S+ -> (\S+)') { $next = $Matches[1] } }
+                    $hst = if ($hl.Count -eq 0) { 'unknown' } elseif ($hl[0] -eq 'offline') { 'offline' } elseif ($avail.Count) { 'available' } elseif ($didUpd.Count) { 'updated' } else { 'latest' }
+                    $nowVer = Get-HubVer
+                    $hub = [ordered]@{ status = $hst; version = $hv; next = $next; files = @($avail + $didUpd); restart = [bool]($startVer -and $nowVer -and $nowVer -gt $startVer); canRestart = ($env:S4C_FROM_CMD -eq '1') }
+                }
+                Send $res 200 'application/json' (ToJson ([ordered]@{ done = $done; tools = $list; hub = $hub })) $null
             }
             '/api/hub' {
                 $done = (-not $selfProc) -or $selfProc.HasExited
