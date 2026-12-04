@@ -15,7 +15,7 @@
 #      text combined with its Subtitle text, after step 1 has run.
 #
 # A backup copy is saved first, next to the original (name_BEFORE_SLIDfix.pptx).
-$IMBK_VERSION = '4.6'   # shown at the start of the window; the updater compares this number with GitHub
+$IMBK_VERSION = '4.7'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -839,7 +839,9 @@ function Set-ShapeDecorativeHidden([Xml.XmlElement]$elem, $nsm) {
 
 function Invoke-ImbkMacro($zip, [string[]]$order, $docs, [double]$slideW, [double]$slideH, [bool]$hideTopTitle) {
     $doneCount = 0; $reviewList = @(); $alreadyCount = 0; $markedCount = 0; $doneSlides = @{}
+    $ix = 0
     foreach ($name in $order) {
+        $ix++; if ($ix % 5 -eq 0) { Write-Host ('Progress: ' + $ix + '/' + $order.Count) }
         $doc = $docs[$name].doc; $nsm = $docs[$name].nsm
         $result = Invoke-ImbkLayout $zip $name $doc $nsm $slideW $slideH $hideTopTitle
         if ($result -eq 'done') { $doneCount++; $doneSlides[$name] = $true }
@@ -951,15 +953,19 @@ function Fix-One([string]$path) {
     try {
         $zip = [IO.Compression.ZipFile]::Open($path, 'Update')
         try {
+            Write-Host 'Step: 1/3'
             $order = Get-SlideOrder $zip
             $sz = Get-SlideSize $zip
             $docs = @{}
+            $rd = 0
             foreach ($slideName in $order) {
+                $rd++; if ($rd % 10 -eq 0) { Write-Host ('Progress: ' + $rd + '/' + $order.Count) }
                 $text = Read-Entry $zip $slideName
                 $doc = New-XmlDoc $text; $nsm = New-Nsmgr $doc
                 $docs[$slideName] = @{ doc = $doc; nsm = $nsm }
             }
 
+            Write-Host 'Step: 2/3'
             $imbkResult = Invoke-ImbkMacro $zip $order $docs $sz.w $sz.h $true
             # Save the IMBK layout changes before the next step re-reads from the zip.
             foreach ($slideName in $order) { Write-Entry $zip $slideName $docs[$slideName].doc.OuterXml }
@@ -967,6 +973,7 @@ function Fix-One([string]$path) {
 
         # Number repeated titles, then rename shapes, then the language fix and document title,
         # exactly as SLID_Macro does, now working from the IMBK-updated slides.
+        Write-Host 'Step: 3/3'
         $order2 = Get-SlideOrder $zip
         $dedupResult = Invoke-TitleDedup $zip $order2
         Invoke-RenameShapes $zip $order2 $dedupResult.docs $imbkResult.doneSlides

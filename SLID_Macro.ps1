@@ -1,7 +1,7 @@
 # SLID Macro - numbers repeated slide titles (1 of 4), renames shapes, puts sideways photo credits under their picture (SDRS files only), fixes language tags.
 # Saves a remediated copy next to the original. (Self-updates from GitHub via SLID_Update.ps1.)
 # SLID MACRO SCRIPT
-$SLID_VERSION = '2.3'   # shown at the start of the window; the updater compares this number with GitHub
+$SLID_VERSION = '2.4'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -92,6 +92,7 @@ function Get-RelTarget($partName, $typeSuffix) {
 }
 
 try {
+    Write-Host 'Step: 1/3'
     # slide order from presentation.xml
     $pres = Read-Part 'ppt/presentation.xml'
     $pns = New-Ns $pres
@@ -235,6 +236,7 @@ try {
         $report.Add("Slide " + ($slideParts.IndexOf($sp) + 1) + ": " + $full + $suffix)
     }
     $report.Add("Titles numbered: $numbered")
+    Write-Host 'Step: 2/3'
 
     # 2. rename shapes
     function Get-LayoutOff($sp, $shape) {
@@ -552,6 +554,7 @@ try {
     }
     $report.Add("Integrity check: $bad slides with unexpected text change")
 
+    Write-Host 'Step: 3/3'
     foreach ($sp in $slideParts) { Write-Part $sp $docs[$sp] }
 
     # 3. document title property = title of slide 1, a space, then its subtitle (plain space, no punctuation)

@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>S4C Tools</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="s4c-hub-version" content="2.2">
+<meta name="s4c-hub-version" content="2.4">
 <style>
 :root{--sans:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
 --bg:#f4f6fb;--bg2:#ffffff;--card:#ffffff;--card2:#eef1f8;--line:#dfe4ee;--fg:#152033;--fg2:#44506a;--fg3:#77839b;
@@ -84,6 +84,9 @@ h1 em{font-style:normal}
 .row:first-child{border-top:0}
 .chipx{font-size:12px;font-weight:700;padding:3px 12px;border-radius:999px}
 .chipx.f{background:var(--okbg);color:var(--ok)}.chipx.r{background:var(--wabg);color:var(--wa)}
+#rows.scroll{max-height:460px;overflow-y:auto;overscroll-behavior:contain}
+.row span small{display:block;color:var(--fg3);font-size:12.5px;margin-top:3px;line-height:1.45}
+.row .cnt{display:inline-block;font-size:11.5px;font-weight:700;color:var(--fg3);margin-left:8px}
 .ck{position:fixed;right:0;bottom:24px;width:330px;max-width:92vw;max-height:72vh;display:flex;flex-direction:column;z-index:5;background:var(--card);border:1px solid var(--line);border-right:0;border-radius:18px 0 0 18px;box-shadow:var(--sh);transform:translateX(100%);transition:transform .3s ease}
 .ck.open{transform:translateX(0)}
 .ck .tab{position:absolute;left:-40px;bottom:18px;width:40px;height:56px;border:1px solid var(--line);border-right:0;border-radius:14px 0 0 14px;background:var(--card);color:var(--fg);box-shadow:var(--sh);font-size:22px;font-weight:800;display:grid;place-items:center}
@@ -151,6 +154,7 @@ h1 em{font-style:normal}
 .ted input:focus{outline:2px solid var(--a);outline-offset:1px}.ted small{display:block;margin-top:6px;color:var(--fg3);font-size:12px}
 
 .fn,.tt{transition:color .15s,border-color .15s}
+.runs{display:block;font-size:11.5px;font-weight:700;color:var(--fg3);margin-top:2px}
 .fn:hover,.fn:focus-visible{color:#2f4fd8!important;border-bottom:1.5px solid #2f4fd8;font-weight:600}
 .tt:hover{color:#2f4fd8;text-decoration:underline;text-underline-offset:3px}
 body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0ff!important;border-bottom-color:#9db0ff}
@@ -169,7 +173,7 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 </style></head>
 <body>
 <div class="wrap">
-<div class="hdr"><div class="logo">S4C <i>Tools</i></div><span class="pill" style="font-size:11.5px;padding:3px 10px;color:var(--fg3)" id="verPill">Hub v2.2</span><small>Accessibility remediation tools</small><div class="sp"></div>
+<div class="hdr"><div class="logo">S4C <i>Tools</i></div><span class="pill" style="font-size:11.5px;padding:3px 10px;color:var(--fg3)" id="verPill">Hub v2.4</span><small>Accessibility remediation tools</small><div class="sp"></div>
 <div class="upd"><button class="pill" id="updBtn" aria-haspopup="true" aria-expanded="false" onclick="checkUpd()">Check for updates</button><div class="pop hide" id="updPop"></div></div>
 <div class="upd"><button class="pill" id="setBtn" aria-haspopup="true" aria-expanded="false" onclick="openSet()">Settings</button><div class="pop hide" id="setPop"></div></div>
 <button class="pill" id="tgPop" aria-pressed="false" aria-label="Switch to dark theme" title="Dark theme" style="width:42px;height:42px;padding:0;display:grid;place-items:center;font-size:18px;line-height:1" onclick="toggleTheme()">&#9790;</button>
@@ -212,6 +216,7 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
   <div class="stat glass"><div class="n" id="n3">0</div><small id="n3l">Slides checked</small></div>
   <div class="stat glass"><div class="n" id="n4">0</div><small>Text changes</small></div></div>
  <div class="tabs2 hide" id="btabs"><button id="tbF" class="on" onclick="bView(0)">Needs attention</button><button id="tbA" onclick="bView(1)">All files</button></div>
+ <div class="tabs2 hide" id="rtabs"><button id="rfR" onclick="rFilter('r')">Needs review</button><button id="rfF" onclick="rFilter('f')">Fixed</button><button id="rfA" onclick="rFilter('a')">All</button></div>
  <div class="list glass" id="rows"></div>
  <p style="margin-top:20px"><button class="btn pri hide" id="retryBtn" onclick="retryFailed()">Retry failed files</button> <button class="btn" onclick="backToPanel()">Run another file</button> <button class="btn" onclick="goHome()">Choose a different tool</button></p>
  <aside class="ck" id="ck" aria-label="After this tool"><button class="tab" id="ckTab" aria-expanded="false" aria-controls="ckBody" onclick="toggleCK()" title="After this tool checklist"><span>&#8249;</span></button><div class="cnt" id="ckCnt">Checklist</div>
@@ -223,7 +228,7 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 /* ========== S4C Hub v2.0 — wired to real backend ========== */
 var TOKEN='__S4C_TOKEN__';
 var $=function(i){return document.getElementById(i)};
-var PAGE_VER='2.2';
+var PAGE_VER='2.4';
 
 /* ---- tool metadata ---- */
 var TOOLS=[
@@ -363,7 +368,7 @@ function runTool(){var t=TOOLS[cur];resolveFiles(function(mainFiles,extraFiles){
  $('home').classList.add('hide');$('work').classList.remove('hide');stepper(2);
  $('wt').textContent='Running '+t.n;$('wsub').textContent=BATCH?BATCH+' files':mainFiles.map(function(p){return typeof p==='string'?p.split(/[\\/]/).pop():p}).join(', ');
  $('stepsUl').innerHTML=t.steps.map(function(s){return '<li><span class="mk"></span>'+s+'</li>'}).join('');
- $('bar').style.width='2%';$('stopRow').classList.add('hide');setGH('chk');
+ resetBar();aimBar(2);$('stopRow').classList.add('hide');setGH('chk');
  api('/api/runfiles',{body:body}).then(function(d){if(!d||!d.id){toast('Could not start the tool');goHome();return}
   JOB={id:d.id,tool:t.file,skipped:d.skipped||[],skippedWhy:d.skippedWhy||[]};JP=null;
   if(d.skipped&&d.skipped.length)toast(d.skipped.length+' damaged file'+(d.skipped.length>1?'s':'')+' skipped');
@@ -389,15 +394,26 @@ function startPoll(){if(JOB_POLL)clearInterval(JOB_POLL);JOB_POLL=setInterval(fu
  else if(d.state==='running'){stepProgress(d,1);if(d.progress&&d.progress.serving)$('stopRow').classList.remove('hide')}
  else if(d.state==='done'){clearInterval(JOB_POLL);JOB_POLL=null;JP=d.progress||null;showResults(d)}
 }).catch(function(){})},700)}
-function stepProgress(d,phase){var li=$('stepsUl').children,p=d.progress;if(phase===0){if(li.length)li[0].className='on';$('bar').style.width='5%';return}if(!p)return;
- var pct=p.total?Math.min(98,Math.round(p.done/p.total*100)):10;$('bar').style.width=pct+'%';if(p.current)$('wsub').textContent=p.current;
- var t=TOOLS[cur],nSteps=t.steps.length,doneIdx=Math.min(nSteps-1,Math.floor(pct/100*(nSteps-1)));
- for(var i=0;i<li.length;i++){if(i<doneIdx){li[i].className='done';li[i].firstChild.textContent='✓'}else if(i===doneIdx)li[i].className='on';else li[i].className=''}
- if(p.serving){for(var i=0;i<li.length-1;i++){li[i].className='done';li[i].firstChild.textContent='✓'}li[li.length-1].className='on';$('bar').style.width='92%'}}
+var PBAR=0,PTGT=0,PCREEP=null;
+function setBar(v){v=Math.max(PBAR,Math.min(99,v));PBAR=v;$('bar').style.width=v.toFixed(1)+'%'}
+function aimBar(t){if(t>PTGT)PTGT=t;if(!PCREEP)PCREEP=setInterval(function(){if(PBAR<PTGT-0.3)setBar(PBAR+Math.max(0.4,(PTGT-PBAR)*0.18));else if(PBAR<PTGT+6&&PBAR<97)setBar(PBAR+0.08)},120)}
+function resetBar(){PBAR=0;PTGT=0;if(PCREEP){clearInterval(PCREEP);PCREEP=null}$('bar').style.width='0%'}
+function stepMarks(idx,n){var li=$('stepsUl').children;for(var i=0;i<li.length;i++){if(i<idx){li[i].className='done';li[i].firstChild.textContent='✓'}else if(i===idx)li[i].className='on';else li[i].className=''}}
+/* bar: 0-8% GitHub check, 8-88% the tool (files, steps inside a file, slides inside a step), 88-99% the integrity check */
+function stepProgress(d,phase){var p=d.progress,t=TOOLS[cur],nS=t.steps.length;
+ if(phase===0){stepMarks(0,nS);aimBar(6);return}
+ if(!p){aimBar(10);return}
+ if(p.current)$('wsub').textContent=p.current;
+ var tot=Math.max(1,p.total||1),inFile=0;
+ if(p.steps)inFile=Math.min(1,((p.step||1)-1+(p.sub||0))/p.steps);
+ var frac=Math.min(1,(Math.min(p.done||0,tot)+(p.done<tot?inFile:0))/tot);
+ var pct=p.checking?88+Math.min(10,(p.checkDone||0)/tot*10):8+frac*80;aimBar(pct);
+ var idx=p.checking?nS-1:Math.min(nS-2,Math.floor(frac*(nS-1)));stepMarks(Math.max(0,idx),nS);
+ if(p.serving){stepMarks(nS-1,nS);aimBar(92)}}
 function stopTool(){if(JOB)api('/api/stop?id='+JOB.id,{quiet:true}).catch(function(){});$('stopRow').classList.add('hide')}
 
 /* ---- show results ---- */
-function showResults(d){var t=TOOLS[cur],p=d.progress||{};$('work').classList.add('hide');$('res').classList.remove('hide');stepper(3);$('bar').style.width='100%';
+function showResults(d){var t=TOOLS[cur],p=d.progress||{};if(PCREEP){clearInterval(PCREEP);PCREEP=null}$('bar').style.width='100%';$('work').classList.add('hide');$('res').classList.remove('hide');stepper(3);
  $('n3').parentElement.style.display='';$('n4').parentElement.style.display='';$('statsRow').style.gridTemplateColumns='';
  var saved=p.saved||0,failed=(p.failed||[]).length,total=p.total||saved,flagged=p.flagged||0;
  var isBatch=(total>1),isSD=(t.n==='Skill Drill Tool');
@@ -408,9 +424,23 @@ function showResults(d){var t=TOOLS[cur],p=d.progress||{};$('work').classList.ad
  if(isBatch){$('n1l').textContent='Saved';$('n2l').textContent='Not saved';animN('n1',saved);animN('n2',failed);animN('n3',total);$('n3l').textContent='Files given';animN('n4',flagged)}
  else{var results=p.results||[];var fx=results.filter(function(r){return r.status&&r.status.match(/fixed|set|added|moved/i)}).length;var rv=results.filter(function(r){return r.status&&r.status.match(/review|needs|check/i)}).length;var checked=p.units||p.done||p.total||0;$('n1l').textContent='Fixed';$('n2l').textContent='Needs review';animN('n1',fx);animN('n2',rv);animN('n3',checked);$('n3l').textContent=t.unit;animN('n4',flagged)}
  if(isBatch){$('btabs').classList.remove('hide');BVIEW=0;bView(0);$('retryBtn').classList.toggle('hide',!failed)}
- else{$('btabs').classList.add('hide');$('retryBtn').classList.add('hide');var results=p.results||[];$('rows').innerHTML=results.map(function(r,i){var chip=r.status.match(/fixed|set|added|moved/i)?'f':'r';return '<div class="row" style="animation-delay:'+(250+i*100)+'ms"><b>'+esc(r.slide)+'</b><span>'+esc(r.issue+(r.why?' — '+r.why:''))+'</span><span class="chipx '+chip+'">'+(chip==='f'?'Fixed':'Needs review')+'</span></div>'}).join('')||'<div class="row"><span style="grid-column:1/-1;color:var(--fg3)">No detailed results for this run.</span></div>'}
+ else{$('btabs').classList.add('hide');$('retryBtn').classList.add('hide');RGROUPS=groupResults(p.results||[]);var nr=RGROUPS.filter(function(g){return g.chip==='r'}).length;RFILT=nr?'r':'a';rRows()}
  var ck=(t.k==='word'||isSD)?t.after.map(function(x){return[x,0]}):PPT_CL.map(function(c){return[c[0],0,c[1]]});window.CK=ck;$('ck').classList.remove('open');$('ckTab').setAttribute('aria-expanded','false');drawCK();loadState()}
-function bView(v){BVIEW=v;$('tbF').className=v?'':'on';$('tbA').className=v?'on':'';bRows()}
+var RGROUPS=[],RFILT='a';
+function rngs(n){n=n.slice().sort(function(a,b){return a-b});var o=[],s=null,q=null;n.forEach(function(x){if(s===null){s=q=x}else if(x===q+1)q=x;else if(x!==q){o.push(s===q?''+s:s+'–'+q);s=q=x}});if(s!==null)o.push(s===q?''+s:s+'–'+q);return o.join(', ')}
+function groupResults(res){var g={},order=[];res.forEach(function(r){var m=/^Slide\s+(\d+)$/i.exec(r.slide||''),chip=(r.status||'').match(/fixed|set|added|moved/i)?'f':'r';var k=(m?'S':'D:'+r.slide)+'|'+r.issue+'|'+chip+'|'+(r.why||'');if(!g[k]){g[k]={slide:r.slide,issue:r.issue,why:r.why,chip:chip,nums:[],per:!!m};order.push(k)}if(m)g[k].nums.push(+m[1])});
+ return order.map(function(k){return g[k]}).sort(function(a,b){return a.chip===b.chip?0:a.chip==='r'?-1:1})}
+function gCount(g){return g.per?g.nums.length:1}
+function rFilter(f){RFILT=f;rRows()}
+function rRows(){var G=RGROUPS,cr=0,cf=0;G.forEach(function(g){if(g.chip==='r')cr+=gCount(g);else cf+=gCount(g)});
+ $('rtabs').classList.toggle('hide',!G.length||(!cr||!cf)&&G.length<6);$('rfR').textContent='Needs review ('+cr+')';$('rfF').textContent='Fixed ('+cf+')';$('rfA').textContent='All ('+(cr+cf)+')';
+ ['R','F','A'].forEach(function(x){$('rf'+x).className=(RFILT===x.toLowerCase()?'on':'')});
+ var L=G.filter(function(g){return RFILT==='a'||g.chip===RFILT});
+ $('rows').classList.toggle('scroll',L.length>8);
+ $('rows').innerHTML=L.map(function(g,i){var n=gCount(g),lab=g.per?(n>1?n+' slides':'Slide '+g.nums[0]):g.slide,where=g.per&&n>1?'<small>Slides '+rngs(g.nums)+'</small>':'';
+  return '<div class="row" style="animation-delay:'+Math.min(600,150+i*60)+'ms"><b>'+esc(lab)+'</b><span>'+esc(g.issue+(g.why?' — '+g.why:''))+where+'</span><span class="chipx '+g.chip+'">'+(g.chip==='f'?'Fixed':'Needs review')+'</span></div>'}).join('')||'<div class="row"><span style="grid-column:1/-1;color:var(--fg3)">'+(G.length?'Nothing in this list.':'No detailed results for this run.')+'</span></div>';
+ $('rows').scrollTop=0}
+function bView(v){BVIEW=v;$('rtabs').classList.add('hide');$('rows').classList.remove('scroll');$('tbF').className=v?'':'on';$('tbA').className=v?'on':'';bRows()}
 function bRows(){var p=JP||{},fl=p.failed||[],saved=p.saved||0,total=p.total||0;$('tbF').textContent='Needs attention ('+fl.length+')';$('tbA').textContent='All files ('+total+')';
  if(!BVIEW){$('rows').innerHTML=fl.length?fl.map(function(r,i){return '<div class="row fail" style="animation-delay:'+(i*70)+'ms"><b title="'+esc(r.name)+'">'+esc(r.name)+'</b><span>'+esc(r.why)+'</span><span class="chipx r">Not saved</span></div>'}).join(''):'<div class="row fail"><b>All '+total+' files saved.</b><span>Nothing needs attention.</span><span class="chipx f">Done</span></div>'}
  else{$('rows').innerHTML='<div class="row fail"><b>'+saved+' files saved</b><span></span><span class="chipx f">Saved</span></div>'+fl.map(function(r){return '<div class="row fail"><b>'+esc(r.name)+'</b><span>'+esc(r.why)+'</span><span class="chipx r">Not saved</span></div>'}).join('')}}
@@ -469,19 +499,25 @@ function openFolder(){if(JP&&JP.integrityReport)api('/api/openfolder?path='+enco
 /* ---- work log ---- */
 function titleKey(name){return(name.replace(/\.[^.]+$/,'').replace(SUF,'')).split('_')[0]}
 function titleOf(name){var k=titleKey(name);return TITLES[k]||''}
-function drawLog(){var rows=LOG,f=rows.length,sl=0,pg=0;
- rows.forEach(function(r){var c=parseInt(r.count)||0,u=r.unit||'';if(u.match(/slide/i))sl+=c;else pg+=c});
- $('wf').textContent=f;$('ws').textContent=sl;$('wp').textContent=pg;
- $('wlog').innerHTML='<div class="wrow h"><span>Time</span><span>File</span><span>Tool</span><span>Worked</span><span></span></div>'+(rows.length?rows.map(function(r,i){
+/* one line per file: running the same file again (or through another tool) does not add its slides/pages twice */
+function logGroups(){var g={},order=[];LOG.forEach(function(r,i){var k=fileKey(r.out||r.file||'');if(!g[k]){g[k]={i:i,runs:0,tools:[]};order.push(k)}var x=g[k];x.runs++;if(x.tools.indexOf(r.tool)<0)x.tools.push(r.tool);if((r.time||'')>=(LOG[x.i].time||''))x.i=i});return order.map(function(k){return g[k]}).sort(function(a,b){return(LOG[b.i].time||'')<(LOG[a.i].time||'')?-1:1})}
+function drawLog(){var G=logGroups(),f=G.length,sl=0,pg=0;
+ G.forEach(function(x){var r=LOG[x.i],c=parseInt(r.count)||0,u=r.unit||'';if(u.match(/slide/i))sl+=c;else pg+=c});
+ $('wf').textContent=f;$('ws').textContent=sl;$('wp').textContent=pg;var rows=G;
+ $('wlog').innerHTML='<div class="wrow h"><span>Time</span><span>File</span><span>Tool</span><span>Worked</span><span></span></div>'+(rows.length?rows.map(function(gx){var i=gx.i,r=LOG[i];
   var fn=r.out||r.file||'',tit=titleOf(fn),k=titleKey(fn);
-  var same=rows.filter(function(q){return titleKey(q.out||q.file||'')===k}).length;
+  var same=LOG.filter(function(q){return titleKey(q.out||q.file||'')===k}).length;
   var countU=(parseInt(r.count)||0)+' '+(r.unit||'');
   var checkHtml='';if(r.check){var ck=r.check;if(ck.verdict==='pass')checkHtml='<span class="chipx f" style="font-size:11px">Integrity OK</span>';else if(ck.verdict==='flagged')checkHtml='<span class="chipx r" style="font-size:11px">'+ck.flagged+' flagged</span>';else if(ck.verdict)checkHtml='<span class="chipx r" style="font-size:11px">'+esc(ck.verdict)+'</span>'}
-  return '<div class="wrow"><span>'+esc(r.time)+'</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+(tit?'<small class="tt" onclick="editTitle('+i+')" title="Click to edit">'+esc(tit)+'</small>':'')+'<button class="fn" onclick="editTitle('+i+')" title="Click to add or edit the title">'+esc(fn)+'</button> '+checkHtml+'</span><span>'+esc(r.tool)+'</span><span><b>'+countU+'</b></span><button onclick="removeRow('+i+')" title="Remove from today\'s work">Remove</button></div>'+(EDIT===i?'<div class="ted"><label for="ttl">Title for file number '+esc(k)+'</label><div><input id="ttl" type="text" value="'+esc(tit)+'" placeholder="Type the title name" onkeydown="if(event.key===\'Enter\')saveTitle('+i+');if(event.key===\'Escape\')editTitle('+i+')"><button class="btn pri" onclick="saveTitle('+i+')">Apply</button><button class="btn" onclick="editTitle('+i+')">Cancel</button></div><small>Applies to all '+same+' file'+(same>1?'s':'')+' with the number '+k+' in today\'s work.</small></div>':'')
+  return '<div class="wrow"><span>'+esc(r.time)+'</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+(tit?'<small class="tt" onclick="editTitle('+i+')" title="Click to edit">'+esc(tit)+'</small>':'')+'<button class="fn" onclick="editTitle('+i+')" title="Click to add or edit the title">'+esc(fn)+'</button> '+checkHtml+'</span><span>'+esc(gx.tools.join(', '))+(gx.runs>1?' <small class="runs" title="This file was run '+gx.runs+' times today. It is counted once.">run '+gx.runs+' times</small>':'')+'</span><span><b>'+countU+'</b></span><button onclick="removeRow('+i+')" title="Remove from today\'s work">Remove</button></div>'+(EDIT===i?'<div class="ted"><label for="ttl">Title for file number '+esc(k)+'</label><div><input id="ttl" type="text" value="'+esc(tit)+'" placeholder="Type the title name" onkeydown="if(event.key===\'Enter\')saveTitle('+i+');if(event.key===\'Escape\')editTitle('+i+')"><button class="btn pri" onclick="saveTitle('+i+')">Apply</button><button class="btn" onclick="editTitle('+i+')">Cancel</button></div><small>Applies to all '+same+' file'+(same>1?'s':'')+' with the number '+k+' in today\'s work.</small></div>':'')
  }).join(''):'<div class="wrow"><span style="grid-column:1/-1;color:var(--fg3)">Nothing yet'+(DAY!==TODAY?' on this day':'')+'.</span></div>')}
 function editTitle(i){EDIT=EDIT===i?-1:i;drawLog();var x=$('ttl');if(x)x.focus()}
 function saveTitle(i){var v=($('ttl').value||'').trim(),fn=LOG[i].out||LOG[i].file||'',k=titleKey(fn);if(v){v=v.replace(/(^|\s)(\S)/g,function(m,a,b){return a+b.toUpperCase()});TITLES[k]=v}else delete TITLES[k];try{localStorage.setItem('titles',JSON.stringify(TITLES))}catch(e){}EDIT=-1;drawLog()}
-function removeRow(i){var r=LOG[i],fn=r.out||r.file||'',k=titleKey(fn).toLowerCase()+((fn.match(/\.[^.]+$/)||[''])[0]).toLowerCase();REMOVED={day:DAY,key:k,rows:LOG.filter(function(q){return(titleKey(q.out||q.file||'').toLowerCase()+((q.out||q.file||'').match(/\.[^.]+$/)||[''])[0].toLowerCase())===k})};api('/api/delete?day='+encodeURIComponent(DAY)+'&key='+encodeURIComponent(k),{quiet:true}).then(function(){loadWorkLog()}).catch(function(){});$('undoBar').classList.remove('hide');$('undoText').textContent='Removed '+REMOVED.rows.length+' row'+(REMOVED.rows.length>1?'s':'')+' for '+fn+'.'}
+function fileKey(fn){var ext=(fn.match(/\.[^.\\\/]+$/)||[''])[0];return(fn.slice(0,fn.length-ext.length).replace(SUF,'')+ext).toLowerCase()}
+function removeRow(i){var r=LOG[i],fn=r.out||r.file||'',k=fileKey(fn);var n=LOG.filter(function(q){return fileKey(q.out||q.file||'')===k}).length;
+ api('/api/delete?day='+encodeURIComponent(DAY)+'&key='+encodeURIComponent(k),{quiet:true}).then(function(d){var got=(d&&d.removed)||0;loadWorkLog();
+  if(!got){toast('Could not remove '+fn+'. Please try again.');return}
+  REMOVED={day:DAY,key:k,n:got};$('undoBar').classList.remove('hide');$('undoText').textContent='Removed '+got+' row'+(got>1?'s':'')+' for '+fn+'.'}).catch(function(){toast('Could not remove '+fn+'.')})}
 function undoRemove(){api('/api/undelete',{quiet:true}).then(function(){REMOVED=null;$('undoBar').classList.add('hide');loadWorkLog()}).catch(function(){})}
 
 /* ---- day picker ---- */

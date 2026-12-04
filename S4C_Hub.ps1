@@ -1,5 +1,5 @@
 # S4C HUB SCRIPT - the S4C Tools window. Runs a small page on this PC only (http://localhost) and opens it
-# S4C-FILE-VERSION: 1.1
+# S4C-FILE-VERSION: 1.2
 # in the browser. From the page you pick a tool, it checks GitHub for that one tool, then opens the tool
 # in its own window exactly as before. Close this window to close S4C Tools.
 $ErrorActionPreference = 'Stop'
@@ -242,6 +242,7 @@ function Read-Status([string]$text) {
 
 # ---------------------------------------------------------------- jobs: GitHub check, then the tool in its own window
 $jobs = @{}
+$script:ghCache = @{}
 # Runs a script INSIDE this program (a background runspace): no second PowerShell process is started, so nothing can touch this window or its console.
 # HasExited works like it does for a process; Stop() ends it (Id is 0 because there is no process).
 function Start-InProc([string]$body, [bool]$sta = $false) {
@@ -263,26 +264,31 @@ function Start-Job2([string]$file, [bool]$launch, [string[]]$files = @(), [hasht
     $args1 = '-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $here 'S4C_Update.ps1') + '" -Tool ' + $file + $(if ($checkOnly) { ' -CheckOnly' } else { '' })
     $sf = $out + '.status'
     $env:S4C_STATUS_FILE = $sf
-    # every run also checks the page and the helper scripts against GitHub (in the background of this program)
-    try {
-        $sfile = Join-Path $here 'S4C_SelfUpdate.ps1'
-        if ((-not $checkOnly) -and (Test-Path -LiteralPath $sfile) -and (-not $script:selfProc -or $script:selfProc.HasExited)) {
-            Remove-Item -LiteralPath $selfStatus -Force -ErrorAction SilentlyContinue
-            $script:selfProc = Start-InProc ("`$env:S4C_SELF_STATUS = '" + $selfStatus + "'; & '" + $sfile + "'" + $co + " *>&1 | Out-Null")
-        }
-    } catch { Write-HubLog ('run: page update check could not start: ' + $_.Exception.Message) }
+    # the page and helper scripts are checked when S4C Tools opens and by "Check for updates", not before every run (that made each run wait).
+    # a tool checked against GitHub in the last 10 minutes is not checked again, so the tool starts straight away.
+    $cached = $null
+    if ((-not $checkOnly) -and $script:ghCache.ContainsKey($file)) { $cc = $script:ghCache[$file]; if (((Get-Date) - $cc.T).TotalMinutes -lt 10) { $cached = $cc.S } }
+    if ($cached) {
+        Remove-Item Env:S4C_STATUS_FILE -ErrorAction SilentlyContinue
+        $jobs[$id] = @{ Id = $id; File = $file; Launch = $launch; State = 'updating'; Upd = [pscustomobject]@{ HasExited = $true }; Cached = $cached; Out = $out; Err = $err; Sf = $sf; Status = $null; Tool = $null; Started = (Get-Date); CheckOnly = $checkOnly; Files = $files; Envs = $envs; Total = $(if ($total -gt 0) { $total } else { $files.Count }); Log = ($out + '.run.txt') }
+        return $id
+    }
     $p = Start-Process -FilePath $exe -ArgumentList $args1 -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
     Remove-Item Env:S4C_STATUS_FILE -ErrorAction SilentlyContinue
     $jobs[$id] = @{ Id = $id; File = $file; Launch = $launch; State = 'updating'; Upd = $p; Out = $out; Err = $err; Sf = $sf; Status = $null; Tool = $null; Started = (Get-Date); CheckOnly = $checkOnly; Files = $files; Envs = $envs; Total = $(if ($total -gt 0) { $total } else { $files.Count }); Log = ($out + '.run.txt') }
     return $id
 }
 function Step-Job($j) {
-    if ($j.State -eq 'updating' -and $j.Upd.HasExited -and ((-not $script:selfProc) -or $script:selfProc.HasExited -or ((Get-Date) - $j.Started).TotalSeconds -gt 65)) {
-        $txt = ''; try { $txt = [IO.File]::ReadAllText($j.Out) } catch {}
-        $j.Status = Read-Status $txt
-        if (Test-Path -LiteralPath $j.Sf) {
-            $c = [IO.File]::ReadAllText($j.Sf).Split("`t")
-            if ($c.Count -ge 2) { $j.Status = [ordered]@{ status = $c[0]; message = $c[1]; reason = $(if ($c.Count -ge 3) { $c[2] } else { '' }) } }
+    if ($j.State -eq 'updating' -and $j.Upd.HasExited) {
+        if ($j.Cached) { $j.Status = $j.Cached }
+        else {
+            $txt = ''; try { $txt = [IO.File]::ReadAllText($j.Out) } catch {}
+            $j.Status = Read-Status $txt
+            if (Test-Path -LiteralPath $j.Sf) {
+                $c = [IO.File]::ReadAllText($j.Sf).Split("`t")
+                if ($c.Count -ge 2) { $j.Status = [ordered]@{ status = $c[0]; message = $c[1]; reason = $(if ($c.Count -ge 3) { $c[2] } else { '' }) } }
+            }
+            if ((-not $j.CheckOnly) -and $j.Status.status -in @('latest', 'updated', 'newer')) { $script:ghCache[$j.File] = @{ T = (Get-Date); S = $j.Status } }
         }
         # GitHub could not be reached: try once more before using the copy on this PC, so the newest version is used whenever it can be
         if ($j.Status.status -eq 'offline' -and [int]$j.Tries -lt 1) {
@@ -324,21 +330,24 @@ function Step-Job($j) {
 
 
 function Get-JobProgress($j) {
-    $p = [ordered]@{ total = [int]$j.Total; done = 0; units = 0; current = ''; lookDone = 0; lookTotal = 0; serving = $false; saved = 0; flagged = 0; errors = @(); failed = @(); results = @(); integrity = ''; integrityReport = ''; integrityFailed = $false }
+    $p = [ordered]@{ total = [int]$j.Total; done = 0; units = 0; step = 0; steps = 0; sub = 0; checking = $false; checkDone = 0; current = ''; lookDone = 0; lookTotal = 0; serving = $false; saved = 0; flagged = 0; errors = @(); failed = @(); results = @(); integrity = ''; integrityReport = ''; integrityFailed = $false }
     if (-not $j.Log -or -not (Test-Path -LiteralPath $j.Log)) { return $p }
     $txt = ''
     try { $fs = New-Object IO.FileStream($j.Log, 'Open', 'Read', 'ReadWrite'); $sr = New-Object IO.StreamReader($fs); $txt = $sr.ReadToEnd(); $sr.Close() } catch { return $p }
     $fixN = 0; $errs = New-Object System.Collections.Generic.List[string]; $curFile = ''; $failedL = New-Object System.Collections.Generic.List[object]
     foreach ($line in ($txt -split "`r?`n")) {
         $t = $line.Trim()
-        if ($t -match '^Fixing:\s*(.+)$') { $fixN++; $p.current = ($Matches[1] -replace '^.*[\\/]', ''); $curFile = $p.current }
+        if ($t -match '^Fixing:\s*(.+)$') { $fixN++; $p.current = ($Matches[1] -replace '^.*[\\/]', ''); $curFile = $p.current; $p.step = 0; $p.sub = 0 }
+        elseif ($t -match '^Step:\s*(\d+)/(\d+)') { $p.step = [int]$Matches[1]; $p.steps = [int]$Matches[2]; $p.sub = 0 }
+        elseif ($t -match '^Progress:\s*(\d+)/(\d+)') { if ([int]$Matches[2] -gt 0) { $p.sub = [math]::Round([int]$Matches[1] / [int]$Matches[2], 3) } }
+        elseif ($t -match '^Checking the text of ') { $p.checking = $true }
         elseif ($t -match '^Looking up (\d+) of (\d+)') { $p.lookDone = [int]$Matches[1]; $p.lookTotal = [int]$Matches[2] }
         elseif ($t -match '^Saved:') { $p.saved++ }
         elseif ($t -match '^Slides:\s*(\d+)\s*$') { $p.units += [int]$Matches[1] }
         elseif ($t -match 'The review page is open at') { $p.serving = $true }
         elseif ($t -match '^Result:\s*([^|]*)\|([^|]*)\|([^|]*)\|(.*)$') { if ($p.results.Count -lt 800) { $p.results += , @{ slide = $Matches[1]; issue = $Matches[2]; status = $Matches[3]; why = $Matches[4] } } }
         elseif ($t -match '^(Integrity check (skipped|could not finish)|The text integrity check could not run)') { $p.integrityFailed = $true }
-        elseif ($t -match '^Integrity:\s*(.+)$') { $p.integrity = $Matches[1] }
+        elseif ($t -match '^Integrity:\s*(.+)$') { $p.integrity = $Matches[1]; $p.checkDone++ }
         elseif ($t -match '^Integrity report:\s*(.+)$') { $p.integrityReport = $Matches[1].Trim() }
         elseif ($t -match '^Integrity flagged:\s*(\d+)') { $p.flagged += [int]$Matches[1] }
         if ($t -match 'FAILED' -and $t.Length -lt 400) { $errs.Add($t); if ($curFile -and $failedL.Count -lt 500) { $failedL.Add([ordered]@{ name = $curFile; why = ($t -replace '^.*?FAILED:?\s*', '') }) } }
@@ -455,6 +464,7 @@ function Save-TempScript([string]$name, [string]$content) {
 }
 function Start-UpdateAll([bool]$checkOnly = $false) {
     if ($script:allProc -and -not $script:allProc.HasExited) { return }
+    $script:ghCache = @{}
     $co = $(if ($checkOnly) { ' -CheckOnly' } else { '' })
     $script:allText = $null
     try {
