@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="s4c-hub-version" content="3.32">
+<meta name="s4c-hub-version" content="3.33">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>S4C Tools</title>
 <style>
@@ -975,7 +975,8 @@ async function startDrop(){try{igHide()}catch(e){}
     paths.push(x.path);x.state='running';x.msg='Waiting...'}
   if(!paths.length){$('btnRun').disabled=$('btnCheck').disabled=false;dzRender();return}
   try{const ql=(t.file==='Issue_Fixer.ps1'&&window.qeLines)?window.qeLines:undefined;window.qeLines=null;const r=await POSTJ('/api/runfiles',{tool:t.file,files:paths,chapter,lines:ql});
-    const inter=INTER.includes(t.file);const total=(t.file==='AltText_Tool.ps1'||t.file==='Issue_Fixer.ps1')?1:paths.length;
+    const sk=(r.skipped||[]);if(sk.length){items.forEach(x=>{if(x.path&&sk.includes(x.path)){x.state='failed';x.msg='Skipped: this file could not be opened (damaged, or open in Word). Open it in Word, save it again and retry.'}});toast('warn',sk.length+' file(s) skipped','The others are running. Skipped files are marked in the list.')}
+    const inter=INTER.includes(t.file);const total=(t.file==='AltText_Tool.ps1'||t.file==='Issue_Fixer.ps1')?1:paths.length-sk.length;
     job={id:r.id,tool:t.file,launch:true,drop:true};doneFor='';phase=1;stage('updating');setTimeout(()=>checkHub(0),6000);
     rn={tool:t.file,total,inter,t0:Date.now(),ft0:Date.now(),lastDone:0,pct:3,stage:0,serving:false,cur:'',mode:'run'};
     dzRender();drawSteps();poll();

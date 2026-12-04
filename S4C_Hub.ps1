@@ -1,5 +1,5 @@
 # S4C HUB SCRIPT - the S4C Tools window. Runs a small page on this PC only (http://localhost) and opens it
-# S4C-FILE-VERSION: 3.32
+# S4C-FILE-VERSION: 3.33
 # in the browser. From the page you pick a tool, it checks GitHub for that one tool, then opens the tool
 # in its own window exactly as before. Close this window to close S4C Tools.
 $ErrorActionPreference = 'Stop'
@@ -678,7 +678,7 @@ while ($listener.IsListening -and -not $quit) {
                 $flt = if ($PICK_FILTERS.ContainsKey($tool)) { $PICK_FILTERS[$tool] } else { 'Word and PowerPoint files (*.docx;*.pptx)|*.docx;*.pptx' }
                 $ttl = if ($mode -eq 'folder') { 'Choose the folder this file is in' } else { 'Choose the file(s) to fix' }
                 $id = Start-Pick $mode $flt $ttl
-                Send $res 200 'application/json' (ToJson @{ id = $id }) $null
+                Send $res 200 'application/json' (ToJson @{ id = $id; skipped = @($skipped) }) $null
             }
             '/api/pickresult' {
                 $pk = $picks[$q['id']]
@@ -721,9 +721,18 @@ while ($listener.IsListening -and -not $quit) {
                 if (-not $TOOLS.Contains($f) -or -not $allow.ContainsKey($f)) { Send $res 400 'text/plain' 'this tool does not take chosen files' $null; break }
                 $ok = @($b.files | Where-Object { $_ -and ($_.IndexOf(';') -lt 0) -and (Test-Path -LiteralPath $_ -PathType Leaf) -and ($allow[$f] -contains [IO.Path]::GetExtension($_).ToLowerInvariant()) })
                 if ($ok.Count -eq 0) { Send $res 400 'text/plain' 'no usable files' $null; break }
-                $badZip = $null
-                foreach ($zf in $ok) { if ($zf -match '(?i)\.(pptx|docx|xlsx)$') { try { Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue; $za = [IO.Compression.ZipFile]::OpenRead($zf); $za.Dispose() } catch { $badZip = [IO.Path]::GetFileName($zf); break } } }
-                if ($badZip) { Send $res 400 'text/plain' ($badZip + ' could not be opened. It may be damaged or not a real Office file - open it in Office, save it again and retry.') $null; break }
+                $badZip = $null; $skipped = @(); $good = @()
+                foreach ($zf in $ok) {
+                    if ($zf -match '(?i)\.(pptx|docx|xlsx)$') {
+                        $za = $null; $zs = $null
+                        try { Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue; $zs = [IO.File]::Open($zf, 'Open', 'Read', 'ReadWrite'); $za = New-Object IO.Compression.ZipArchive($zs, [IO.Compression.ZipArchiveMode]::Read); $good += $zf }
+                        catch { $skipped += $zf; if (-not $badZip) { $badZip = [IO.Path]::GetFileName($zf) } }
+                        finally { if ($za) { $za.Dispose() }; if ($zs) { $zs.Dispose() } }
+                    } else { $good += $zf }
+                }
+                # one damaged file must not stop the others: they are skipped and named; Alt Text and Issues Fix work on one file, so they still stop
+                if ($skipped.Count -gt 0 -and ($good.Count -eq 0 -or $f -eq 'AltText_Tool.ps1' -or $f -eq 'Issue_Fixer.ps1')) { Send $res 400 'text/plain' ($badZip + ' could not be opened. It may be damaged or not a real Office file - open it in Office, save it again and retry.') $null; break }
+                $ok = @($good)
                 $envs = @{}; $jobFiles = $ok
                 if ($f -eq 'AltText_Tool.ps1') {
                     $pp = @($ok | Where-Object { $_.ToLowerInvariant().EndsWith('.pptx') -or $_.ToLowerInvariant().EndsWith('.docx') }); $xx = @($ok | Where-Object { $_.ToLowerInvariant().EndsWith('.xlsx') }); $cc = @($ok | Where-Object { $_.ToLowerInvariant().EndsWith('.csv') })
