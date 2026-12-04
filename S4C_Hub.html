@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="s4c-hub-version" content="3.37">
+<meta name="s4c-hub-version" content="3.38">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>S4C Tools</title>
 <style>
@@ -764,11 +764,11 @@ const TOOLS=[
   steps:[['Choose files','In the tool window'],['Check GitHub','Newest version of this tool'],['Find headings and lists','The tool makes its suggestions'],['Review page','Pick each heading and list level'],['Save a copy','Remediated.docx'],['Note in today\'s work','For the daily report']],
   checks:['Title is the first two lines','Section titles are Heading 1','No heading level is skipped','Roman numerals are lists, not headings','List ladder: I, A, 1, a, i, (a), (i)']},
  {file:'Skill_Drill.ps1',drop:'.docx',art:'doc',name:'Skill Drill Tool',key:'Skill Drill',group:0,letter:'W',tile:'var(--word)',out:'Remediated\\<name>.docx (same name)',unit:'pages',
-  tagline:'Copies the Heading 1 into the document Title (File > Info).',
+  tagline:'Gives the title a Heading 1 if missing, then copies it into the document Title.',
   intro:['Skill Drill files already have their Heading 1 (for example <code>Skill Drill 2-1</code>), but the Title in File &gt; Info is often something else.',
-         'Skill Drill Tool reads the Heading 1 and puts exactly that text in the document Title. Nothing else in the file changes.'],
-  idea:'Only the Title property changes, never the words in the document.',
-  steps:[['Choose files','In the tool window'],['Check GitHub','Newest version of this tool'],['Find the Heading 1','Skill Drill 2-1'],['Set the Title','File > Info > Title'],['Save a copy','Same name, Remediated folder'],['Note in today\'s work','For the daily report']],
+         'Skill Drill Tool reads the Heading 1 and puts exactly that text in the document Title. If the file has no Heading 1, the Skill Drill title line (for example Skill Drill 2-1) is made one first, with the same look. Nothing else changes.'],
+  idea:'Only the heading style and the Title property change, never the words.',
+  steps:[['Choose files','In the tool window'],['Check GitHub','Newest version of this tool'],['Find the Heading 1','Skill Drill 2-1'],['Give Heading 1 if missing','Same look as before'],['Set the Title','File > Info > Title'],['Save a copy','Same name, Remediated folder'],['Note in today\'s work','For the daily report']],
   checks:['Title matches the Heading 1','Text, headings and tables are unchanged']},
  {file:'SLID_Macro.ps1',drop:'.pptx',art:'slide',name:'SLID Tool',key:'SLID Macro',group:1,letter:'P',tile:'var(--ppt)',out:'<name> Remediated.pptx',unit:'slides',
   tagline:'Slide titles, shape names and reading order. SDRS credit lines too.',
@@ -881,7 +881,7 @@ function drawStats(){const t=TOOLS[cur];const mine=todayRows().filter(r=>r.tool=
   $('stats').innerHTML=
     '<div class="card stat"><small><svg><use href="#i-tag"/></svg>Version on this PC</small><b>'+esc(state.tools[t.file]||'—')+'</b><span style="word-break:break-all">'+esc(t.file)+'<br><small style="opacity:.7;text-transform:none;letter-spacing:0">'+esc(state.dir||'')+'</small></span></div>'+
     '<div class="card stat" title="'+esc(gh[t.file]&&gh[t.file].reason||'')+'"><small><svg><use href="#i-cloud"/></svg>GitHub</small><b class="'+g.c+'"><span class="dot '+g.c+'" style="display:inline-block"></span>'+esc(g.t)+'</b><span>'+esc(g.sub)+'</span></div>'+
-    '<div class="card stat"><small><svg><use href="#i-file"/></svg>Files today</small><b>'+(tt.files||0)+'</b><span>'+(last?'Last saved at '+esc(t12(last)):'None yet today')+'</span>'+(last?'':'<button type="button" class="btn" style="height:30px;padding:0 12px;font-size:12.5px;margin-top:8px" onclick="start(false)"'+(job?' disabled':'')+' title="Check GitHub for a newer version of this tool"><svg class="s"><use href="#i-sync"/></svg>Check for updates</button>')+'</div>'+
+    '<div class="card stat"><small><svg><use href="#i-file"/></svg>Files today</small><b>'+(tt.files||0)+'</b><span>'+(last?'Last saved at '+esc(t12(last)):'None yet today')+'</span></div>'+
     '<div class="card stat"><small><svg><use href="#i-slides"/></svg>'+(t.unit==='pages'?'Pages today':'Slides today')+'</small><b>'+(n||0)+'</b><span>'+(t.unit==='pages'?'As saved by Word':'Across today\'s decks')+'</span></div>';
   $('mine').innerHTML=tt.groups.length?'<table class="mini">'+tt.groups.map(x=>'<tr><td title="'+esc(x.name)+'">'+esc(x.name)+'</td><td>'+unitTxt(x)+' · '+esc(t12(x.last))+'</td></tr>').join('')+'</table>':'<div class="empty">No files saved with '+esc(t.name)+' today.</div>';
   $('mineCount').textContent=tt.groups.length?tt.groups.length+' file'+(tt.groups.length===1?'':'s'):'';

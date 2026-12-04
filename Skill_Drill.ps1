@@ -1,7 +1,7 @@
-# Skill Drill Tool - the file already has its Heading 1; this copies that Heading 1 text into the document Title (File > Info > Title).
+# Skill Drill Tool - copies the Heading 1 text into the document Title (File > Info > Title). If the file has no Heading 1 yet, the Skill Drill title line is made one first.
 # Saves a copy with the same file name in a "Remediated" folder next to the original. Nothing else in the file is changed.
 # SKILL DRILL TOOL SCRIPT
-$SD_VERSION = '1.2'   # shown at the start of the window; the updater compares this number with GitHub
+$SD_VERSION = '1.3'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -28,6 +28,11 @@ function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
 
 $W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
 $DC_NS = 'http://purl.org/dc/elements/1.1/'
+# the order Word expects the children of a paragraph's properties in
+$PPR_ORDER = @('pStyle','keepNext','keepLines','pageBreakBefore','framePr','widowControl','numPr','suppressLineNumbers','pBdr','shd','tabs','suppressAutoHyphens','kinsoku','wordWrap','overflowPunct','topLinePunct','autoSpaceDE','autoSpaceDN','bidi','adjustRightInd','snapToGrid','spacing','ind','contextualSpacing','mirrorIndents','suppressOverlap','jc','textDirection','textAlignment','textboxTightWrap','outlineLvl','divId','cnfStyle','rPr','sectPr','pPrChange')
+# the built-in Heading 1 styles, added only when the file does not have them yet
+$H1_STYLE = '<w:style xmlns:w="' + $W_NS + '" w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:link w:val="Heading1Char"/><w:uiPriority w:val="9"/><w:qFormat/><w:pPr><w:keepNext/><w:keepLines/><w:pageBreakBefore/><w:spacing w:before="240" w:line="480" w:lineRule="auto"/><w:jc w:val="center"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:rFonts w:asciiTheme="majorHAnsi" w:eastAsiaTheme="majorEastAsia" w:hAnsiTheme="majorHAnsi" w:cstheme="majorBidi"/><w:b/><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr></w:style>'
+$H1_CHAR = '<w:style xmlns:w="' + $W_NS + '" w:type="character" w:customStyle="1" w:styleId="Heading1Char"><w:name w:val="Heading 1 Char"/><w:basedOn w:val="DefaultParagraphFont"/><w:link w:val="Heading1"/><w:uiPriority w:val="9"/><w:rPr><w:rFonts w:asciiTheme="majorHAnsi" w:eastAsiaTheme="majorEastAsia" w:hAnsiTheme="majorHAnsi" w:cstheme="majorBidi"/><w:b/><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr></w:style>'
 
 function Fix-SkillDrill {
 param([string]$Path,[string]$OutPath)
@@ -89,7 +94,42 @@ try {
             if ($t) { $h = $t; break }
         }
     }
-    if (-not $h) { throw 'No Heading 1 was found in this file, so the Title was not changed.' }
+    if (-not $h) {
+        # no Heading 1 yet: the "Skill Drill 2-1" title line becomes one (same look as before), then its text is used as the Title
+        $titleRx = '^\s*Skill\s+Drill\s+\d+\s*[-' + [char]0x2013 + [char]0x2014 + ']\s*\d+\s*$'
+        $title = $null
+        foreach ($p in $doc.SelectNodes('/w:document/w:body/w:p', $m)) {
+            $t = (-join @($p.SelectNodes('.//w:t', $m) | ForEach-Object { $_.InnerText })) -replace '\s+', ' '
+            if ($t.Trim() -match $titleRx) { $title = $p; $h = $t.Trim(); break }
+        }
+        if (-not $title) { throw 'No Heading 1 and no "Skill Drill" title line (for example Skill Drill 2-1) was found, so nothing was changed.' }
+        if (-not $st) { throw 'word/styles.xml is missing.' }
+        $sm = New-Object System.Xml.XmlNamespaceManager($st.NameTable); $sm.AddNamespace('w', $W_NS)
+        $h1 = $st.SelectSingleNode("/w:styles/w:style[@w:styleId='Heading1']", $sm)
+        if (-not $h1) {
+            foreach ($frag in @($H1_STYLE, $H1_CHAR)) {
+                $tmp = New-Object Xml.XmlDocument; $tmp.LoadXml($frag)
+                $null = $st.DocumentElement.AppendChild($st.ImportNode($tmp.DocumentElement, $true))
+            }
+            Write-Part 'word/styles.xml' $st
+            $h1Bold = $true
+            $report.Add('Heading 1 style added to the file')
+        } else { $h1Bold = [bool]$h1.SelectSingleNode('w:rPr/w:b', $sm) }
+        $ppr = $title.SelectSingleNode('w:pPr', $m)
+        if (-not $ppr) { $ppr = $doc.CreateElement('w', 'pPr', $W_NS); $null = $title.PrependChild($ppr) }
+        foreach ($n in @('pStyle','pageBreakBefore','spacing','jc','ind','rPr')) { foreach ($x in @($ppr.SelectNodes("w:$n", $m))) { $null = $ppr.RemoveChild($x) } }
+        $mk = { param($name, $attrs) $e = $doc.CreateElement('w', $name, $W_NS); foreach ($k in $attrs.Keys) { $a = $doc.CreateAttribute('w', $k, $W_NS); $a.Value = [string]$attrs[$k]; $null = $e.Attributes.Append($a) }; return $e }
+        $null = $ppr.AppendChild((& $mk 'pStyle' ([ordered]@{ val = 'Heading1' })))
+        $null = $ppr.AppendChild((& $mk 'pageBreakBefore' ([ordered]@{ val = '0' })))
+        $null = $ppr.AppendChild((& $mk 'spacing' ([ordered]@{ before = '360'; after = '80'; line = '360'; lineRule = 'auto' })))
+        $null = $ppr.AppendChild((& $mk 'jc' ([ordered]@{ val = 'left' })))
+        $kids = @($ppr.ChildNodes | Where-Object { $_.NodeType -eq 'Element' })
+        foreach ($k in $kids) { $null = $ppr.RemoveChild($k) }
+        foreach ($k in ($kids | Sort-Object { $i = [array]::IndexOf($PPR_ORDER, $_.LocalName); if ($i -lt 0) { 99 } else { $i } })) { $null = $ppr.AppendChild($k) }
+        if ($h1Bold) { foreach ($x in @($title.SelectNodes('w:r/w:rPr/w:b | w:r/w:rPr/w:bCs', $m))) { $null = $x.ParentNode.RemoveChild($x) } }
+        Write-Part 'word/document.xml' $doc
+        $report.Add("Heading 1 given to: $h")
+    }
 
     $core = Read-Part 'docProps/core.xml'
     if (-not $core) {
