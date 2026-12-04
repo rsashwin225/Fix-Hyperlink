@@ -324,7 +324,7 @@ function Step-Job($j) {
 
 
 function Get-JobProgress($j) {
-    $p = [ordered]@{ total = [int]$j.Total; done = 0; current = ''; lookDone = 0; lookTotal = 0; serving = $false; saved = 0; flagged = 0; errors = @(); failed = @(); results = @(); integrity = ''; integrityReport = ''; integrityFailed = $false }
+    $p = [ordered]@{ total = [int]$j.Total; done = 0; units = 0; current = ''; lookDone = 0; lookTotal = 0; serving = $false; saved = 0; flagged = 0; errors = @(); failed = @(); results = @(); integrity = ''; integrityReport = ''; integrityFailed = $false }
     if (-not $j.Log -or -not (Test-Path -LiteralPath $j.Log)) { return $p }
     $txt = ''
     try { $fs = New-Object IO.FileStream($j.Log, 'Open', 'Read', 'ReadWrite'); $sr = New-Object IO.StreamReader($fs); $txt = $sr.ReadToEnd(); $sr.Close() } catch { return $p }
@@ -334,6 +334,7 @@ function Get-JobProgress($j) {
         if ($t -match '^Fixing:\s*(.+)$') { $fixN++; $p.current = ($Matches[1] -replace '^.*[\\/]', ''); $curFile = $p.current }
         elseif ($t -match '^Looking up (\d+) of (\d+)') { $p.lookDone = [int]$Matches[1]; $p.lookTotal = [int]$Matches[2] }
         elseif ($t -match '^Saved:') { $p.saved++ }
+        elseif ($t -match '^Slides:\s*(\d+)\s*$') { $p.units += [int]$Matches[1] }
         elseif ($t -match 'The review page is open at') { $p.serving = $true }
         elseif ($t -match '^Result:\s*([^|]*)\|([^|]*)\|([^|]*)\|(.*)$') { if ($p.results.Count -lt 800) { $p.results += , @{ slide = $Matches[1]; issue = $Matches[2]; status = $Matches[3]; why = $Matches[4] } } }
         elseif ($t -match '^(Integrity check (skipped|could not finish)|The text integrity check could not run)') { $p.integrityFailed = $true }

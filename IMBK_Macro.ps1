@@ -15,7 +15,7 @@
 #      text combined with its Subtitle text, after step 1 has run.
 #
 # A backup copy is saved first, next to the original (name_BEFORE_SLIDfix.pptx).
-$IMBK_VERSION = '4.5'   # shown at the start of the window; the updater compares this number with GitHub
+$IMBK_VERSION = '4.6'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -987,6 +987,17 @@ function Fix-One([string]$path) {
         Add-WorkLog 'IMBK Macro' $src $path
 
         $check = [IO.Compression.ZipFile]::OpenRead($path); [void]$check.Dispose()
+        # lines read by S4C Tools to fill the results page (slide count, one row per fix, saved file)
+        Write-Host ('Slides: ' + $order.Count)
+        foreach ($n in @($imbkResult.doneSlides.Keys | ForEach-Object { $order.IndexOf($_) + 1 } | Sort-Object)) { Write-Host ("Result: Slide $n|Figure and caption laid out|Fixed|") }
+        foreach ($n in @($imbkResult.review | Sort-Object)) { Write-Host ("Result: Slide $n|Figure layout could not be set automatically|Needs review|Check this slide by hand") }
+        if ($imbkResult.markedOnly -gt 0) { Write-Host ("Result: All slides|Accessibility marking added on $($imbkResult.markedOnly) slides|Fixed|") }
+        if ($script:BoxesResized -gt 0) { Write-Host ("Result: All slides|Caption boxes resized: $($script:BoxesResized)|Fixed|") }
+        if ($dedupResult.changed -gt 0) { Write-Host ("Result: All slides|Repeated titles numbered: $($dedupResult.changed)|Fixed|") }
+        if ($phCount -gt 0) { Write-Host ("Result: All slides|Caption boxes made placeholders: $phCount|Fixed|") }
+        if ($langCount -gt 0) { Write-Host ("Result: All slides|Language tags set to English (US): $langCount|Fixed|") }
+        if ($titleSet) { Write-Host ("Result: Deck|Document title set|Fixed|" + ($docTitleText -replace '\|', '/')) }
+        Write-Host ('Saved: ' + $path)
         $titleMsg = if ($titleSet) { "set to '$docTitleText'" } else { "not changed (no title found on slide 1)" }
         $reviewMsg = if ($imbkResult.review.Count -gt 0) { ", slides to check by hand: " + ($imbkResult.review -join ',') } else { "" }
         return "$name : figures laid out $($imbkResult.done), caption boxes resized $($script:BoxesResized), already done $($imbkResult.already), accessibility marking added $($imbkResult.markedOnly)$reviewMsg, titles numbered $($dedupResult.changed), caption boxes made placeholders $phCount, language tags changed $langCount, document title $titleMsg. Saved as: $(Split-Path $path -Leaf)"

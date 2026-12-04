@@ -1,7 +1,7 @@
 # SLID Macro - numbers repeated slide titles (1 of 4), renames shapes, puts sideways photo credits under their picture (SDRS files only), fixes language tags.
 # Saves a remediated copy next to the original. (Self-updates from GitHub via SLID_Update.ps1.)
 # SLID MACRO SCRIPT
-$SLID_VERSION = '2.2'   # shown at the start of the window; the updater compares this number with GitHub
+$SLID_VERSION = '2.3'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -617,6 +617,16 @@ finally {
 }
 
 $report | ForEach-Object { Write-Host $_ }
+# lines read by S4C Tools to fill the results page (slide count, one row per fix)
+if ($slideParts) { Write-Host ('Slides: ' + $slideParts.Count) }
+foreach ($ln in $report) {
+    if ($ln -match '^Slide 1: ".*" moved into the Title') { Write-Host 'Result: Slide 1|Title and subtitle swapped so the reading order follows the slide|Fixed|' }
+    elseif ($ln -match '^Slide (\d+): a sideways credit line') { Write-Host ("Result: Slide $($Matches[1])|Sideways credit line left as it is (no room under the picture)|Needs review|Check this slide by hand") }
+    elseif ($ln -match '^Slide (\d+): (.+)$') { Write-Host ("Result: Slide $($Matches[1])|Title numbered: " + ($Matches[2] -replace '\|', '/') + '|Fixed|') }
+    elseif ($ln -match '^WARNING text changed on slide (\d+)') { Write-Host ("Result: Slide $($Matches[1])|Text changed unexpectedly|Needs review|Compare with the original") }
+    elseif ($ln -match '^(Shapes renamed|Slides with reading order changed|Sideways credit lines placed under their picture|Language tags changed to English \(US\)):\s*(\d+)' -and [int]$Matches[2] -gt 0) { Write-Host ("Result: All slides|$($Matches[1]): $($Matches[2])|Fixed|") }
+    elseif ($ln -match '^Document title property set to: (.+)$') { Write-Host ('Result: Deck|Document title set|Fixed|' + ($Matches[1] -replace '\|', '/')) }
+}
 Write-Host "Saved: $OutPath"
 Add-WorkLog 'SLID Macro' $src $OutPath
 }

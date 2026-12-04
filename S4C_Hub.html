@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>S4C Tools</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="s4c-hub-version" content="2.1">
+<meta name="s4c-hub-version" content="2.2">
 <style>
 :root{--sans:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
 --bg:#f4f6fb;--bg2:#ffffff;--card:#ffffff;--card2:#eef1f8;--line:#dfe4ee;--fg:#152033;--fg2:#44506a;--fg3:#77839b;
@@ -169,7 +169,7 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 </style></head>
 <body>
 <div class="wrap">
-<div class="hdr"><div class="logo">S4C <i>Tools</i></div><span class="pill" style="font-size:11.5px;padding:3px 10px;color:var(--fg3)" id="verPill">Hub v2.1</span><small>Accessibility remediation tools</small><div class="sp"></div>
+<div class="hdr"><div class="logo">S4C <i>Tools</i></div><span class="pill" style="font-size:11.5px;padding:3px 10px;color:var(--fg3)" id="verPill">Hub v2.2</span><small>Accessibility remediation tools</small><div class="sp"></div>
 <div class="upd"><button class="pill" id="updBtn" aria-haspopup="true" aria-expanded="false" onclick="checkUpd()">Check for updates</button><div class="pop hide" id="updPop"></div></div>
 <div class="upd"><button class="pill" id="setBtn" aria-haspopup="true" aria-expanded="false" onclick="openSet()">Settings</button><div class="pop hide" id="setPop"></div></div>
 <button class="pill" id="tgPop" aria-pressed="false" aria-label="Switch to dark theme" title="Dark theme" style="width:42px;height:42px;padding:0;display:grid;place-items:center;font-size:18px;line-height:1" onclick="toggleTheme()">&#9790;</button>
@@ -223,7 +223,7 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 /* ========== S4C Hub v2.0 — wired to real backend ========== */
 var TOKEN='__S4C_TOKEN__';
 var $=function(i){return document.getElementById(i)};
-var PAGE_VER='2.1';
+var PAGE_VER='2.2';
 
 /* ---- tool metadata ---- */
 var TOOLS=[
@@ -406,7 +406,7 @@ function showResults(d){var t=TOOLS[cur],p=d.progress||{};$('work').classList.ad
  else{$('winTitle').textContent=flagged?flagged+' text change'+(flagged>1?'s':'')+' flagged':'Integrity check passed';$('openReport').style.display='';$('winIcon').innerHTML='✓';$('winIcon').style.color='var(--ok)';$('winBar').style.background='var(--okbg)';$('winBar').style.borderColor='var(--ok)'}
  $('outNote').textContent=saved+' file'+(saved!==1?'s':'')+' saved in '+OUTTXT[OUT]+'.';
  if(isBatch){$('n1l').textContent='Saved';$('n2l').textContent='Not saved';animN('n1',saved);animN('n2',failed);animN('n3',total);$('n3l').textContent='Files given';animN('n4',flagged)}
- else{var results=p.results||[];var fx=results.filter(function(r){return r.status&&r.status.match(/fixed|set|added|moved/i)}).length;var rv=results.filter(function(r){return r.status&&r.status.match(/review|needs|check/i)}).length;var checked=p.done||p.total||0;$('n1l').textContent='Fixed';$('n2l').textContent='Needs review';animN('n1',fx);animN('n2',rv);animN('n3',checked);$('n3l').textContent=t.unit;animN('n4',flagged)}
+ else{var results=p.results||[];var fx=results.filter(function(r){return r.status&&r.status.match(/fixed|set|added|moved/i)}).length;var rv=results.filter(function(r){return r.status&&r.status.match(/review|needs|check/i)}).length;var checked=p.units||p.done||p.total||0;$('n1l').textContent='Fixed';$('n2l').textContent='Needs review';animN('n1',fx);animN('n2',rv);animN('n3',checked);$('n3l').textContent=t.unit;animN('n4',flagged)}
  if(isBatch){$('btabs').classList.remove('hide');BVIEW=0;bView(0);$('retryBtn').classList.toggle('hide',!failed)}
  else{$('btabs').classList.add('hide');$('retryBtn').classList.add('hide');var results=p.results||[];$('rows').innerHTML=results.map(function(r,i){var chip=r.status.match(/fixed|set|added|moved/i)?'f':'r';return '<div class="row" style="animation-delay:'+(250+i*100)+'ms"><b>'+esc(r.slide)+'</b><span>'+esc(r.issue+(r.why?' — '+r.why:''))+'</span><span class="chipx '+chip+'">'+(chip==='f'?'Fixed':'Needs review')+'</span></div>'}).join('')||'<div class="row"><span style="grid-column:1/-1;color:var(--fg3)">No detailed results for this run.</span></div>'}
  var ck=(t.k==='word'||isSD)?t.after.map(function(x){return[x,0]}):PPT_CL.map(function(c){return[c[0],0,c[1]]});window.CK=ck;$('ck').classList.remove('open');$('ckTab').setAttribute('aria-expanded','false');drawCK();loadState()}
