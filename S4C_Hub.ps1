@@ -1,5 +1,5 @@
 # S4C HUB SCRIPT - the S4C Tools window. Runs a small page on this PC only (http://localhost) and opens it
-# S4C-FILE-VERSION: 3.34
+# S4C-FILE-VERSION: 3.35
 # in the browser. From the page you pick a tool, it checks GitHub for that one tool, then opens the tool
 # in its own window exactly as before. Close this window to close S4C Tools.
 $ErrorActionPreference = 'Stop'
@@ -725,7 +725,7 @@ while ($listener.IsListening -and -not $quit) {
                 foreach ($zf in $ok) {
                     if ($zf -match '(?i)\.(pptx|docx|xlsx)$') {
                         $za = $null; $zs = $null
-                        try { Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue; $zs = [IO.File]::Open($zf, 'Open', 'Read', 'ReadWrite'); $za = New-Object IO.Compression.ZipArchive($zs, [IO.Compression.ZipArchiveMode]::Read); $good += $zf }
+                        try { Add-Type -AssemblyName System.IO.Compression -ErrorAction SilentlyContinue; Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue; $zs = [IO.File]::Open($zf, 'Open', 'Read', 'ReadWrite'); $za = New-Object System.IO.Compression.ZipArchive($zs, [System.IO.Compression.ZipArchiveMode]::Read); $good += $zf }
                         catch { $skipped += $zf; if (-not $badZip) { $badZip = [IO.Path]::GetFileName($zf); $badWhy = $_.Exception.Message } }
                         finally { if ($za) { $za.Dispose() }; if ($zs) { $zs.Dispose() } }
                     } else { $good += $zf }
