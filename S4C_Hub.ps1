@@ -1,5 +1,5 @@
 # S4C HUB SCRIPT - the S4C Tools window. Runs a small page on this PC only (http://localhost) and opens it
-# S4C-FILE-VERSION: 3.33
+# S4C-FILE-VERSION: 3.34
 # in the browser. From the page you pick a tool, it checks GitHub for that one tool, then opens the tool
 # in its own window exactly as before. Close this window to close S4C Tools.
 $ErrorActionPreference = 'Stop'
@@ -726,12 +726,12 @@ while ($listener.IsListening -and -not $quit) {
                     if ($zf -match '(?i)\.(pptx|docx|xlsx)$') {
                         $za = $null; $zs = $null
                         try { Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue; $zs = [IO.File]::Open($zf, 'Open', 'Read', 'ReadWrite'); $za = New-Object IO.Compression.ZipArchive($zs, [IO.Compression.ZipArchiveMode]::Read); $good += $zf }
-                        catch { $skipped += $zf; if (-not $badZip) { $badZip = [IO.Path]::GetFileName($zf) } }
+                        catch { $skipped += $zf; if (-not $badZip) { $badZip = [IO.Path]::GetFileName($zf); $badWhy = $_.Exception.Message } }
                         finally { if ($za) { $za.Dispose() }; if ($zs) { $zs.Dispose() } }
                     } else { $good += $zf }
                 }
                 # one damaged file must not stop the others: they are skipped and named; Alt Text and Issues Fix work on one file, so they still stop
-                if ($skipped.Count -gt 0 -and ($good.Count -eq 0 -or $f -eq 'AltText_Tool.ps1' -or $f -eq 'Issue_Fixer.ps1')) { Send $res 400 'text/plain' ($badZip + ' could not be opened. It may be damaged or not a real Office file - open it in Office, save it again and retry.') $null; break }
+                if ($skipped.Count -gt 0 -and ($good.Count -eq 0 -or $f -eq 'AltText_Tool.ps1' -or $f -eq 'Issue_Fixer.ps1')) { Send $res 400 'text/plain' ($badZip + ' could not be opened (' + $badWhy + '). It may be damaged, still open in Office, or not a real Office file - close it, open it in Office, save it again and retry.') $null; break }
                 $ok = @($good)
                 $envs = @{}; $jobFiles = $ok
                 if ($f -eq 'AltText_Tool.ps1') {

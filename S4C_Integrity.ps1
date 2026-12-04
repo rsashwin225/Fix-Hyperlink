@@ -371,7 +371,7 @@ $script:IG_Rules = @{
     'IMBK Macro'  = 'Allowed: figures moved and boxes resized (no text change). Any added, removed or changed text is flagged.'
     'Alt Text Tool' = 'Allowed: alt text on pictures (it is not slide text). Any slide text change is flagged.'
     'Link Fixer'  = 'Allowed: hyperlink text rewritten in paragraphs that contain a hyperlink. Spacing or punctuation-only changes are always flagged.'
-    'Skill Drill' = 'Allowed: the Skill Drill title line restyled as Heading 1 (no text change). Any added, removed or changed text is flagged.'
+    'Skill Drill' = 'Allowed: only the document Title property is set (it is not body text). Any added, removed or changed text is flagged.'
     'Issue Fixer' = 'Allowed: language tags, reading order, shape names, colours and title placeholders. No text may change; any text change is flagged.'
 }
 
