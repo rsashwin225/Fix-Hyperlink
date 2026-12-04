@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="s4c-hub-version" content="3.36">
+<meta name="s4c-hub-version" content="3.37">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>S4C Tools</title>
 <style>
@@ -767,7 +767,7 @@ const TOOLS=[
   tagline:'Copies the Heading 1 into the document Title (File > Info).',
   intro:['Skill Drill files already have their Heading 1 (for example <code>Skill Drill 2-1</code>), but the Title in File &gt; Info is often something else.',
          'Skill Drill Tool reads the Heading 1 and puts exactly that text in the document Title. Nothing else in the file changes.'],
-  idea:'Only the Title property changes, never the words in the document. A safety check compares every word of the saved copy with your original.',
+  idea:'Only the Title property changes, never the words in the document.',
   steps:[['Choose files','In the tool window'],['Check GitHub','Newest version of this tool'],['Find the Heading 1','Skill Drill 2-1'],['Set the Title','File > Info > Title'],['Save a copy','Same name, Remediated folder'],['Note in today\'s work','For the daily report']],
   checks:['Title matches the Heading 1','Text, headings and tables are unchanged']},
  {file:'SLID_Macro.ps1',drop:'.pptx',art:'slide',name:'SLID Tool',key:'SLID Macro',group:1,letter:'P',tile:'var(--ppt)',out:'<name> Remediated.pptx',unit:'slides',

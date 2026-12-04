@@ -1,5 +1,5 @@
 # S4C RUNTOOL SCRIPT - opens one tool in its own window, the same way the menu did, and waits for Enter at the end.
-# S4C-FILE-VERSION: 1.8
+# S4C-FILE-VERSION: 1.9
 param([string]$Tool, [switch]$Test)
 $sta = @{ 'Word_Fixer.ps1' = $true; 'SLID_Macro.ps1' = $true; 'IMBK_Macro.ps1' = $false; 'AltText_Tool.ps1' = $true; 'Link_Fixer.ps1' = $true; 'Issue_Fixer.ps1' = $false; 'Skill_Drill.ps1' = $false }
 if (-not $sta.ContainsKey($Tool)) { Write-Host ('Unknown tool: ' + $Tool); exit 1 }
@@ -31,7 +31,7 @@ Write-Host ''
 # text integrity check: the original and the fixed file are compared and an Excel report is saved next to the fixed file (never stops the tool)
 try {
     $igFile = Join-Path $PSScriptRoot 'S4C_Integrity.ps1'
-    if (Test-Path -LiteralPath $igFile) { . $igFile; Invoke-IntegrityRun $Tool $igSince }
+    if ($Tool -ne 'Skill_Drill.ps1' -and (Test-Path -LiteralPath $igFile)) { . $igFile; Invoke-IntegrityRun $Tool $igSince }  # Skill Drill only sets the Title: no report
 } catch { Write-Host ('The text integrity check could not run: ' + $_.Exception.Message) -ForegroundColor Yellow }
 Write-Host ''
 if ($env:S4C_AUTO) { } else { [void](Read-Host 'Finished. Press Enter to close this window') }

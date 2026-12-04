@@ -1,7 +1,7 @@
 # Skill Drill Tool - the file already has its Heading 1; this copies that Heading 1 text into the document Title (File > Info > Title).
 # Saves a copy with the same file name in a "Remediated" folder next to the original. Nothing else in the file is changed.
 # SKILL DRILL TOOL SCRIPT
-$SD_VERSION = '1.1'   # shown at the start of the window; the updater compares this number with GitHub
+$SD_VERSION = '1.2'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -45,7 +45,7 @@ if ($OutPath -eq $src) { throw 'OutPath must differ from Path so the original is
 Copy-Item -LiteralPath $src -Destination $OutPath -Force
 Set-ItemProperty -LiteralPath $OutPath -Name IsReadOnly -Value $false
 
-$zip = [IO.Compression.ZipFile]::Open($OutPath, 'Update')
+try { $zip = [IO.Compression.ZipFile]::Open($OutPath, 'Update') } catch { Remove-Item -LiteralPath $OutPath -Force -ErrorAction SilentlyContinue; throw }
 $report = New-Object System.Collections.Generic.List[string]
 
 function Read-Part($name) {
@@ -151,8 +151,14 @@ if ($env:SD_FILES) {
     if ($dlg.ShowDialog($owner) -eq 'OK') { $files = $dlg.FileNames } else { $files = @() }
 }
 if ($files.Count -eq 0) { Write-Host 'No file selected.' }
+$saved = 0; $failed = New-Object System.Collections.Generic.List[string]
 foreach ($f in $files) {
     Write-Host ''
     Write-Host ("Fixing: " + $f)
-    try { Fix-SkillDrill -Path $f } catch { Write-Host ("FAILED: " + $_.Exception.Message) -ForegroundColor Red }
+    try { Fix-SkillDrill -Path $f; $saved++ } catch { Write-Host ("FAILED: " + $_.Exception.Message) -ForegroundColor Red; $failed.Add([IO.Path]::GetFileName($f) + ' - ' + $_.Exception.Message) }
+}
+if ($files.Count -gt 1) {
+    Write-Host ''
+    Write-Host ("Done: " + $files.Count + " file(s) given, " + $saved + " saved, " + $failed.Count + " failed.") -ForegroundColor Cyan
+    foreach ($x in $failed) { Write-Host ("  Not saved: " + $x) -ForegroundColor Red }
 }
