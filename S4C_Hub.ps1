@@ -1,5 +1,5 @@
 # S4C HUB SCRIPT - the S4C Tools window. Runs a small page on this PC only (http://localhost) and opens it
-# S4C-FILE-VERSION: 1.3
+# S4C-FILE-VERSION: 1.4
 # in the browser. From the page you pick a tool, it checks GitHub for that one tool, then opens the tool
 # in its own window exactly as before. Close this window to close S4C Tools.
 $ErrorActionPreference = 'Stop'
@@ -330,7 +330,7 @@ function Step-Job($j) {
 
 
 function Get-JobProgress($j) {
-    $p = [ordered]@{ total = [int]$j.Total; done = 0; units = 0; step = 0; steps = 0; sub = 0; checking = $false; checkDone = 0; current = ''; lookDone = 0; lookTotal = 0; serving = $false; saved = 0; flagged = 0; errors = @(); failed = @(); results = @(); integrity = ''; integrityReport = ''; integrityFailed = $false }
+    $p = [ordered]@{ total = [int]$j.Total; done = 0; units = 0; step = 0; steps = 0; sub = 0; checking = $false; checkDone = 0; current = ''; lookDone = 0; lookTotal = 0; serving = $false; saved = 0; flagged = 0; errors = @(); failed = @(); results = @(); integrity = ''; integrityReport = ''; integrityFailed = $false; issueReport = '' }
     if (-not $j.Log -or -not (Test-Path -LiteralPath $j.Log)) { return $p }
     $txt = ''
     try { $fs = New-Object IO.FileStream($j.Log, 'Open', 'Read', 'ReadWrite'); $sr = New-Object IO.StreamReader($fs); $txt = $sr.ReadToEnd(); $sr.Close() } catch { return $p }
@@ -342,7 +342,7 @@ function Get-JobProgress($j) {
         elseif ($t -match '^Progress:\s*(\d+)/(\d+)') { if ([int]$Matches[2] -gt 0) { $p.sub = [math]::Round([int]$Matches[1] / [int]$Matches[2], 3) } }
         elseif ($t -match '^Checking the text of ') { $p.checking = $true }
         elseif ($t -match '^Looking up (\d+) of (\d+)') { $p.lookDone = [int]$Matches[1]; $p.lookTotal = [int]$Matches[2] }
-        elseif ($t -match '^Saved:') { $p.saved++ }
+        elseif ($t -match '^Saved:\s*(.+?)\s*$') { $sv = $Matches[1]; if ($sv -match '(?i)\.xlsx$') { $p.issueReport = $sv } else { $p.saved++ } }
         elseif ($t -match '^Slides:\s*(\d+)\s*$') { $p.units += [int]$Matches[1] }
         elseif ($t -match 'The review page is open at') { $p.serving = $true }
         elseif ($t -match '^Result:\s*([^|]*)\|([^|]*)\|([^|]*)\|(.*)$') { if ($p.results.Count -lt 800) { $p.results += , @{ slide = $Matches[1]; issue = $Matches[2]; status = $Matches[3]; why = $Matches[4] } } }

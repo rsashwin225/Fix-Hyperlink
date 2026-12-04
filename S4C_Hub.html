@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>S4C Tools</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="s4c-hub-version" content="2.5">
+<meta name="s4c-hub-version" content="2.6">
 <style>
 :root{--sans:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
 --bg:#f4f6fb;--bg2:#ffffff;--card:#ffffff;--card2:#eef1f8;--line:#dfe4ee;--fg:#152033;--fg2:#44506a;--fg3:#77839b;
@@ -84,6 +84,16 @@ h1 em{font-style:normal}
 .row:first-child{border-top:0}
 .chipx{font-size:12px;font-weight:700;padding:3px 12px;border-radius:999px}
 .chipx.f{background:var(--okbg);color:var(--ok)}.chipx.r{background:var(--wabg);color:var(--wa)}
+
+.qe{margin-top:14px;border:1.5px dashed var(--line);border-radius:16px;padding:14px 16px}
+.qe h4{margin:0 0 2px;font-size:15px}.qe p.s{margin:0 0 10px;color:var(--fg3);font-size:13px}
+.qe .ql{display:grid;grid-template-columns:170px 1fr 1fr 32px;gap:8px;margin-bottom:8px;align-items:center}
+.qe .ql.h{font-size:11.5px;font-weight:700;color:var(--fg3);text-transform:uppercase;letter-spacing:.04em;margin-bottom:4px}
+.qe input,.qe select{height:38px;border-radius:10px;border:1.5px solid var(--line);background:var(--card);color:var(--fg);padding:0 10px;font:inherit;font-size:14px;width:100%;box-sizing:border-box}
+.qe input:disabled{opacity:.55}
+.qe .x{height:32px;width:32px;border-radius:9px;border:1.5px solid var(--line);background:none;color:var(--fg3);cursor:pointer;font-size:16px}
+.qe .note{font-size:13px;color:var(--fg2)}
+.chipx.p{background:var(--card2,rgba(127,127,127,.15));color:var(--fg2)}
 #rows.scroll{max-height:460px;overflow-y:auto;overscroll-behavior:contain}
 .row span small{display:block;color:var(--fg3);font-size:12.5px;margin-top:3px;line-height:1.45}
 .row .cnt{display:inline-block;font-size:11.5px;font-weight:700;color:var(--fg3);margin-left:8px}
@@ -173,7 +183,7 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 </style></head>
 <body>
 <div class="wrap">
-<div class="hdr"><div class="logo">S4C <i>Tools</i></div><span class="pill" style="font-size:11.5px;padding:3px 10px;color:var(--fg3)" id="verPill">Hub v2.5</span><small>Accessibility remediation tools</small><div class="sp"></div>
+<div class="hdr"><div class="logo">S4C <i>Tools</i></div><span class="pill" style="font-size:11.5px;padding:3px 10px;color:var(--fg3)" id="verPill">Hub v2.6</span><small>Accessibility remediation tools</small><div class="sp"></div>
 <div class="upd"><button class="pill" id="updBtn" aria-haspopup="true" aria-expanded="false" onclick="checkUpd()">Check for updates</button><div class="pop hide" id="updPop"></div></div>
 <div class="upd"><button class="pill" id="setBtn" aria-haspopup="true" aria-expanded="false" onclick="openSet()">Settings</button><div class="pop hide" id="setPop"></div></div>
 <button class="pill" id="tgPop" aria-pressed="false" aria-label="Switch to dark theme" title="Dark theme" style="width:42px;height:42px;padding:0;display:grid;place-items:center;font-size:18px;line-height:1" onclick="toggleTheme()">&#9790;</button>
@@ -190,6 +200,7 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
   <div class="tupd" id="tupd"></div>
   <h2 id="pt"></h2><p class="what" id="pw"></p>
   <div class="drops" id="drops"></div>
+  <div class="qe hide" id="qeBox"></div>
   <div class="err" id="err"></div>
   <div class="outhint" id="outHint"></div>
   <div class="runrow"><button class="btn pri hide" id="runBtn" disabled onclick="runTool()">Run tool</button><span id="runHint" style="color:var(--fg3);font-size:13px"></span></div>
@@ -209,14 +220,14 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 </div></section>
 
 <section id="res" class="hide">
- <div class="win glass" id="winBar"><div style="font-size:22px;font-weight:800;color:var(--ok);line-height:1" id="winIcon">&#10003;</div><div><b id="winTitle">Integrity check passed</b><span style="color:var(--fg2)" id="outNote"></span></div><div class="sp"></div><button class="btn pri sm" id="openReport" onclick="openReport()">Open Excel report</button><button class="btn sm" id="openFolder" onclick="openFolder()">Open folder</button></div>
+ <div class="win glass" id="winBar"><div style="font-size:22px;font-weight:800;color:var(--ok);line-height:1" id="winIcon">&#10003;</div><div><b id="winTitle">Integrity check passed</b><span style="color:var(--fg2)" id="outNote"></span></div><div class="sp"></div><button class="btn sm hide" id="openIssue" onclick="openIssue()">Open issue report</button><button class="btn pri sm" id="openReport" onclick="openReport()">Open Excel report</button><button class="btn sm" id="openFolder" onclick="openFolder()">Open folder</button></div>
  <div class="stats" id="statsRow">
   <div class="stat glass g"><div class="n" id="n1">0</div><small id="n1l">Fixed</small></div>
   <div class="stat glass y"><div class="n" id="n2">0</div><small id="n2l">Needs review</small></div>
   <div class="stat glass"><div class="n" id="n3">0</div><small id="n3l">Slides checked</small></div>
   <div class="stat glass"><div class="n" id="n4">0</div><small>Text changes</small></div></div>
  <div class="tabs2 hide" id="btabs"><button id="tbF" class="on" onclick="bView(0)">Needs attention</button><button id="tbA" onclick="bView(1)">All files</button></div>
- <div class="tabs2 hide" id="rtabs"><button id="rfR" onclick="rFilter('r')">Needs review</button><button id="rfF" onclick="rFilter('f')">Fixed</button><button id="rfA" onclick="rFilter('a')">All</button></div>
+ <div class="tabs2 hide" id="rtabs"><button id="rfR" onclick="rFilter('r')">Needs review</button><button id="rfP" class="hide" onclick="rFilter('p')">False positive</button><button id="rfF" onclick="rFilter('f')">Fixed</button><button id="rfA" onclick="rFilter('a')">All</button></div>
  <div class="list glass" id="rows"></div>
  <p style="margin-top:20px"><button class="btn pri hide" id="retryBtn" onclick="retryFailed()">Retry failed files</button> <button class="btn" onclick="backToPanel()">Run another file</button> <button class="btn" onclick="goHome()">Choose a different tool</button></p>
  <aside class="ck" id="ck" aria-label="After this tool"><button class="tab" id="ckTab" aria-expanded="false" aria-controls="ckBody" onclick="toggleCK()" title="After this tool checklist"><span>&#8249;</span></button><div class="cnt" id="ckCnt">Checklist</div>
@@ -228,7 +239,7 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 /* ========== S4C Hub v2.0 — wired to real backend ========== */
 var TOKEN='__S4C_TOKEN__';
 var $=function(i){return document.getElementById(i)};
-var PAGE_VER='2.5';
+var PAGE_VER='2.6';
 
 /* ---- tool metadata ---- */
 var TOOLS=[
@@ -311,7 +322,7 @@ function tiles(){
 
 /* ---- choose tool ---- */
 function choose(i){
- cur=i;fileOk=false;xOk=false;chosenFiles=[];chosenX=[];BATCH=0;
+ cur=i;fileOk=false;xOk=false;chosenFiles=[];chosenX=[];BATCH=0;QE={rows:[{slides:'',cond:'',note:''}]};
  var t=TOOLS[i];tiles();stepper(2);$('err').textContent='';
  $('pt').textContent=t.n;$('pw').textContent=t.d+' Accepts: '+t.acc+'.';
  var dz=function(id,label,acc){return '<div class="drop" id="'+id+'"><div class="blob">+</div><div class="l"><b>'+label+'</b><span>Drag a file here or choose one ('+acc+')</span></div><button class="btn" onclick="pickFile(\''+id+'\')">Choose file</button></div>'};
@@ -319,7 +330,7 @@ function choose(i){
  $('drops').innerHTML=dz('d1','Your file',t.acc)+(t.extra?dz('d2',t.extra,t.extraAcc):'');
  bindDrop('d1');if(t.extra)bindDrop('d2');
  $('panel').classList.remove('hide');
- tupd();outHint();updBtn();
+ tupd();outHint();updBtn();qeRender();
  window.scrollTo({top:0,behavior:'smooth'})
 }
 function bindDrop(id){var d=$(id);if(!d)return;['dragenter','dragover'].forEach(function(e){d.addEventListener(e,function(ev){ev.preventDefault();d.classList.add('over')})});['dragleave','drop'].forEach(function(e){d.addEventListener(e,function(ev){ev.preventDefault();d.classList.remove('over');if(e==='drop'&&ev.dataTransfer.files.length)acceptDropped(id,ev.dataTransfer.files)})})}
@@ -340,7 +351,33 @@ function pickFile(id){var t=TOOLS[cur],acc=(id==='d1'?t.acc:(t.extraAcc||'')).tr
  inp.onchange=function(){if(inp.files&&inp.files.length)acceptDropped(id,inp.files);document.body.removeChild(inp)};
  document.body.appendChild(inp);inp.click()}
 function locateFiles(paths,dropId){var d=$(dropId);d.classList.remove('bad');d.classList.add('has');$('err').textContent='';if(paths.length===1)d.querySelector('.l').innerHTML='<b>'+esc(paths[0].split(/[\\/]/).pop())+'</b><span>Ready</span>';else d.querySelector('.l').innerHTML='<b>'+paths.length+' files ready</b><span>From file picker</span>';d.querySelector('.btn').textContent='Replace';if(dropId==='d1'){fileOk=true;chosenFiles=paths;BATCH=paths.length>1?paths.length:0}else{xOk=true;chosenX=paths}updBtn()}
-function updBtn(){var t=TOOLS[cur],ready=fileOk&&(!t.extra||xOk);$('runBtn').disabled=!ready;$('runBtn').classList.toggle('hide',!ready);$('runBtn').textContent=BATCH?'Run on '+BATCH+' files':'Run tool';$('runHint').textContent=ready?'':(fileOk?'Add the '+t.extra.toLowerCase()+' to continue.':'Add your file to continue.')}
+/* ---- Issues Fix: type the issues (slide numbers + issue from a list), as in the earlier hub ---- */
+var QE_PPT=[['Text contrast may be insufficient','Text contrast'],['Different regional language','Different language tag'],['Reading order may not match','Reading order'],['Loose text box','Loose text box'],['No non-empty title placeholder','No title placeholder']];
+var QE_WORD=[['Repeat header row','Repeat header row'],['Table has no header row marked','Table has no header row marked'],['Heading level skipped','Heading level skipped'],['Different language tag','Different language tag'],['Document title not set','Document title not set'],['Empty heading','Empty heading']];
+var QE={rows:[{slides:'',cond:'',note:''}]};
+function isIF(){return cur!==null&&TOOLS[cur]&&TOOLS[cur].file==='Issue_Fixer.ps1'}
+function qeKind(){var f=chosenFiles&&chosenFiles[0];if(!f)return null;var n=typeof f==='string'?f:f.name;return /\.docx$/i.test(n)?'word':'ppt'}
+function qeList(){var k=qeKind();return k==='word'?QE_WORD:k==='ppt'?QE_PPT:[]}
+function qeTbl(c){return /header row/i.test(c||'')}
+function qeParse(t){var o=[],seen={};String(t||'').replace(/tables?|pages?|slides?|#/gi,'').split(/[,;]/).forEach(function(x){x=x.trim();if(!x)return;var m=x.match(/^(\d+)\s*[-–]\s*(\d+)$/);
+ if(m){var a=+m[1],b=+m[2];if(b<a){var k=a;a=b;b=k}if(b-a>400)b=a+400;for(var i=a;i<=b;i++)if(!seen[i]){seen[i]=1;o.push(i)}}else if(/^\d+$/.test(x)&&!seen[+x]){seen[+x]=1;o.push(+x)}});return o}
+function qeValid(r){return qeKind()==='word'?!!r.cond:(qeParse(r.slides).length>0&&!!r.cond)}
+function qeUseSheet(){return xOk&&qeKind()==='ppt'}
+function qeLines(){return QE.rows.filter(qeValid).map(function(r){return{slides:(qeKind()==='word'&&!qeTbl(r.cond))?'':r.slides,cond:r.cond,note:r.note}})}
+function qeRender(){var b=$('qeBox');if(!b)return;if(!isIF()||!fileOk){b.classList.add('hide');return}b.classList.remove('hide');
+ var k=qeKind(),L=qeList();QE.rows.forEach(function(r){if(!L.some(function(o){return o[0]===r.cond}))r.cond=L[0][0]});
+ if(qeUseSheet()){b.innerHTML='<h4>Issues</h4><p class="note">The issues are read from the issue report you added. <button class="lnk" onclick="qeDropSheet()">Type the issues instead</button></p>';return}
+ var lh=k==='word'?'Table(s) (optional)':'Slide(s)';
+ b.innerHTML='<h4>'+(k==='word'?'Which issues did the tester report?':'Which slides have which issue?')+'</h4><p class="s">'+(k==='word'?'Choose each issue the tester reported. For header-row issues, give the table numbers (for example Table 2, Table 4) or leave it empty for all tables.'+(xOk?' The issue report is not used for Word files.':''):'Type the slide numbers, for example 12, 15-18, and choose the issue the tester reported. Add a line for each issue. Or add the issue report (.xlsx) above instead.')+'</p>'+
+  '<div class="ql h"><span>'+lh+'</span><span>Issue</span><span>Note (optional)</span><span></span></div>'+
+  QE.rows.map(function(r,i){var dis=k==='word'&&!qeTbl(r.cond),ph=k==='word'?(dis?'Whole document':'Table 2, Table 4'):'12, 15-18';
+   return '<div class="ql"><input type="text" aria-label="'+lh+'" value="'+esc(dis?'':r.slides)+'" placeholder="'+ph+'"'+(dis?' disabled':'')+' oninput="QE.rows['+i+'].slides=this.value;updBtn()"><select aria-label="Issue" onchange="QE.rows['+i+'].cond=this.value;qeRender();updBtn()">'+L.map(function(o){return '<option value="'+esc(o[0])+'"'+(o[0]===r.cond?' selected':'')+'>'+esc(o[1])+'</option>'}).join('')+'</select><input type="text" aria-label="Note" value="'+esc(r.note)+'" oninput="QE.rows['+i+'].note=this.value"><button class="x" title="Remove this line" onclick="qeDel('+i+')">&times;</button></div>'}).join('')+
+  '<button class="btn sm" onclick="qeAdd()">+ Add a line</button>'}
+function qeAdd(){var L=qeList();QE.rows.push({slides:'',cond:L[0]?L[0][0]:'',note:''});qeRender();updBtn()}
+function qeDel(i){QE.rows.splice(i,1);if(!QE.rows.length)QE.rows.push({slides:'',cond:'',note:''});qeRender();updBtn()}
+function qeDropSheet(){xOk=false;chosenX=[];var d=$('d2');if(d){d.classList.remove('has');d.querySelector('.l').innerHTML='<b>'+esc(TOOLS[cur].extra)+'</b><span>Drag a file here or choose one ('+TOOLS[cur].extraAcc+')</span>';d.querySelector('.btn').textContent='Choose file'}qeRender();updBtn()}
+function updBtn(){var t=TOOLS[cur],ready=fileOk&&(!t.extra||xOk);
+ if(isIF()){qeRender();var nl=qeLines().length;ready=fileOk&&(qeUseSheet()||nl>0);$('runBtn').disabled=!ready;$('runBtn').classList.toggle('hide',!ready);$('runBtn').textContent=qeUseSheet()?'Run tool':'Fix '+nl+' issue line'+(nl===1?'':'s');$('runHint').textContent=ready?'':(fileOk?(qeKind()==='word'?'Choose the issues to fix.':'Type the slide numbers and choose the issue, or add the issue report.'):'Add your file to continue.');return}$('runBtn').disabled=!ready;$('runBtn').classList.toggle('hide',!ready);$('runBtn').textContent=BATCH?'Run on '+BATCH+' files':'Run tool';$('runHint').textContent=ready?'':(fileOk?'Add the '+t.extra.toLowerCase()+' to continue.':'Add your file to continue.')}
 
 /* ---- per-tool update row ---- */
 function tupd(){var el=$('tupd');if(!el||cur===null)return;var t=TOOLS[cur],v=vOf(t.n),s=TUS[t.n],h='';
@@ -364,6 +401,7 @@ function refresh(){tupd();tiles();if(!anyNew())$('updBtn').textContent='Check fo
 function runTool(){var t=TOOLS[cur];resolveFiles(function(mainFiles,extraFiles){
  var body={tool:t.file,files:mainFiles};
  if(t.file==='AltText_Tool.ps1'&&extraFiles.length){body.files=mainFiles;body.chapter=''}
+ else if(t.file==='Issue_Fixer.ps1'&&!qeUseSheet()){body.lines=qeLines()}
  else if(extraFiles.length){body.files=mainFiles.concat(extraFiles)}
  $('home').classList.add('hide');$('work').classList.remove('hide');stepper(2);
  $('wt').textContent='Running '+t.n;$('wsub').textContent=BATCH?BATCH+' files':mainFiles.map(function(p){return typeof p==='string'?p.split(/[\\/]/).pop():p}).join(', ');
@@ -415,30 +453,30 @@ function stopTool(){if(JOB)api('/api/stop?id='+JOB.id,{quiet:true}).catch(functi
 /* ---- show results ---- */
 function showResults(d){var t=TOOLS[cur],p=d.progress||{};if(PCREEP){clearInterval(PCREEP);PCREEP=null}$('bar').style.width='100%';$('work').classList.add('hide');$('res').classList.remove('hide');stepper(3);
  $('n3').parentElement.style.display='';$('n4').parentElement.style.display='';$('statsRow').style.gridTemplateColumns='';
- var saved=p.saved||0,failed=(p.failed||[]).length,total=p.total||saved,flagged=p.flagged||0;
+ $('openIssue').classList.toggle('hide',!p.issueReport);var saved=p.saved||0,failed=(p.failed||[]).length,total=p.total||saved,flagged=p.flagged||0;
  var isBatch=(total>1),isSD=(t.n==='Skill Drill Tool');
  if(isSD){$('winTitle').textContent='Heading 1 and Title saved';$('openReport').style.display='none'}
  else if(p.integrityFailed){$('winTitle').textContent='Integrity check could not finish';$('winIcon').innerHTML='!';$('winIcon').style.color='var(--wa)';$('winBar').style.background='var(--wabg)';$('winBar').style.borderColor='var(--wa)'}
  else{$('winTitle').textContent=flagged?flagged+' text change'+(flagged>1?'s':'')+' flagged':'Integrity check passed';$('openReport').style.display='';$('winIcon').innerHTML='✓';$('winIcon').style.color='var(--ok)';$('winBar').style.background='var(--okbg)';$('winBar').style.borderColor='var(--ok)'}
  $('outNote').textContent=saved+' file'+(saved!==1?'s':'')+' saved in '+OUTTXT[OUT]+'.';
  if(isBatch){$('n1l').textContent='Saved';$('n2l').textContent='Not saved';animN('n1',saved);animN('n2',failed);animN('n3',total);$('n3l').textContent='Files given';animN('n4',flagged)}
- else{var results=p.results||[];var fx=results.filter(function(r){return r.status&&r.status.match(/fixed|set|added|moved/i)}).length;var rv=results.filter(function(r){return r.status&&r.status.match(/review|needs|check/i)}).length;var checked=p.units||p.done||p.total||0;$('n1l').textContent='Fixed';$('n2l').textContent='Needs review';animN('n1',fx);animN('n2',rv);animN('n3',checked);$('n3l').textContent=t.unit;animN('n4',flagged)}
+ else{var results=p.results||[];var fx=results.filter(function(r){return r.status&&r.status.match(/fixed|set|added|moved/i)}).length;var rv=results.filter(function(r){return r.status&&r.status.match(/review|needs|check/i)}).length;var checked=t.file==='Issue_Fixer.ps1'?results.length:(p.units||p.done||p.total||0);$('n1l').textContent='Fixed';$('n2l').textContent='Needs review';animN('n1',fx);animN('n2',rv);animN('n3',checked);$('n3l').textContent=t.unit;animN('n4',flagged)}
  if(isBatch){$('btabs').classList.remove('hide');BVIEW=0;bView(0);$('retryBtn').classList.toggle('hide',!failed)}
  else{$('btabs').classList.add('hide');$('retryBtn').classList.add('hide');RGROUPS=groupResults(p.results||[]);var nr=RGROUPS.filter(function(g){return g.chip==='r'}).length;RFILT=nr?'r':'a';rRows()}
  var ck=(t.k==='word'||isSD)?t.after.map(function(x){return[x,0]}):PPT_CL.map(function(c){return[c[0],0,c[1]]});window.CK=ck;$('ck').classList.remove('open');$('ckTab').setAttribute('aria-expanded','false');drawCK();loadState()}
 var RGROUPS=[],RFILT='a';
 function rngs(n){n=n.slice().sort(function(a,b){return a-b});var o=[],s=null,q=null;n.forEach(function(x){if(s===null){s=q=x}else if(x===q+1)q=x;else if(x!==q){o.push(s===q?''+s:s+'–'+q);s=q=x}});if(s!==null)o.push(s===q?''+s:s+'–'+q);return o.join(', ')}
-function groupResults(res){var g={},order=[];res.forEach(function(r){var m=/^Slide\s+(\d+)$/i.exec(r.slide||''),chip=(r.status||'').match(/fixed|set|added|moved/i)?'f':'r';var k=(m?'S':'D:'+r.slide)+'|'+r.issue+'|'+chip+'|'+(r.why||'');if(!g[k]){g[k]={slide:r.slide,issue:r.issue,why:r.why,chip:chip,nums:[],per:!!m};order.push(k)}if(m)g[k].nums.push(+m[1])});
- return order.map(function(k){return g[k]}).sort(function(a,b){return a.chip===b.chip?0:a.chip==='r'?-1:1})}
+function groupResults(res){var g={},order=[];res.forEach(function(r){var m=/^(?:slides?\s+)?(\d+)$/i.exec(String(r.slide||'').trim()),chip=(r.status||'').match(/false/i)?'p':(r.status||'').match(/fixed|set|added|moved/i)?'f':'r';var k=(m?'S':'D:'+r.slide)+'|'+r.issue+'|'+chip+'|'+(r.why||'');if(!g[k]){g[k]={slide:r.slide,issue:r.issue,why:r.why,chip:chip,nums:[],per:!!m};order.push(k)}if(m)g[k].nums.push(+m[1])});
+ var rk={r:0,p:1,f:2};return order.map(function(k){return g[k]}).sort(function(a,b){return rk[a.chip]-rk[b.chip]})}
 function gCount(g){return g.per?g.nums.length:1}
 function rFilter(f){RFILT=f;rRows()}
-function rRows(){var G=RGROUPS,cr=0,cf=0;G.forEach(function(g){if(g.chip==='r')cr+=gCount(g);else cf+=gCount(g)});
- $('rtabs').classList.toggle('hide',!G.length||(!cr||!cf)&&G.length<6);$('rfR').textContent='Needs review ('+cr+')';$('rfF').textContent='Fixed ('+cf+')';$('rfA').textContent='All ('+(cr+cf)+')';
- ['R','F','A'].forEach(function(x){$('rf'+x).className=(RFILT===x.toLowerCase()?'on':'')});
+function rRows(){var G=RGROUPS,cr=0,cf=0,cp=0;G.forEach(function(g){if(g.chip==='r')cr+=gCount(g);else if(g.chip==='p')cp+=gCount(g);else cf+=gCount(g)});
+ $('rtabs').classList.toggle('hide',!G.length||((cr?1:0)+(cf?1:0)+(cp?1:0))<2&&G.length<6);$('rfR').textContent='Needs review ('+cr+')';$('rfF').textContent='Fixed ('+cf+')';$('rfA').textContent='All ('+(cr+cf+cp)+')';$('rfP').textContent='False positive ('+cp+')';
+ ['R','P','F','A'].forEach(function(x){$('rf'+x).className=(RFILT===x.toLowerCase()?'on':'')});$('rfP').classList.toggle('hide',!cp);$('rfR').classList.toggle('hide',!cr);$('rfF').classList.toggle('hide',!cf);
  var L=G.filter(function(g){return RFILT==='a'||g.chip===RFILT});
  $('rows').classList.toggle('scroll',L.length>8);
  $('rows').innerHTML=L.map(function(g,i){var n=gCount(g),lab=g.per?(n>1?n+' slides':'Slide '+g.nums[0]):g.slide,where=g.per&&n>1?'<small>Slides '+rngs(g.nums)+'</small>':'';
-  return '<div class="row" style="animation-delay:'+Math.min(600,150+i*60)+'ms"><b>'+esc(lab)+'</b><span>'+esc(g.issue+(g.why?' — '+g.why:''))+where+'</span><span class="chipx '+g.chip+'">'+(g.chip==='f'?'Fixed':'Needs review')+'</span></div>'}).join('')||'<div class="row"><span style="grid-column:1/-1;color:var(--fg3)">'+(G.length?'Nothing in this list.':'No detailed results for this run.')+'</span></div>';
+  return '<div class="row" style="animation-delay:'+Math.min(600,150+i*60)+'ms"><b>'+esc(lab)+'</b><span>'+esc(g.issue+(g.why?' — '+g.why:''))+where+'</span><span class="chipx '+g.chip+'">'+(g.chip==='f'?'Fixed':g.chip==='p'?'Likely false positive':'Needs review')+'</span></div>'}).join('')||'<div class="row"><span style="grid-column:1/-1;color:var(--fg3)">'+(G.length?'Nothing in this list.':'No detailed results for this run.')+'</span></div>';
  $('rows').scrollTop=0}
 function bView(v){BVIEW=v;$('rtabs').classList.add('hide');$('rows').classList.remove('scroll');$('tbF').className=v?'':'on';$('tbA').className=v?'on':'';bRows()}
 function bRows(){var p=JP||{},fl=p.failed||[],saved=p.saved||0,total=p.total||0;$('tbF').textContent='Needs attention ('+fl.length+')';$('tbA').textContent='All files ('+total+')';
@@ -504,6 +542,7 @@ function undoFile(f){api('/api/undoupdate?file='+encodeURIComponent(f)).then(fun
 
 /* ---- open report/folder ---- */
 function openReport(){if(JP&&JP.integrityReport)api('/api/openfile?path='+encodeURIComponent(JP.integrityReport),{quiet:true})}
+function openIssue(){if(JP&&JP.issueReport)api('/api/openfile?path='+encodeURIComponent(JP.issueReport),{quiet:true})}
 function openFolder(){if(JP&&JP.integrityReport)api('/api/openfolder?path='+encodeURIComponent(JP.integrityReport.replace(/[^\\/]+$/,'')),{quiet:true})}
 
 /* ---- work log ---- */
