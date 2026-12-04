@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>S4C Tools</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="s4c-hub-version" content="2.0">
+<style>
+:root{--sans:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
+--bg:#f4f6fb;--bg2:#ffffff;--card:#ffffff;--card2:#eef1f8;--line:#dfe4ee;--fg:#152033;--fg2:#44506a;--fg3:#77839b;
+--a:#3556d8;--ink:#ffffff;--ok:#15803d;--okbg:#e6f4ea;--wa:#b45309;--wabg:#fdf0dc;--c:#2b6cb0;--b:#c2410c;--d:#6d28d9;--sh:0 1px 2px rgba(21,32,51,.06),0 8px 24px rgba(21,32,51,.06);--t:.22s}
+body.dark{--bg:#0f1420;--bg2:#171d2c;--card:#171d2c;--card2:#212a3e;--line:#2a3347;--fg:#eef1f8;--fg2:#bcc5d9;--fg3:#8793ac;
+--a:#8aa4ff;--ink:#0b1020;--ok:#5fd68a;--okbg:#17301f;--wa:#f2b45a;--wabg:#33260f;--sh:0 8px 24px rgba(0,0,0,.35)}
+body.calm *{animation:none!important;transition:none!important}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/22px var(--sans);min-height:100vh;position:relative;overflow-x:hidden}
+button{font:inherit;cursor:pointer}
+.wrap{position:relative;z-index:1;max-width:1100px;margin:0 auto;padding:0 22px 140px}
+.hdr{display:flex;align-items:center;gap:12px;padding:20px 0}
+.logo{font-weight:800;font-size:21px;letter-spacing:-.02em}.logo i{font-style:normal;color:var(--a)}
+.hdr small{color:var(--fg3);padding-left:12px;border-left:1.5px solid var(--line)}
+.sp{flex:1}
+.pill{border:1.5px solid var(--line);background:var(--card);color:var(--fg);border-radius:999px;padding:6px 14px;font-size:13px;font-weight:600}
+.pill[aria-pressed=true]{background:var(--a);color:var(--ink);border-color:var(--a)}
+.steps3{display:flex;gap:10px;margin:8px 0 22px;flex-wrap:wrap}
+.st{display:flex;align-items:center;gap:10px;padding:8px 16px 8px 8px;border-radius:999px;border:1.5px solid var(--line);color:var(--fg3);font-weight:600;font-size:13.5px;background:var(--card);transition:all var(--t)}
+.st b{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:var(--card2);font-size:12px}
+.st.on{color:var(--fg);border-color:var(--a)}.st.on b{background:var(--a);color:var(--ink)}
+.st.done{color:var(--fg2)}.st.done b{background:var(--ok);color:#fff}
+h1{font-size:clamp(30px,5vw,46px);line-height:1.05;letter-spacing:-.035em;margin:6px 0 8px;font-weight:800}
+h1 em{font-style:normal}
+.sub{color:var(--fg2);margin:0 0 20px;font-size:15.5px}
+.glass{background:var(--card);border:1px solid var(--line);border-radius:18px;box-shadow:var(--sh)}
+.bento{display:grid;grid-template-columns:repeat(6,1fr);gap:14px}
+.tile{padding:18px;position:relative;transition:all var(--t);animation:pop .5s both;display:flex;flex-direction:column;text-align:left;color:var(--fg);min-height:150px;grid-column:span 2}
+.tile:hover{transform:translateY(-4px)}
+.tile h3{margin:10px 0 2px;font-size:19px;font-weight:800;letter-spacing:-.02em}.tile p{margin:0;color:var(--fg2);font-size:13.5px}
+.tile .last{margin-top:auto;padding-top:10px;font-size:12.5px;color:var(--fg3);display:flex;align-items:center;gap:7px}
+.tile .go{position:absolute;top:14px;right:14px;width:32px;height:32px;border-radius:11px;background:var(--card2);display:grid;place-items:center;font-weight:800;transition:all var(--t)}
+.tile:hover .go{background:var(--a);color:var(--ink)}
+.tile.sel{border-color:var(--a);box-shadow:0 0 0 3px color-mix(in srgb,var(--a) 22%,transparent)}
+.tile.sel .go{background:var(--a);color:var(--ink)}
+.tile.sel .go::before{content:"\2713"}.tile.sel .go span{display:none}
+.tag{font-weight:800;font-size:11px;letter-spacing:.06em;padding:3px 9px;border-radius:8px;color:#fff;align-self:flex-start}
+.t-word{background:var(--c)}.t-ppt{background:var(--b)}.t-both{background:var(--d)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ok)}
+@keyframes pop{from{opacity:0;transform:translateY(16px) scale(.97)}to{opacity:1;transform:none}}
+.hide{display:none!important}
+.panel{padding:14px 16px!important;margin:0 0 14px!important;animation:pop .4s both}
+.panel h2{margin:0 0 2px;font-size:17px!important;letter-spacing:-.02em;font-weight:800}
+.panel .what{color:var(--fg2);font-size:13px;margin:0 0 10px!important}
+.drops{display:grid;grid-template-columns:1fr;gap:12px}
+.drops.two{grid-template-columns:1fr 1fr}
+.drop{padding:10px 12px!important;display:flex;align-items:center;gap:10px!important;flex-wrap:wrap;border:1.5px dashed var(--line);border-radius:14px!important;transition:all var(--t);background:var(--card)}
+.drop.over{border-color:var(--a);background:color-mix(in srgb,var(--a) 8%,var(--card));transform:scale(1.01)}
+.drop.has{border-style:solid;border-color:var(--ok)}
+.drop.bad{border-color:#c0392b}
+.blob{width:34px!important;height:34px!important;border-radius:10px!important;background:var(--a);color:var(--ink);display:grid;place-items:center;font-size:18px!important;font-weight:800}
+.drop .l{flex:1;min-width:160px}.drop .l b{display:block;font-size:14px}.drop .l span{color:var(--fg2);font-size:12px!important}
+.drop .btn{padding:6px 12px;font-size:13px;border-radius:10px}
+.err{color:#c0392b;font-weight:600;font-size:13px;margin-top:8px}
+.btn{border:1.5px solid var(--line);background:var(--card2);color:var(--fg);border-radius:12px;padding:8px 15px;font-weight:700;transition:transform .15s}
+.btn:hover{transform:translateY(-2px)}.btn.pri{background:var(--a);border-color:var(--a);color:var(--ink)}
+.btn[disabled]{opacity:.4;cursor:not-allowed;transform:none}
+.btn.sm{padding:7px 14px;font-size:13px;border-radius:10px}
+.runrow{display:flex;gap:10px;align-items:center;margin-top:10px!important;flex-wrap:wrap}
+.runrow .btn{padding:8px 16px;font-size:14px}
+.prog{padding:30px;margin-top:6px}
+.prog h2{margin:0 0 4px;font-size:26px;letter-spacing:-.02em;font-weight:800}
+.bar{height:12px;background:var(--card2);border-radius:999px;overflow:hidden;margin:18px 0;border:1.5px solid var(--line)}
+.bar i{display:block;height:100%;width:0;border-radius:999px;background:var(--a);transition:width .6s}
+.steps{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.steps li{display:flex;gap:12px;align-items:center;color:var(--fg3);font-weight:600}
+.steps li.on{color:var(--fg)}.steps li.done{color:var(--ok)}
+.mk{width:24px;height:24px;border-radius:8px;border:2px solid var(--line);display:grid;place-items:center;font-size:13px;font-weight:800}
+.steps li.on .mk{border-color:var(--a);animation:wob .8s ease-in-out infinite}
+.steps li.done .mk{background:var(--ok);border-color:var(--ok);color:#fff}
+@keyframes wob{50%{transform:scale(1.15)}}
+.win{padding:10px 16px!important;display:flex;align-items:center;gap:12px!important;flex-wrap:wrap;background:var(--okbg);border-color:var(--ok);animation:pop .5s both}
+.win b{font-size:16px!important;letter-spacing:-.01em;font-weight:800;display:block;line-height:1.15}
+.win span{font-size:13px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:14px 0}
+.stat{padding:16px 18px;animation:pop .5s both}.stat .n{font-size:42px;line-height:1;font-weight:800;letter-spacing:-.03em}
+.stat small{color:var(--fg2);font-weight:600}.stat.g .n{color:var(--ok)}.stat.y .n{color:var(--wa)}
+.list{padding:4px 0;overflow:hidden}
+.row{display:grid;grid-template-columns:96px 1fr auto;gap:12px;padding:12px 20px;border-top:1.5px solid var(--line);align-items:center;animation:pop .45s both}
+.row:first-child{border-top:0}
+.chipx{font-size:12px;font-weight:700;padding:3px 12px;border-radius:999px}
+.chipx.f{background:var(--okbg);color:var(--ok)}.chipx.r{background:var(--wabg);color:var(--wa)}
+.ck{position:fixed;right:0;bottom:24px;width:330px;max-width:92vw;max-height:72vh;display:flex;flex-direction:column;z-index:5;background:var(--card);border:1px solid var(--line);border-right:0;border-radius:18px 0 0 18px;box-shadow:var(--sh);transform:translateX(100%);transition:transform .3s ease}
+.ck.open{transform:translateX(0)}
+.ck .tab{position:absolute;left:-40px;bottom:18px;width:40px;height:56px;border:1px solid var(--line);border-right:0;border-radius:14px 0 0 14px;background:var(--card);color:var(--fg);box-shadow:var(--sh);font-size:22px;font-weight:800;display:grid;place-items:center}
+.ck .tab span{transition:transform .3s}.ck.open .tab span{transform:rotate(180deg)}
+.ck .inner{padding:16px 16px 8px;overflow:auto;flex:1}
+.ck .foot{padding:10px 16px 14px;border-top:1px solid var(--line);display:flex;align-items:center;gap:10px}
+.ck .foot span{color:var(--fg2);font-size:12.5px;font-weight:600;flex:1}
+.ck .cnt{position:absolute;left:-40px;bottom:78px;width:40px;padding:12px 0;text-align:center;font-size:12px;font-weight:800;letter-spacing:.06em;background:var(--a);color:var(--ink);border-radius:10px 0 0 10px;writing-mode:vertical-rl;box-shadow:var(--sh)}
+.ck.open .cnt{display:none}
+.ck label small{display:block;font-weight:500;color:var(--fg2);font-size:12.5px}
+.ck h4{margin:0 0 8px;font-size:15.5px;font-weight:800;display:flex;align-items:center;gap:10px}
+.ring{width:36px;height:36px;border-radius:50%;background:conic-gradient(var(--a) calc(var(--p)*1%),var(--card2) 0);display:grid;place-items:center;transition:background .4s}
+.ring::after{content:attr(data-t);width:28px;height:28px;border-radius:50%;background:var(--bg2);display:grid;place-items:center;font-size:10.5px;font-weight:800}
+.ck label{display:flex;gap:9px;align-items:flex-start;padding:5px 0;font-size:13.5px;cursor:pointer;font-weight:600}
+.ck input{width:17px;height:17px;margin-top:2px;accent-color:var(--ok)}
+.ck label.d b,.ck label.d small{color:var(--ok);text-decoration:none}.ck label.d span{color:var(--ok);text-decoration:none}
+.note{font-size:12.5px;color:var(--fg3);margin-top:28px}
+@media(max-width:780px){.tile{grid-column:span 3}.stats{grid-template-columns:repeat(2,1fr)}.drops.two{grid-template-columns:1fr}}
+
+.work{margin-top:26px}
+.work h2{font-size:20px;font-weight:800;letter-spacing:-.01em;margin:0 0 4px}
+.work .sub2{color:var(--fg3);margin:0 0 12px;font-size:13.5px}
+.wtot{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:12px}
+.wt1{padding:14px 16px}.wt1 .n{font-size:30px;font-weight:800;line-height:1;letter-spacing:-.02em}.wt1 small{color:var(--fg2);font-weight:600}
+.wrow{display:grid;grid-template-columns:64px 1fr 150px 120px 70px;gap:10px;padding:10px 18px;border-top:1px solid var(--line);align-items:center;font-size:13.5px}
+.wrow.h{border-top:0;color:var(--fg3);font-weight:700;font-size:12px;text-transform:uppercase;letter-spacing:.05em}
+.wrow button{border:0;background:none;color:var(--fg3);font-weight:600;text-align:right}.wrow button:hover{color:#c0392b}
+@media(max-width:780px){.wtot{grid-template-columns:repeat(2,1fr)}.wrow{grid-template-columns:56px 1fr 90px}.wrow>:nth-child(3),.wrow>:nth-child(5){display:none}}
+
+.upd{position:relative}
+.pop{position:absolute;right:0;top:44px;width:340px;background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 18px 44px rgba(10,16,30,.25);padding:14px;z-index:30;animation:pop .2s both}
+.pop h4{margin:0 0 2px;font-size:15px;font-weight:800}.pop .s{color:var(--fg2);font-size:13px;margin:0 0 10px}
+.urow{display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px solid var(--line);font-size:13.5px}
+.urow b{flex:1;font-weight:600}.urow em{font-style:normal;color:var(--fg3);font-size:12.5px}
+.urow .ok{color:var(--ok);font-weight:700;font-size:12.5px}.urow .new{color:var(--wa);font-weight:700;font-size:12.5px}
+.spin{display:inline-block;width:13px;height:13px;border:2px solid var(--line);border-top-color:var(--a);border-radius:50%;animation:sp .7s linear infinite;vertical-align:-2px;margin-right:6px}
+@keyframes sp{to{transform:rotate(360deg)}}
+.dotn{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--wa);margin-left:6px}
+
+.gh{display:inline-flex;align-items:center;gap:8px;border:1.5px solid var(--line);background:var(--card);border-radius:999px;padding:5px 14px 5px 6px;font-size:13px;font-weight:600;color:var(--fg)}
+.gh i{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-size:13px;font-weight:800;color:#fff;background:var(--ok)}
+.gh small{display:block;font-weight:500;color:var(--fg3);font-size:11px;line-height:1.1}
+.gh.off i{background:var(--wa)}.gh.err i{background:#c0392b}
+.gh.off{border-color:var(--wa)}.gh.err{border-color:#c0392b}
+.gh.chk i{background:var(--fg3)}
+
+.tupd{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 12px;font-size:13px;color:var(--fg2);font-weight:600}
+.tupd .ok2{color:var(--ok)}.tupd .warn2{color:var(--wa)}
+.outhint{font-size:13px;color:var(--fg2);margin-top:12px}.outhint b{color:var(--fg)}
+.lnk{all:unset;cursor:pointer;color:var(--a);font-weight:700;font-size:13px;margin-left:6px;border-bottom:1px dashed var(--a)}
+.tver{margin-left:auto;font-size:11.5px;font-weight:700;color:var(--fg3)}.tver.new{color:var(--wa)}
+.row.fail{grid-template-columns:minmax(0,1.1fr) minmax(0,1.3fr) auto}.row.fail b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;font-size:13.5px}
+.tabs2{display:flex;gap:8px;margin:14px 0 8px}.tabs2 button{border:1.5px solid var(--line);background:var(--card);color:var(--fg2);border-radius:999px;padding:5px 14px;font-weight:700;font-size:13px}.tabs2 button.on{background:var(--a);border-color:var(--a);color:var(--ink)}
+.radio{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--line);font-size:13.5px;cursor:pointer}.radio input{margin-top:3px}
+.radio small{display:block;color:var(--fg3);font-size:12px}
+.bsum{display:flex;gap:18px;margin-top:6px;font-weight:700}.bsum span b{font-size:20px}
+.ufiles{font-size:12px;color:var(--fg3);padding:0 0 6px 0}
+.undo{margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--okbg);color:var(--ok);font-weight:600;font-size:13px;display:flex;align-items:center;gap:10px}.undo span{flex:1}
+.prev{margin-top:10px;font-size:12.5px;color:var(--fg3)}.prev button{margin-left:6px;border:1px solid var(--line);background:var(--card);color:var(--fg2);border-radius:8px;padding:2px 10px;font-size:12px}
+
+.fn{all:unset;cursor:pointer;color:var(--fg)!important;font-weight:500;font-size:14px;border-bottom:1px dashed var(--fg3)}.fn:hover,.fn:focus-visible{color:var(--a)!important;border-bottom-color:var(--a)}
+.tt{display:block;color:var(--fg);font-weight:700;font-size:15px;line-height:1.25;margin-bottom:3px;overflow:hidden;text-overflow:ellipsis;cursor:pointer;transition:color .15s}
+.ted{padding:12px 16px 14px;background:var(--bg);border-top:1px solid var(--line)}.ted label{display:block;font-size:12.5px;font-weight:600;color:var(--fg2);margin-bottom:6px}
+.ted div{display:flex;gap:8px}.ted input{flex:1;border:1.5px solid var(--line);background:var(--card);color:var(--fg);border-radius:10px;padding:8px 12px;font:inherit;font-size:14px}
+.ted input:focus{outline:2px solid var(--a);outline-offset:1px}.ted small{display:block;margin-top:6px;color:var(--fg3);font-size:12px}
+
+.fn,.tt{transition:color .15s,border-color .15s}
+.fn:hover,.fn:focus-visible{color:#2f4fd8!important;border-bottom:1.5px solid #2f4fd8;font-weight:600}
+.tt:hover{color:#2f4fd8;text-decoration:underline;text-underline-offset:3px}
+body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0ff!important;border-bottom-color:#9db0ff}
+.tt+.fn{font-size:12px}
+#runBtn.hide{display:none}
+
+.msgbar{padding:10px 16px;border-radius:12px;font-weight:600;font-size:13.5px;margin-bottom:14px;display:flex;align-items:center;gap:10px}
+.msgbar.info{background:color-mix(in srgb,var(--a) 10%,var(--card));border:1px solid var(--a);color:var(--a)}
+.msgbar.important{background:var(--wabg);border:1px solid var(--wa);color:var(--wa)}
+.msgbar button{margin-left:auto;border:0;background:none;font-weight:800;font-size:16px;color:inherit;cursor:pointer}
+.offline-bar{display:none;padding:8px 16px;background:var(--wabg);border:1px solid var(--wa);border-radius:12px;color:var(--wa);font-weight:600;font-size:13px;margin-bottom:14px;text-align:center}
+.toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%) translateY(80px);background:var(--fg);color:var(--bg);padding:10px 20px;border-radius:12px;font-weight:700;font-size:14px;z-index:50;opacity:0;transition:all .3s ease;pointer-events:none}
+.toast.show{transform:translateX(-50%) translateY(0);opacity:1}
+.dayrow{display:flex;gap:8px;align-items:center;margin-bottom:12px}
+.dayrow select{border:1.5px solid var(--line);background:var(--card);color:var(--fg);border-radius:10px;padding:6px 10px;font:inherit;font-size:13px}
+</style></head>
+<body>
+<div class="wrap">
+<div class="hdr"><div class="logo">S4C <i>Tools</i></div><span class="pill" style="font-size:11.5px;padding:3px 10px;color:var(--fg3)" id="verPill">Updated Hub v2</span><small>Accessibility remediation tools</small><div class="sp"></div>
+<div class="upd"><button class="pill" id="updBtn" aria-haspopup="true" aria-expanded="false" onclick="checkUpd()">Check for updates</button><div class="pop hide" id="updPop"></div></div>
+<div class="upd"><button class="pill" id="setBtn" aria-haspopup="true" aria-expanded="false" onclick="openSet()">Settings</button><div class="pop hide" id="setPop"></div></div>
+<button class="pill" id="tgPop" aria-pressed="false" aria-label="Switch to dark theme" title="Dark theme" style="width:42px;height:42px;padding:0;display:grid;place-items:center;font-size:18px;line-height:1" onclick="toggleTheme()">&#9790;</button>
+</div>
+
+<div id="msgArea"></div>
+<div class="offline-bar" id="offlineBar">Not connected to the server. If S4C Tools was closed, open it again.</div>
+<div class="steps3" id="stepper"></div>
+
+<section id="home">
+ <h1>Select a tool</h1>
+ <p class="sub">Choose the tool you need, add your file, then run it. Each tool tells you which files it accepts.</p>
+ <div class="panel glass hide" id="panel">
+  <div class="tupd" id="tupd"></div>
+  <h2 id="pt"></h2><p class="what" id="pw"></p>
+  <div class="drops" id="drops"></div>
+  <div class="err" id="err"></div>
+  <div class="outhint" id="outHint"></div>
+  <div class="runrow"><button class="btn pri hide" id="runBtn" disabled onclick="runTool()">Run tool</button><span id="runHint" style="color:var(--fg3);font-size:13px"></span></div>
+ </div>
+ <div class="bento" id="bento"></div>
+<section class="work" id="workSec"><h2>Today's work</h2><p class="sub2" id="workSub">Everything you ran today on this computer. Counts are slides or pages in the fixed files.</p>
+ <div class="dayrow" id="dayRow" style="display:none"><label for="dayPick" style="font-size:13px;font-weight:600;color:var(--fg2)">Day:</label><select id="dayPick" onchange="pickDay()"></select><button class="btn sm" id="reportBtn" onclick="downloadReport()">Download report</button></div>
+ <div class="wtot"><div class="wt1 glass"><div class="n" id="wf">0</div><small>Files finished</small></div><div class="wt1 glass"><div class="n" id="ws">0</div><small>Slides worked</small></div><div class="wt1 glass"><div class="n" id="wp">0</div><small>Pages worked</small></div><div class="wt1 glass"><div class="n" id="wx">0</div><small>Items fixed</small></div></div>
+ <div class="list glass" id="wlog"></div>
+ <div class="undo hide" id="undoBar"><span id="undoText"></span><button class="btn sm" onclick="undoRemove()">Undo</button></div>
+</section>
+</section>
+
+<section id="work" class="hide"><div class="prog glass"><div style="float:right"><span class="gh" id="gh" role="status"><i id="ghI">&#10003;</i><span id="ghT">Connected to GitHub<small id="ghS">Checked just now</small></span></span></div><h2 id="wt"></h2><div style="color:var(--fg2)" id="wsub"></div>
+<div class="bar"><i id="bar"></i></div><ul class="steps" id="stepsUl"></ul>
+<div style="margin-top:16px" id="stopRow" class="hide"><button class="btn pri" onclick="stopTool()">I have finished in the review page</button></div>
+</div></section>
+
+<section id="res" class="hide">
+ <div class="win glass" id="winBar"><div style="font-size:22px;font-weight:800;color:var(--ok);line-height:1" id="winIcon">&#10003;</div><div><b id="winTitle">Integrity check passed</b><span style="color:var(--fg2)" id="outNote"></span></div><div class="sp"></div><button class="btn pri sm" id="openReport" onclick="openReport()">Open Excel report</button><button class="btn sm" id="openFolder" onclick="openFolder()">Open folder</button></div>
+ <div class="stats" id="statsRow">
+  <div class="stat glass g"><div class="n" id="n1">0</div><small id="n1l">Fixed</small></div>
+  <div class="stat glass y"><div class="n" id="n2">0</div><small id="n2l">Needs review</small></div>
+  <div class="stat glass"><div class="n" id="n3">0</div><small id="n3l">Slides checked</small></div>
+  <div class="stat glass"><div class="n" id="n4">0</div><small>Text changes</small></div></div>
+ <div class="tabs2 hide" id="btabs"><button id="tbF" class="on" onclick="bView(0)">Needs attention</button><button id="tbA" onclick="bView(1)">All files</button></div>
+ <div class="list glass" id="rows"></div>
+ <p style="margin-top:20px"><button class="btn pri hide" id="retryBtn" onclick="retryFailed()">Retry failed files</button> <button class="btn" onclick="backToPanel()">Run another file</button> <button class="btn" onclick="goHome()">Choose a different tool</button></p>
+ <aside class="ck" id="ck" aria-label="After this tool"><button class="tab" id="ckTab" aria-expanded="false" aria-controls="ckBody" onclick="toggleCK()" title="After this tool checklist"><span>&#8249;</span></button><div class="cnt" id="ckCnt">Checklist</div>
+ <div class="inner" id="ckBody"><h4><span class="ring" id="ring" style="--p:0" data-t="0/0"></span>After this tool</h4><div id="cki"></div></div><div class="foot"><span id="ckFoot">0 of 0 complete</span><button class="btn" onclick="resetCK()">Reset</button></div></aside>
+</section>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+/* ========== S4C Hub v2.0 — wired to real backend ========== */
+var TOKEN='__S4C_TOKEN__';
+var $=function(i){return document.getElementById(i)};
+var PAGE_VER='2.0';
+
+/* ---- tool metadata ---- */
+var TOOLS=[
+ {n:'Word Tool',file:'Word_Fixer.ps1',k:'word',acc:'.docx',d:'Fixes list levels, headings, empty paragraphs and table header rows in Word files.',unit:'Pages checked',
+  steps:['Reading the document','Fixing list levels','Fixing headings and empty paragraphs','Setting table header rows','Running the integrity check'],
+  after:['Open the Excel report and review the items marked Needs review','Check the list numbering in Word','Update the table of contents if one is present']},
+ {n:'Skill Drill Tool',file:'Skill_Drill.ps1',k:'word',acc:'.docx',d:'Gives the title a Heading 1 if missing, then copies it into the document Title (File > Info).',unit:'Files checked',
+  steps:['Reading the document','Finding the Heading 1','Giving a Heading 1 if missing','Setting the Title in File > Info'],
+  after:['Open the fixed copy in Word: File > Info shows the Title the same as the Heading 1','Open the Navigation pane and check the Heading 1 is there']},
+ {n:'SLID Tool',file:'SLID_Macro.ps1',k:'ppt',acc:'.pptx',d:'Sets the reading order, names shapes and fixes the title slide order in slide decks.',unit:'Slides checked',
+  steps:['Reading the slides','Fixing the title slide order','Setting the reading order','Naming shapes (Title, Subtitle, Picture)','Running the integrity check'],
+  after:['Open the Excel report and review the items marked Needs review','Check slide 1 in PowerPoint (title and reading order)','Add alt text where the report lists it','Run the PowerPoint Accessibility Checker once']},
+ {n:'IMBK Tool',file:'IMBK_Macro.ps1',k:'ppt',acc:'.pptx',d:'Applies the IMBK deck clean-up rules to chapter slide decks.',unit:'Slides checked',
+  steps:['Reading the slides','Applying the IMBK rules','Setting captions and shape names','Running the integrity check'],
+  after:['Open the Excel report','Check the slides marked Needs review']},
+ {n:'Alt Text Tool',file:'AltText_Tool.ps1',k:'both',acc:'.docx, .pptx',extra:'Alt text log (.xlsx)',extraAcc:'.xlsx',d:'Adds the alt text from your Excel log to pictures and charts, then checks nothing else changed.',unit:'Pictures checked',
+  steps:['Reading the file and the Excel log','Matching pictures to the log','Writing alt text','Running the integrity check'],
+  after:['Check the alt text in the Excel report','Add a log entry for any picture marked Needs review']},
+ {n:'Hyperlink Tool',file:'Link_Fixer.ps1',k:'both',acc:'.docx, .pptx',d:'Rewrites hyperlink text so each link describes where it goes.',unit:'Links checked',
+  steps:['Reading the document','Finding hyperlinks','Updating link text','Running the integrity check'],
+  after:['Open the Excel report','Test the links marked Needs review']},
+ {n:'Issues Fix',file:'Issue_Fixer.ps1',k:'both',acc:'.docx, .pptx',extra:'Issue report (.xlsx) or typed issues',extraAcc:'.xlsx',d:"Reads a tester's issue report, fixes what can be fixed and marks the rest as false positive or for review.",unit:'Findings checked',
+  steps:['Reading the file and the issue report','Checking each finding','Applying fixes','Running the integrity check'],
+  after:['Open the Issue report and review each status','Re-run the checker on the fixed file','Add the reason text in Ninja Scout for false positives']}
+];
+var PPT_CL=[['Document title','Set the title in File > Info > Properties.'],['Accessibility check','Run the Accessibility Checker and clear all errors.'],['Language','Set the proofing language for the whole deck.'],['Slide titles','Every slide has a unique title.'],['Shape numbering','Text boxes and pictures are named and numbered in the Selection Pane.'],['Keyboard focus','The Tab key reaches all content on every slide.'],['Hidden and reflow content','No hidden slides or off-slide objects; content stays readable when enlarged.'],['Reading order','The Selection Pane order matches the visual order.']];
+
+/* ---- state ---- */
+var cur=null,fileOk=false,xOk=false,chosenFiles=[],chosenX=[],BATCH=0,BVIEW=0;
+var LOG=[],TITLES={},EDIT=-1,DAY='',TODAY='',DAYS=[];
+var VER=[],HIDDEN=[],UNDO_FILES=[],PREV={},TUS={};
+var JOB=null,JOB_POLL=null,JP=null;
+var GH_STATE='chk',OUT='folder',REMOVED=null;
+var SUF=/(\s+(Remediated|AltText|Links|Fixed)|_BEFORE_IMBKfix\d*)+$/i;
+var OUTTXT={folder:'a “Remediated” folder next to each original (same file name)',name:'next to each original, with “Remediated” added to the name'};
+
+/* ---- API helper ---- */
+function api(path,opts){
+ opts=opts||{};var o={method:opts.method||'GET',headers:{'X-S4C':TOKEN}};
+ if(opts.body!==undefined){if(o.method==='GET')o.method='POST';
+  if(typeof opts.body==='string'){o.body=opts.body;o.headers['Content-Type']='application/json'}
+  else if(opts.body instanceof ArrayBuffer||opts.body instanceof Blob){o.body=opts.body}
+  else{o.body=JSON.stringify(opts.body);o.headers['Content-Type']='application/json'}}
+ return fetch(path,o).then(function(r){if(opts.raw)return r;var ct=r.headers.get('content-type')||'';return ct.indexOf('json')>=0?r.json():r.text()}).catch(function(e){if(!opts.quiet)showOffline(true);throw e})}
+
+/* ---- prefs ---- */
+function syncPrefs(){var p={};try{['s4c-outmode','s4c-theme','s4c-dismissed'].forEach(function(k){var v=localStorage.getItem(k);if(v!==null)p[k]=v})}catch(e){}api('/api/prefs',{body:JSON.stringify(p),method:'POST',quiet:true}).catch(function(){})}
+function loadPrefs(){api('/api/prefs',{quiet:true}).then(function(d){if(!d)return;try{if(typeof d==='string')d=JSON.parse(d)}catch(e){return}Object.keys(d).forEach(function(k){if(k.indexOf('s4c-')===0)try{localStorage.setItem(k,d[k])}catch(e){}});OUT=d['s4c-outmode']==='name'?'name':'folder';if(d['s4c-theme']==='dark'){document.body.classList.add('dark');$('tgPop').setAttribute('aria-pressed','true');$('tgPop').textContent='☀';$('tgPop').title='Light theme'}}).catch(function(){})}
+function savePref(k,v){try{localStorage.setItem(k,v)}catch(e){}syncPrefs()}
+
+/* ---- theme ---- */
+function toggleTheme(){var on=document.body.classList.toggle('dark');$('tgPop').setAttribute('aria-pressed',on);$('tgPop').textContent=on?'☀':'☾';$('tgPop').title=on?'Light theme':'Dark theme';$('tgPop').setAttribute('aria-label',on?'Switch to light theme':'Switch to dark theme');savePref('s4c-theme',on?'dark':'light')}
+
+/* ---- toast ---- */
+function toast(msg){var t=$('toast');t.textContent=msg;t.classList.add('show');clearTimeout(t._t);t._t=setTimeout(function(){t.classList.remove('show')},3200)}
+
+/* ---- offline ---- */
+function showOffline(on){$('offlineBar').style.display=on?'block':'none'}
+
+/* ---- stepper ---- */
+function stepper(n){$('stepper').innerHTML=['Select a tool','Add your file','Review results'].map(function(s,i){return '<div class="st '+(i+1<n?'done':i+1===n?'on':'')+'"><b>'+(i+1<n?'✓':i+1)+'</b>'+s+'</div>'}).join('')}
+
+/* ---- escape ---- */
+function esc(s){return s==null?'':String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
+function escQ(s){return String(s).replace(/\\/g,'\\\\').replace(/'/g,"\\'")}
+
+/* ---- tile helpers ---- */
+function toolByFile(f){for(var i=0;i<TOOLS.length;i++)if(TOOLS[i].file===f)return TOOLS[i];return null}
+function vOf(n){for(var i=0;i<VER.length;i++)if(VER[i][0]===n)return VER[i];return null}
+function anyNew(){return VER.some(function(v){return v[1]!==v[2]})}
+
+/* ---- tiles ---- */
+function tiles(){
+ var vis=TOOLS.filter(function(t){return HIDDEN.indexOf(t.file)<0});
+ $('bento').innerHTML=vis.map(function(t){
+  var idx=TOOLS.indexOf(t),v=vOf(t.n),verHtml='',lastHtml='';
+  if(v){verHtml='<span class="tver'+(v[1]!==v[2]?' new':'')+'">v'+v[1]+(v[1]!==v[2]?' · update available':'')+'</span>';lastHtml=v[4]||''}
+  return '<button class="tile glass '+(cur===idx?'sel':'')+'" style="animation-delay:'+(idx*60)+'ms" onclick="choose('+idx+')"><span class="tag t-'+t.k+'">'+(t.k==='both'?'WORD + PPT':t.k.toUpperCase())+'</span><span class="go"><span>&rarr;</span></span><h3>'+t.n+'</h3><p>'+t.d+'</p><div class="last">'+(lastHtml?'<span class="dot"></span>'+esc(lastHtml):'')+verHtml+'</div></button>'
+ }).join('')}
+
+/* ---- choose tool ---- */
+function choose(i){
+ cur=i;fileOk=false;xOk=false;chosenFiles=[];chosenX=[];BATCH=0;
+ var t=TOOLS[i];tiles();stepper(2);$('err').textContent='';
+ $('pt').textContent=t.n;$('pw').textContent=t.d+' Accepts: '+t.acc+'.';
+ var dz=function(id,label,acc){return '<div class="drop" id="'+id+'"><div class="blob">+</div><div class="l"><b>'+label+'</b><span>Drag a file here or choose one ('+acc+')</span></div><button class="btn" onclick="pickFile(\''+id+'\')">Choose file</button></div>'};
+ $('drops').className='drops'+(t.extra?' two':'');
+ $('drops').innerHTML=dz('d1','Your file',t.acc)+(t.extra?dz('d2',t.extra,t.extraAcc):'');
+ bindDrop('d1');if(t.extra)bindDrop('d2');
+ $('panel').classList.remove('hide');
+ tupd();outHint();updBtn();
+ window.scrollTo({top:0,behavior:'smooth'})
+}
+function bindDrop(id){var d=$(id);if(!d)return;['dragenter','dragover'].forEach(function(e){d.addEventListener(e,function(ev){ev.preventDefault();d.classList.add('over')})});['dragleave','drop'].forEach(function(e){d.addEventListener(e,function(ev){ev.preventDefault();d.classList.remove('over');if(e==='drop'&&ev.dataTransfer.files.length)acceptDropped(id,ev.dataTransfer.files)})})}
+function acceptDropped(id,files){
+ var t=TOOLS[cur],acc=(id==='d1'?t.acc:(t.extraAcc||'')).split(',').map(function(s){return s.trim().toLowerCase()});
+ var good=[],bad=[];
+ for(var i=0;i<files.length;i++){var f=files[i],ext='.'+f.name.split('.').pop().toLowerCase();if(acc.indexOf(ext)>=0)good.push(f);else bad.push(f.name)}
+ if(bad.length&&!good.length){$(id).classList.add('bad');$(id).classList.remove('has');$('err').textContent=t.n+' works with '+(id==='d1'?t.acc:(t.extraAcc||''))+' files. “'+bad[0]+'” cannot be used.';if(id==='d1'){fileOk=false;chosenFiles=[]}else{xOk=false;chosenX=[]}updBtn();return}
+ if(!good.length)return;$('err').textContent='';$(id).classList.remove('bad');$(id).classList.add('has');
+ if(good.length===1)$(id).querySelector('.l').innerHTML='<b>'+esc(good[0].name)+'</b><span>Ready</span>';
+ else $(id).querySelector('.l').innerHTML='<b>'+good.length+' files ready</b><span>'+good.map(function(f){return esc(f.name)}).join(', ')+'</span>';
+ $(id).querySelector('.btn').textContent='Replace';
+ if(id==='d1'){fileOk=true;chosenFiles=good;BATCH=good.length>1?good.length:0}else{xOk=true;chosenX=good}
+ updBtn()
+}
+function pickFile(id){var t=TOOLS[cur];api('/api/pick?mode=file&tool='+encodeURIComponent(t.file)).then(function(d){if(d&&d.id)pollPick(d.id,id)}).catch(function(){})}
+function pollPick(pid,dropId){var iv=setInterval(function(){api('/api/pickresult?id='+pid,{quiet:true}).then(function(d){if(!d.done)return;clearInterval(iv);if(d.files&&d.files.length)locateFiles(d.files,dropId)}).catch(function(){clearInterval(iv)})},600)}
+function locateFiles(paths,dropId){var d=$(dropId);d.classList.remove('bad');d.classList.add('has');$('err').textContent='';if(paths.length===1)d.querySelector('.l').innerHTML='<b>'+esc(paths[0].split(/[\\/]/).pop())+'</b><span>Ready</span>';else d.querySelector('.l').innerHTML='<b>'+paths.length+' files ready</b><span>From file picker</span>';d.querySelector('.btn').textContent='Replace';if(dropId==='d1'){fileOk=true;chosenFiles=paths;BATCH=paths.length>1?paths.length:0}else{xOk=true;chosenX=paths}updBtn()}
+function updBtn(){var t=TOOLS[cur],ready=fileOk&&(!t.extra||xOk);$('runBtn').disabled=!ready;$('runBtn').classList.toggle('hide',!ready);$('runBtn').textContent=BATCH?'Run on '+BATCH+' files':'Run tool';$('runHint').textContent=ready?'':(fileOk?'Add the '+t.extra.toLowerCase()+' to continue.':'Add your file to continue.')}
+
+/* ---- per-tool update row ---- */
+function tupd(){var el=$('tupd');if(!el||cur===null)return;var t=TOOLS[cur],v=vOf(t.n),s=TUS[t.n],h='';
+ var btn=function(l,f,p){return '<button class="btn sm'+(p?' pri':'')+'" onclick="'+f+'">'+l+'</button>'};
+ if(!v){el.innerHTML='';return}
+ if(s==='chk')h='<span class="spin"></span>Checking GitHub for '+t.n+'...';
+ else if(s==='upd')h='<span class="spin"></span>Updating '+t.n+'...';
+ else if(PREV[t.n])h='<span class="ok2">&#10003; Updated to v'+v[1]+'</span>'+btn('Undo update','toolUndo(\''+esc(t.n)+'\')');
+ else if(s==='checked'&&v[1]!==v[2])h='<span class="warn2">v'+v[2]+' is available (you have v'+v[1]+')</span>'+btn('Update this tool','toolUpd(\''+esc(t.n)+'\')',1);
+ else if(s==='checked')h='<span class="ok2">&#10003; Up to date</span><span>v'+v[1]+'</span>'+btn('Check again','toolChk(\''+esc(t.n)+'\')');
+ else h='<span>'+t.n+' v'+v[1]+'</span>'+btn('Check for updates','toolChk(\''+esc(t.n)+'\')');
+ el.innerHTML=h}
+function toolChk(n){var t=TOOLS.filter(function(x){return x.n===n})[0];if(!t)return;TUS[n]='chk';tupd();api('/api/run?tool='+encodeURIComponent(t.file)+'&launch=0&check=1').then(function(d){if(d&&d.id)pollToolJob(d.id,n)}).catch(function(){TUS[n]='';tupd()})}
+function pollToolJob(jid,n){var iv=setInterval(function(){api('/api/job?id='+jid,{quiet:true}).then(function(d){if(d.state==='done'){clearInterval(iv);var v=vOf(n);if(v&&d.version)v[1]=d.version;if(d.update){if(d.update.status==='available'){var v2=vOf(n);if(v2){var m=d.update.message.match(/version (\S+)/);if(m)v2[2]=m[1]}}else if(d.update.status==='updated'){var v2=vOf(n);if(v2&&d.version){v2[1]=d.version;v2[2]=d.version}}setGH(d.update.status==='offline'?'off':'ok')}TUS[n]='checked';refresh()}}).catch(function(){clearInterval(iv);TUS[n]='';tupd()})},800)}
+function toolUpd(n){var t=TOOLS.filter(function(x){return x.n===n})[0];if(!t)return;TUS[n]='upd';tupd();api('/api/run?tool='+encodeURIComponent(t.file)+'&launch=0&check=0').then(function(d){if(d&&d.id)pollToolJob(d.id,n)}).catch(function(){TUS[n]='';tupd()})}
+function toolUndo(n){var t=TOOLS.filter(function(x){return x.n===n})[0];if(!t)return;api('/api/undoupdate?file='+encodeURIComponent(t.file)).then(function(d){if(d&&d.ok){delete PREV[n];TUS[n]='';loadState()}}).catch(function(){})}
+function outHint(){var h=$('outHint');if(h)h.innerHTML='Fixed copies go to: <b>'+OUTTXT[OUT]+'</b><button class="lnk" onclick="openSet()">Change</button>'}
+function refresh(){tupd();tiles();if(!anyNew())$('updBtn').textContent='Check for updates';if(!$('updPop').classList.contains('hide'))$('updPop').innerHTML=updHtml()}
+
+/* ---- run tool ---- */
+function runTool(){var t=TOOLS[cur];resolveFiles(function(mainFiles,extraFiles){
+ var body={tool:t.file,files:mainFiles};
+ if(t.file==='AltText_Tool.ps1'&&extraFiles.length){body.files=mainFiles;body.chapter=''}
+ else if(extraFiles.length){body.files=mainFiles.concat(extraFiles)}
+ $('home').classList.add('hide');$('work').classList.remove('hide');stepper(2);
+ $('wt').textContent='Running '+t.n;$('wsub').textContent=BATCH?BATCH+' files':mainFiles.map(function(p){return typeof p==='string'?p.split(/[\\/]/).pop():p}).join(', ');
+ $('stepsUl').innerHTML=t.steps.map(function(s){return '<li><span class="mk"></span>'+s+'</li>'}).join('');
+ $('bar').style.width='2%';$('stopRow').classList.add('hide');setGH('chk');
+ api('/api/runfiles',{body:body}).then(function(d){if(!d||!d.id){toast('Could not start the tool');goHome();return}
+  JOB={id:d.id,tool:t.file,skipped:d.skipped||[],skippedWhy:d.skippedWhy||[]};JP=null;
+  if(d.skipped&&d.skipped.length)toast(d.skipped.length+' damaged file'+(d.skipped.length>1?'s':'')+' skipped');
+  startPoll()}).catch(function(e){toast('Could not start: '+e.message);goHome()})})}
+function resolveFiles(cb){
+ var mainPaths=[],extraPaths=[],mainUp=[],extraUp=[];
+ (Array.isArray(chosenFiles)?chosenFiles:[]).forEach(function(f){if(typeof f==='string')mainPaths.push(f);else mainUp.push(f)});
+ (Array.isArray(chosenX)?chosenX:[]).forEach(function(f){if(typeof f==='string')extraPaths.push(f);else extraUp.push(f)});
+ if(!mainUp.length&&!extraUp.length){cb(mainPaths,extraPaths);return}
+ var items=mainUp.concat(extraUp).map(function(f){return{name:f.name,size:f.size,mtime:f.lastModified}});
+ api('/api/locate',{body:items}).then(function(d){
+  var loc={};if(d&&d.files)d.files.forEach(function(r){if(r.path)loc[r.name]=r.path});
+  var ups=[];mainUp.forEach(function(f){if(loc[f.name])mainPaths.push(loc[f.name]);else ups.push({f:f,target:'main'})});
+  extraUp.forEach(function(f){if(loc[f.name])extraPaths.push(loc[f.name]);else ups.push({f:f,target:'extra'})});
+  if(!ups.length){cb(mainPaths,extraPaths);return}
+  var done=0;ups.forEach(function(u){api('/api/upload?name='+encodeURIComponent(u.f.name),{method:'POST',body:u.f,raw:true}).then(function(r){return r.json()}).then(function(d2){if(d2&&d2.path){if(u.target==='main')mainPaths.push(d2.path);else extraPaths.push(d2.path)}if(++done>=ups.length)cb(mainPaths,extraPaths)}).catch(function(){if(++done>=ups.length)cb(mainPaths,extraPaths)})})
+ }).catch(function(){cb(mainPaths,extraPaths)})}
+
+/* ---- poll job ---- */
+function startPoll(){if(JOB_POLL)clearInterval(JOB_POLL);JOB_POLL=setInterval(function(){api('/api/job?id='+JOB.id,{quiet:true}).then(function(d){if(!d)return;
+ if(d.update){setGH(d.update.status==='offline'?'off':d.update.status==='kept'?'err':'ok')}
+ if(d.state==='updating')stepProgress(d,0);
+ else if(d.state==='running'){stepProgress(d,1);if(d.progress&&d.progress.serving)$('stopRow').classList.remove('hide')}
+ else if(d.state==='done'){clearInterval(JOB_POLL);JOB_POLL=null;JP=d.progress||null;showResults(d)}
+}).catch(function(){})},700)}
+function stepProgress(d,phase){var li=$('stepsUl').children,p=d.progress;if(phase===0){if(li.length)li[0].className='on';$('bar').style.width='5%';return}if(!p)return;
+ var pct=p.total?Math.min(98,Math.round(p.done/p.total*100)):10;$('bar').style.width=pct+'%';if(p.current)$('wsub').textContent=p.current;
+ var t=TOOLS[cur],nSteps=t.steps.length,doneIdx=Math.min(nSteps-1,Math.floor(pct/100*(nSteps-1)));
+ for(var i=0;i<li.length;i++){if(i<doneIdx){li[i].className='done';li[i].firstChild.textContent='✓'}else if(i===doneIdx)li[i].className='on';else li[i].className=''}
+ if(p.serving){for(var i=0;i<li.length-1;i++){li[i].className='done';li[i].firstChild.textContent='✓'}li[li.length-1].className='on';$('bar').style.width='92%'}}
+function stopTool(){if(JOB)api('/api/stop?id='+JOB.id,{quiet:true}).catch(function(){});$('stopRow').classList.add('hide')}
+
+/* ---- show results ---- */
+function showResults(d){var t=TOOLS[cur],p=d.progress||{};$('work').classList.add('hide');$('res').classList.remove('hide');stepper(3);$('bar').style.width='100%';
+ var saved=p.saved||0,failed=(p.failed||[]).length,total=p.total||saved,flagged=p.flagged||0;
+ var isBatch=(total>1),isSD=(t.n==='Skill Drill Tool');
+ if(isSD){$('winTitle').textContent='Heading 1 and Title saved';$('openReport').style.display='none'}
+ else if(p.integrityFailed){$('winTitle').textContent='Integrity check could not finish';$('winIcon').innerHTML='!';$('winIcon').style.color='var(--wa)';$('winBar').style.background='var(--wabg)';$('winBar').style.borderColor='var(--wa)'}
+ else{$('winTitle').textContent=flagged?flagged+' text change'+(flagged>1?'s':'')+' flagged':'Integrity check passed';$('openReport').style.display='';$('winIcon').innerHTML='✓';$('winIcon').style.color='var(--ok)';$('winBar').style.background='var(--okbg)';$('winBar').style.borderColor='var(--ok)'}
+ $('outNote').textContent=saved+' file'+(saved!==1?'s':'')+' saved in '+OUTTXT[OUT]+'.';
+ if(isBatch){$('n1l').textContent='Saved';$('n2l').textContent='Not saved';animN('n1',saved);animN('n2',failed);animN('n3',total);$('n3l').textContent='Files given';animN('n4',flagged)}
+ else{var fx=(p.results||[]).filter(function(r){return r.status&&r.status.match(/fixed|set|added|moved/i)}).length;var rv=(p.results||[]).filter(function(r){return r.status&&r.status.match(/review|needs|check/i)}).length;$('n1l').textContent='Fixed';$('n2l').textContent='Needs review';animN('n1',fx);animN('n2',rv);animN('n3',p.total||0);$('n3l').textContent=t.unit;animN('n4',flagged)}
+ if(isBatch){$('btabs').classList.remove('hide');BVIEW=0;bView(0);$('retryBtn').classList.toggle('hide',!failed)}
+ else{$('btabs').classList.add('hide');$('retryBtn').classList.add('hide');var results=p.results||[];$('rows').innerHTML=results.map(function(r,i){var chip=r.status.match(/fixed|set|added|moved/i)?'f':'r';return '<div class="row" style="animation-delay:'+(250+i*100)+'ms"><b>'+esc(r.slide)+'</b><span>'+esc(r.issue+(r.why?' — '+r.why:''))+'</span><span class="chipx '+chip+'">'+(chip==='f'?'Fixed':'Needs review')+'</span></div>'}).join('')||'<div class="row"><span style="grid-column:1/-1;color:var(--fg3)">No detailed results for this run.</span></div>'}
+ var ck=(t.k==='word'||isSD)?t.after.map(function(x){return[x,0]}):PPT_CL.map(function(c){return[c[0],0,c[1]]});window.CK=ck;$('ck').classList.remove('open');$('ckTab').setAttribute('aria-expanded','false');drawCK();loadState()}
+function bView(v){BVIEW=v;$('tbF').className=v?'':'on';$('tbA').className=v?'on':'';bRows()}
+function bRows(){var p=JP||{},fl=p.failed||[],saved=p.saved||0,total=p.total||0;$('tbF').textContent='Needs attention ('+fl.length+')';$('tbA').textContent='All files ('+total+')';
+ if(!BVIEW){$('rows').innerHTML=fl.length?fl.map(function(r,i){return '<div class="row fail" style="animation-delay:'+(i*70)+'ms"><b title="'+esc(r.name)+'">'+esc(r.name)+'</b><span>'+esc(r.why)+'</span><span class="chipx r">Not saved</span></div>'}).join(''):'<div class="row fail"><b>All '+total+' files saved.</b><span>Nothing needs attention.</span><span class="chipx f">Done</span></div>'}
+ else{$('rows').innerHTML='<div class="row fail"><b>'+saved+' files saved</b><span></span><span class="chipx f">Saved</span></div>'+fl.map(function(r){return '<div class="row fail"><b>'+esc(r.name)+'</b><span>'+esc(r.why)+'</span><span class="chipx r">Not saved</span></div>'}).join('')}}
+function retryFailed(){var fl=(JP||{}).failed||[];if(!fl.length)return;chosenFiles=fl.map(function(f){return f.name});BATCH=fl.length;runTool()}
+function animN(id,to){var el=$(id);if(!el)return;var v=0;if(!to){el.textContent='0';return}var s=setInterval(function(){v+=Math.max(1,Math.ceil(to/16));if(v>=to){v=to;clearInterval(s)}el.textContent=v},40)}
+
+/* ---- checklist ---- */
+function drawCK(){if(!window.CK)return;var ck=window.CK;var n=ck.filter(function(c){return c[1]}).length;$('ring').style.setProperty('--p',n/ck.length*100);$('ring').dataset.t=n+'/'+ck.length;$('ckFoot').textContent=n+' of '+ck.length+' complete';$('cki').innerHTML=ck.map(function(c,i){return '<label class="'+(c[1]?'d':'')+'"><input type="checkbox" '+(c[1]?'checked':'')+' onchange="window.CK['+i+'][1]=this.checked?1:0;drawCK()"><span>'+(c[2]?'<b>'+(i+1)+'. '+c[0]+'</b><small>'+c[2]+'</small>':c[0])+'</span></label>'}).join('')}
+function resetCK(){if(window.CK)window.CK.forEach(function(c){c[1]=0});drawCK()}
+function toggleCK(){var o=$('ck').classList.toggle('open');$('ckTab').setAttribute('aria-expanded',o)}
+
+/* ---- navigation ---- */
+function backToPanel(){$('res').classList.add('hide');$('home').classList.remove('hide');choose(cur)}
+function goHome(){$('res').classList.add('hide');$('work').classList.add('hide');$('home').classList.remove('hide');cur=null;$('panel').classList.add('hide');tiles();stepper(1)}
+
+/* ---- GitHub pill ---- */
+var GH_MAP={ok:['✓','Connected to GitHub','Checked just now',''],off:['!','Not connected','Using the version on this PC','off'],err:['×','GitHub file has errors','Using your copy','err'],chk:['…','Checking GitHub','Please wait','chk']};
+function setGH(k){GH_STATE=k;var g=GH_MAP[k]||GH_MAP.chk;$('gh').className='gh '+g[3];$('ghI').textContent=g[0];$('ghT').innerHTML=g[1]+'<small>'+g[2]+'</small>'}
+
+/* ---- global update popup ---- */
+function updHtml(){var n=VER.filter(function(v){return v[1]!==v[2]}).length,pk=Object.keys(PREV).length;
+ if(window._updState==='checking')return '<h4>Checking for updates</h4><p class="s"><span class="spin"></span>Contacting GitHub...</p>';
+ if(window._updState==='updating')return '<h4>Updating</h4><p class="s"><span class="spin"></span>Downloading and installing...</p>';
+ var rows=VER.map(function(v){var o=v[1]===v[2];return '<div class="urow"><b>'+v[0]+'</b><em>'+(o?'v'+v[1]:'v'+v[1]+' → v'+v[2])+'</em><span class="'+(o?'ok':'new')+'">'+(o?'Up to date':'Update available')+'</span></div>'+(o?'':'<div class="ufiles">Will replace: '+esc(v[3])+'</div>')}).join('');
+ var undo=pk?'<div class="undo"><span>Updated just now. The previous version is kept.</span><button class="btn sm" onclick="undoAll()">Undo update</button></div>':'';
+ return '<h4>'+(n?n+' update'+(n>1?'s':'')+' available':'You are up to date')+'</h4><p class="s">'+(n?'Only the files listed below change. The old version is kept, so you can undo.':'All tools are on the latest version.')+'</p>'+rows+undo+'<div style="display:flex;gap:8px;margin-top:12px;justify-content:flex-end"><button class="btn" onclick="closeUpd()">Close</button>'+(n?'<button class="btn pri" onclick="doUpd()">Update now</button>':'<button class="btn" onclick="checkUpd(true)">Check again</button>')+'</div>'}
+function closeUpd(){$('updPop').classList.add('hide');$('updBtn').setAttribute('aria-expanded','false')}
+function checkUpd(force){var p=$('updPop');if(!force&&!p.classList.contains('hide')){closeUpd();return}p.classList.remove('hide');$('updBtn').setAttribute('aria-expanded','true');window._updState='checking';p.innerHTML=updHtml();setGH('chk');api('/api/updateall?mode=check',{quiet:true}).then(function(){pollUpdateAll()}).catch(function(){window._updState='';p.innerHTML=updHtml()})}
+function pollUpdateAll(){var iv=setInterval(function(){api('/api/updateallstatus',{quiet:true}).then(function(d){if(!d.done)return;clearInterval(iv);d.tools.forEach(function(t){var v=vOf(t.name);if(!v)return;if(t.status==='available'){var m=t.message.match(/version (\S+)/);if(m)v[2]=m[1]}else if(t.status==='updated'){v[1]=v[2]}else if(t.status==='latest')v[2]=v[1]});if(d.tools.some(function(t){return t.status==='offline'}))setGH('off');else setGH('ok');window._updState='';$('updPop').innerHTML=updHtml();refresh();api('/api/hub',{quiet:true}).then(function(h){if(h&&h.restart&&h.canRestart&&confirm('S4C Tools has been updated. Restart now to use the new version?'))api('/api/restart',{quiet:true})}).catch(function(){})}).catch(function(){clearInterval(iv);window._updState='';$('updPop').innerHTML=updHtml()})},1000)}
+function doUpd(){window._updState='updating';$('updPop').innerHTML=updHtml();api('/api/updateall',{quiet:true}).then(function(){pollUpdateAll()}).catch(function(){window._updState='';$('updPop').innerHTML=updHtml()})}
+function undoAll(){var tasks=Object.keys(PREV);if(!tasks.length)return;var done=0;tasks.forEach(function(n){var t=TOOLS.filter(function(x){return x.n===n})[0];if(!t){done++;return}api('/api/undoupdate?file='+encodeURIComponent(t.file),{quiet:true}).then(function(){delete PREV[n];if(++done>=tasks.length)loadState()}).catch(function(){if(++done>=tasks.length)loadState()})})}
+document.addEventListener('click',function(e){var inside=e.composedPath().some(function(el){return el.classList&&el.classList.contains('upd')});if(!inside)closeUpd()});
+document.addEventListener('click',function(e){var inside=e.composedPath().some(function(el){return el.id==='setPop'||el.id==='setBtn'});if(!inside){$('setPop').classList.add('hide');$('setBtn').setAttribute('aria-expanded','false')}});
+document.addEventListener('keydown',function(e){if(e.key==='Escape'){closeUpd();$('setPop').classList.add('hide');$('setBtn').setAttribute('aria-expanded','false')}});
+
+/* ---- settings popup ---- */
+function openSet(){var p=$('setPop');if(!p.classList.contains('hide')){p.classList.add('hide');$('setBtn').setAttribute('aria-expanded','false');return}closeUpd();
+ var o=function(k,l,d){return '<label class="radio"><input type="radio" name="out" '+(OUT===k?'checked':'')+' onchange="OUT=\''+k+'\';savePref(\'s4c-outmode\',\''+k+'\');outHint()"><span><b>'+l+'</b><small>'+d+'</small></span></label>'};
+ var undoHtml=UNDO_FILES.map(function(f){var t=toolByFile(f);return '<div class="urow"><b>'+(t?t.n:f)+'</b><button class="btn sm" onclick="undoFile(\''+esc(f)+'\')">Put the previous version back</button></div>'}).join('')||'<div class="urow"><em>No update to undo right now.</em></div>';
+ p.innerHTML='<h4>Saving and updates</h4><p class="s">Where the Skill Drill Tool saves the fixed copy. Your originals are never changed.</p>'+o('folder','A “Remediated” folder next to the original','Same file name, for example Remediated\\Chapter 1.docx. Recommended.')+o('name','Next to the original, with Remediated in the name','For example Chapter 1 Remediated.docx.')+'<p class="s" style="margin-top:8px">The other tools keep their own file names (Remediated, Links, Fixed).</p><h4 style="margin-top:12px">Undo an update</h4>'+undoHtml+'<div style="display:flex;justify-content:flex-end;margin-top:10px"><button class="btn pri" onclick="openSet()">Done</button></div>';
+ p.classList.remove('hide');$('setBtn').setAttribute('aria-expanded','true')}
+function undoFile(f){api('/api/undoupdate?file='+encodeURIComponent(f)).then(function(d){if(d&&d.ok){toast('Previous version restored');if(d.hub)location.reload();loadState()}}).catch(function(){})}
+
+/* ---- open report/folder ---- */
+function openReport(){if(JP&&JP.integrityReport)api('/api/openfile?path='+encodeURIComponent(JP.integrityReport),{quiet:true})}
+function openFolder(){if(JP&&JP.integrityReport)api('/api/openfolder?path='+encodeURIComponent(JP.integrityReport.replace(/[^\\/]+$/,'')),{quiet:true})}
+
+/* ---- work log ---- */
+function titleKey(name){return(name.replace(/\.[^.]+$/,'').replace(SUF,'')).split('_')[0]}
+function titleOf(name){var k=titleKey(name);return TITLES[k]||''}
+function drawLog(){var rows=LOG,f=rows.length,sl=0,pg=0,fx=0;
+ rows.forEach(function(r){var c=parseInt(r.count)||0,u=r.unit||'';if(u.match(/slide/i))sl+=c;else pg+=c;fx+=c});
+ $('wf').textContent=f;$('ws').textContent=sl;$('wp').textContent=pg;$('wx').textContent=fx;
+ $('wlog').innerHTML='<div class="wrow h"><span>Time</span><span>File</span><span>Tool</span><span>Worked</span><span></span></div>'+(rows.length?rows.map(function(r,i){
+  var fn=r.out||r.file||'',tit=titleOf(fn),k=titleKey(fn);
+  var same=rows.filter(function(q){return titleKey(q.out||q.file||'')===k}).length;
+  var countU=(parseInt(r.count)||0)+' '+(r.unit||'');
+  var checkHtml='';if(r.check){var ck=r.check;if(ck.verdict==='pass')checkHtml='<span class="chipx f" style="font-size:11px">Integrity OK</span>';else if(ck.verdict==='flagged')checkHtml='<span class="chipx r" style="font-size:11px">'+ck.flagged+' flagged</span>';else if(ck.verdict)checkHtml='<span class="chipx r" style="font-size:11px">'+esc(ck.verdict)+'</span>'}
+  return '<div class="wrow"><span>'+esc(r.time)+'</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+(tit?'<small class="tt" onclick="editTitle('+i+')" title="Click to edit">'+esc(tit)+'</small>':'')+'<button class="fn" onclick="editTitle('+i+')" title="Click to add or edit the title">'+esc(fn)+'</button> '+checkHtml+'</span><span>'+esc(r.tool)+'</span><span><b>'+countU+'</b></span><button onclick="removeRow('+i+')" title="Remove from today\'s work">Remove</button></div>'+(EDIT===i?'<div class="ted"><label for="ttl">Title for file number '+esc(k)+'</label><div><input id="ttl" type="text" value="'+esc(tit)+'" placeholder="Type the title name" onkeydown="if(event.key===\'Enter\')saveTitle('+i+');if(event.key===\'Escape\')editTitle('+i+')"><button class="btn pri" onclick="saveTitle('+i+')">Apply</button><button class="btn" onclick="editTitle('+i+')">Cancel</button></div><small>Applies to all '+same+' file'+(same>1?'s':'')+' with the number '+k+' in today\'s work.</small></div>':'')
+ }).join(''):'<div class="wrow"><span style="grid-column:1/-1;color:var(--fg3)">Nothing yet'+(DAY!==TODAY?' on this day':'')+'.</span></div>')}
+function editTitle(i){EDIT=EDIT===i?-1:i;drawLog();var x=$('ttl');if(x)x.focus()}
+function saveTitle(i){var v=($('ttl').value||'').trim(),fn=LOG[i].out||LOG[i].file||'',k=titleKey(fn);if(v){v=v.replace(/(^|\s)(\S)/g,function(m,a,b){return a+b.toUpperCase()});TITLES[k]=v}else delete TITLES[k];try{localStorage.setItem('titles',JSON.stringify(TITLES))}catch(e){}EDIT=-1;drawLog()}
+function removeRow(i){var r=LOG[i],fn=r.out||r.file||'',k=titleKey(fn).toLowerCase()+((fn.match(/\.[^.]+$/)||[''])[0]).toLowerCase();REMOVED={day:DAY,key:k,rows:LOG.filter(function(q){return(titleKey(q.out||q.file||'').toLowerCase()+((q.out||q.file||'').match(/\.[^.]+$/)||[''])[0].toLowerCase())===k})};api('/api/delete?day='+encodeURIComponent(DAY)+'&key='+encodeURIComponent(k),{quiet:true}).then(function(){loadWorkLog()}).catch(function(){});$('undoBar').classList.remove('hide');$('undoText').textContent='Removed '+REMOVED.rows.length+' row'+(REMOVED.rows.length>1?'s':'')+' for '+fn+'.'}
+function undoRemove(){api('/api/undelete',{quiet:true}).then(function(){REMOVED=null;$('undoBar').classList.add('hide');loadWorkLog()}).catch(function(){})}
+
+/* ---- day picker ---- */
+function pickDay(){DAY=$('dayPick').value;loadWorkLog()}
+function downloadReport(){window.open('/api/report?day='+encodeURIComponent(DAY)+'&titles='+encodeURIComponent(JSON.stringify(TITLES))+'&t='+TOKEN)}
+
+/* ---- team message ---- */
+function showMessage(msg){if(!msg||!msg.text){$('msgArea').innerHTML='';return}var dismissed=[];try{dismissed=JSON.parse(localStorage.getItem('s4c-dismissed')||'[]')}catch(e){}if(dismissed.indexOf(msg.id)>=0){$('msgArea').innerHTML='';return}$('msgArea').innerHTML='<div class="msgbar '+esc(msg.style)+'"><span>'+esc(msg.text)+'</span><button onclick="dismissMsg(\''+esc(msg.id)+'\')">&times;</button></div>'}
+function dismissMsg(id){var d=[];try{d=JSON.parse(localStorage.getItem('s4c-dismissed')||'[]')}catch(e){}d.push(id);savePref('s4c-dismissed',JSON.stringify(d));$('msgArea').innerHTML=''}
+
+/* ---- load state ---- */
+function loadState(){api('/api/state'+(DAY&&DAY!==TODAY?'?day='+encodeURIComponent(DAY):''),{quiet:true}).then(function(d){showOffline(false);TODAY=d.today;if(!DAY)DAY=TODAY;
+ VER=[];HIDDEN=d.hidden||[];UNDO_FILES=d.undo||[];
+ (d.tools||[]).forEach(function(t){var meta=toolByFile(t.file);if(meta)VER.push([meta.n,t.version||'?',t.version||'?',t.file,''])});
+ LOG=d.rows||[];try{TITLES=JSON.parse(localStorage.getItem('titles')||'{}')}catch(e){TITLES={}}
+ showMessage(d.message);if(cur===null){tiles();stepper(1)}drawLog();
+ api('/api/days',{quiet:true}).then(function(dd){DAYS=(dd&&dd.days)||[];if(DAYS.length>1){$('dayRow').style.display='flex';var opts=DAYS.map(function(dy){return '<option value="'+dy.day+'"'+(dy.day===DAY?' selected':'')+'>'+dy.day+' ('+dy.files+' files)</option>'});if(!DAYS.some(function(dy){return dy.day===TODAY}))opts.unshift('<option value="'+TODAY+'"'+(TODAY===DAY?' selected':'')+'>'+TODAY+' (today)</option>');$('dayPick').innerHTML=opts.join('')}}).catch(function(){})
+}).catch(function(){showOffline(true)})}
+function loadWorkLog(){api('/api/state'+(DAY&&DAY!==TODAY?'?day='+encodeURIComponent(DAY):''),{quiet:true}).then(function(d){LOG=d.rows||[];drawLog()}).catch(function(){})}
+
+/* ---- init ---- */
+(function(){loadPrefs();loadState();setInterval(function(){api('/api/hub',{quiet:true}).then(function(d){if(d&&d.version&&d.version!==PAGE_VER){$('verPill').textContent='Updated Hub v'+d.version;if(d.restart&&d.canRestart){toast('A new version is ready. Restarting...');setTimeout(function(){api('/api/restart',{quiet:true}).then(function(){setTimeout(function(){location.reload()},2000)})},1500)}}}).catch(function(){})},30000)})();
+</script></body></html>
