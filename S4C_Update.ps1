@@ -1,5 +1,5 @@
 # S4C UPDATE SCRIPT - checks the 'updated-hub' branch on GitHub for ONE tool and replaces the local copy
-# S4C-FILE-VERSION: 5.0
+# S4C-FILE-VERSION: 5.2
 # The copy here always matches the 'updated-hub' branch: when the GitHub file is different (newer, same number or older), it replaces the copy here.
 # Used by "S4C Tools.cmd" for the tool you pick. Never stops the tool from running.
 param([string]$Tool, [switch]$CheckOnly)
@@ -62,10 +62,48 @@ function Get-GitHubText {
     return $null
 }
 
+
+# --- fast check: GitHub itself lists the fingerprint (git blob hash) of every file on the branch in ONE small request.
+# A file on this PC that has the same fingerprint is not downloaded. Nothing has to be generated or pushed besides the files.
+# If the list cannot be read (offline, GitHub limit), the files are downloaded and compared exactly as before.
+function Get-BlobShas([string]$path) {
+    try {
+        $b = [IO.File]::ReadAllBytes($path); $l1 = [Text.Encoding]::GetEncoding(28591); $s = $l1.GetString($b)
+        $lf = $s -replace "`r`n", "`n"; $crlf = $lf -replace "`n", "`r`n"; $sha = [Security.Cryptography.SHA1]::Create(); $o = @()
+        foreach ($v in @($s, $lf, $crlf)) { $vb = $l1.GetBytes($v); $hd = [Text.Encoding]::ASCII.GetBytes('blob ' + $vb.Length + [char]0); $o += (($sha.ComputeHash([byte[]]($hd + $vb)) | ForEach-Object { $_.ToString('x2') }) -join '') }
+        return $o
+    } catch { return @() }
+}
+function ConvertTo-TreeMap([string]$json) {
+    try { $o = $json.TrimStart([char]0xFEFF) | ConvertFrom-Json; if (-not $o.tree) { return $null }; $m = @{}; foreach ($e in @($o.tree)) { if ($e.type -eq 'blob') { $m[[string]$e.path] = ([string]$e.sha).ToLowerInvariant() } }; if ($m.Count) { return $m } else { return $null } } catch { return $null }
+}
+function Get-Manifest {
+    $mf = $env:S4C_MANIFEST_FILE
+    if ($mf) { if (Test-Path -LiteralPath $mf) { return (ConvertTo-TreeMap ([IO.File]::ReadAllText($mf))) } else { return $null } }
+    $u = $env:S4C_TREE_URL; if (-not $u -and -not $env:S4C_BASE) { $u = 'https://api.github.com/repos/rsashwin225/Fix-Hyperlink/git/trees/updated-hub' }
+    if (-not $u) { return $null }
+    try { $r = Invoke-WebRequest -Uri $u -UseBasicParsing -TimeoutSec 8 -Headers @{ 'User-Agent' = 'S4C-Tools'; 'Accept' = 'application/vnd.github+json' }; return (ConvertTo-TreeMap ([string]$r.Content)) } catch { return $null }
+}
+function Test-Same($map, [string]$name, [string]$path) {
+    if (-not $map -or -not (Test-Path -LiteralPath $path)) { return $false }
+    $g = $map[$name]; if (-not $g) { return $false }
+    return (@(Get-BlobShas $path) -contains $g)
+}
+
 Write-Host ($Name + ' - checking GitHub for updates (can take up to a minute)...') -ForegroundColor Cyan
 $local = Join-Path $PSScriptRoot $File
 $old = if (Test-Path -LiteralPath $local) { [IO.File]::ReadAllText($local) } else { '' }
 $oldVer = Get-Ver $old
+# fast check: the fingerprint list says this file is unchanged on GitHub, so there is nothing to download
+if ($old) {
+    try { $px0 = [Net.WebRequest]::GetSystemWebProxy(); $px0.Credentials = [Net.CredentialCache]::DefaultCredentials; [Net.WebRequest]::DefaultWebProxy = $px0 } catch {}
+    $man = Get-Manifest
+    if (Test-Same $man $File $local) {
+        Write-Host ('  Connected to GitHub. You already have the latest version (' + $oldVer + ').') -ForegroundColor Green
+        Set-Result 'latest' ('Newest version (' + $oldVer + ')') ''
+        Write-Host ''; exit 0
+    }
+}
 $new = Get-GitHubText
 if ($null -eq $new) {
     Write-Host ('  Could not reach GitHub - using the copy already here (version ' + $oldVer + ').') -ForegroundColor Yellow

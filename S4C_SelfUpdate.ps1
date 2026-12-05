@@ -1,5 +1,5 @@
 # S4C SELFUPDATE SCRIPT - keeps the S4C Tools page files up to date from the 'updated-hub' branch on GitHub.
-# S4C-FILE-VERSION: 5.1
+# S4C-FILE-VERSION: 5.3
 # Started in the background by S4C_Hub.ps1. A file is replaced whenever the copy on GitHub is different from the copy on this PC
 # (no version number needed) and the downloaded file is complete. The tool scripts are not touched here (each tool is checked when it is run).
 param([switch]$CheckOnly)
@@ -25,6 +25,33 @@ $files = @(
 function V([string]$t, [string]$rx) { $m = [regex]::Match($t, $rx); if ($m.Success) { try { return [version]$m.Groups[1].Value } catch {} }; return $null }
 try { $px = [Net.WebRequest]::GetSystemWebProxy(); $px.Credentials = [Net.CredentialCache]::DefaultCredentials; [Net.WebRequest]::DefaultWebProxy = $px } catch {}
 $updated = @(); $reached = $false; $why = ''
+# --- fast check: GitHub itself lists the fingerprint (git blob hash) of every file on the branch in ONE small request.
+# A file on this PC that has the same fingerprint is not downloaded. Nothing has to be generated or pushed besides the files.
+# If the list cannot be read (offline, GitHub limit), the files are downloaded and compared exactly as before.
+function Get-BlobShas([string]$path) {
+    try {
+        $b = [IO.File]::ReadAllBytes($path); $l1 = [Text.Encoding]::GetEncoding(28591); $s = $l1.GetString($b)
+        $lf = $s -replace "`r`n", "`n"; $crlf = $lf -replace "`n", "`r`n"; $sha = [Security.Cryptography.SHA1]::Create(); $o = @()
+        foreach ($v in @($s, $lf, $crlf)) { $vb = $l1.GetBytes($v); $hd = [Text.Encoding]::ASCII.GetBytes('blob ' + $vb.Length + [char]0); $o += (($sha.ComputeHash([byte[]]($hd + $vb)) | ForEach-Object { $_.ToString('x2') }) -join '') }
+        return $o
+    } catch { return @() }
+}
+function ConvertTo-TreeMap([string]$json) {
+    try { $o = $json.TrimStart([char]0xFEFF) | ConvertFrom-Json; if (-not $o.tree) { return $null }; $m = @{}; foreach ($e in @($o.tree)) { if ($e.type -eq 'blob') { $m[[string]$e.path] = ([string]$e.sha).ToLowerInvariant() } }; if ($m.Count) { return $m } else { return $null } } catch { return $null }
+}
+function Get-Manifest {
+    $mf = $env:S4C_MANIFEST_FILE
+    if ($mf) { if (Test-Path -LiteralPath $mf) { return (ConvertTo-TreeMap ([IO.File]::ReadAllText($mf))) } else { return $null } }
+    $u = $env:S4C_TREE_URL; if (-not $u -and -not $env:S4C_BASE) { $u = 'https://api.github.com/repos/rsashwin225/Fix-Hyperlink/git/trees/updated-hub' }
+    if (-not $u) { return $null }
+    try { $r = Invoke-WebRequest -Uri $u -UseBasicParsing -TimeoutSec 8 -Headers @{ 'User-Agent' = 'S4C-Tools'; 'Accept' = 'application/vnd.github+json' }; return (ConvertTo-TreeMap ([string]$r.Content)) } catch { return $null }
+}
+function Test-Same($map, [string]$name, [string]$path) {
+    if (-not $map -or -not (Test-Path -LiteralPath $path)) { return $false }
+    $g = $map[$name]; if (-not $g) { return $false }
+    return (@(Get-BlobShas $path) -contains $g)
+}
+$man = Get-Manifest; if ($man) { $reached = $true }
 # download one file: two GitHub addresses x two download methods (the same ways the tool updater uses), fresh copy each time
 function Get-GhText([string]$name) {
     for ($round = 1; $round -le 2; $round++) {
@@ -48,6 +75,7 @@ function Get-GhText([string]$name) {
 foreach ($f in $files) {
     $local = Join-Path $PSScriptRoot $f.F
     $old = if (Test-Path -LiteralPath $local) { [IO.File]::ReadAllText($local) } else { '' }
+    if ($man -and $old) { if (Test-Same $man $f.F $local) { if ($f.F -eq 'S4C_Hub.ps1') { Remove-Item -LiteralPath ($local + '.new') -Force -ErrorAction SilentlyContinue }; continue } }
     $new = Get-GhText $f.F
     if (-not $new) { if (-not $reached -and $f.F -eq 'S4C_Hub.html') { break }; continue }
     $new = $new.TrimStart([char]0xFEFF)
@@ -71,7 +99,7 @@ foreach ($f in $files) {
 # the team settings file (which tools are hidden): a plain data file, replaced only when GitHub has a valid, different one
 try {
     $cl = Join-Path $PSScriptRoot 'S4C_Config.json'; $cnew = $null
-    if ($reached) { $cnew = Get-GhText 'S4C_Config.json' }
+    if ($reached -and -not (Test-Same $man 'S4C_Config.json' $cl)) { $cnew = Get-GhText 'S4C_Config.json' }
     if ($cnew) {
         $cnew = $cnew.TrimStart([char]0xFEFF)
         $o = $cnew | ConvertFrom-Json
