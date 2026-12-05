@@ -1,5 +1,5 @@
 # S4C INTEGRITY SCRIPT - compares the text of a file before and after a tool ran and writes an Excel report next to the fixed file.
-# S4C-FILE-VERSION: 5.0
+# S4C-FILE-VERSION: 5.1
 # Nothing in the original or the fixed file is changed here: both are only read.
 # Every paragraph is compared exactly (spaces and punctuation included). A change a tool is allowed to make (for example the slide counter,
 # a typed list label that became a real list, hyperlink text) is marked "Expected". Anything else is marked FLAG for a person to check.
@@ -179,8 +179,9 @@ function IG-Classify([string]$tool, $r, $a, [string]$loc) {
     $del = [string]$segs[0]; $ins = [string]$segs[1]; $pos = [int]$segs[2]
     $seg = IG-Describe $r.Text $a.Text $del $ins $pos
     if ($tool -eq 'SLID Macro') {
-        $rx = '\s?\(\d{1,2} of \d{1,2}\)$'
-        if (([regex]::Replace($r.Text, $rx, '')) -ceq ([regex]::Replace($a.Text, $rx, ''))) { return (IG-Row 'Expected' 'Slide counter' $loc $seg $r.Text $a.Text 'SLID adds or updates the (n of m) counter on repeated titles.') }
+        $rx = '\s*\(\d{1,2} of \d{1,2}\)$'
+        # a space left at the end of the original title is ignored here (the counter is added after it, so it is not a wording change)
+        if (([regex]::Replace($r.Text, $rx, '').TrimEnd()) -ceq ([regex]::Replace($a.Text, $rx, '').TrimEnd())) { return (IG-Row 'Expected' 'Slide counter' $loc $seg $r.Text $a.Text 'SLID adds or updates the (n of m) counter on repeated titles.') }
     }
     $noLab = [regex]::Replace($r.Text, $script:IG_LabelStart, '')
     if ($tool -eq 'Word Fixer' -and $noLab.Length -lt $r.Text.Length -and ($noLab -ceq $a.Text -or $noLab -ceq $a.Text.TrimStart())) {

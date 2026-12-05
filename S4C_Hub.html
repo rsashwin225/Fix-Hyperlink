@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>S4C Tools</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="s4c-hub-version" content="2.9">
+<meta name="s4c-hub-version" content="3.0">
 <style>
 :root{--sans:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
 --bg:#f4f6fb;--bg2:#ffffff;--card:#ffffff;--card2:#eef1f8;--line:#dfe4ee;--fg:#152033;--fg2:#44506a;--fg3:#77839b;
@@ -180,6 +180,24 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 .toast.show{transform:translateX(-50%) translateY(0);opacity:1}
 .dayrow{display:flex;gap:8px;align-items:center;margin-bottom:12px}
 .dayrow select{border:1.5px solid var(--line);background:var(--card);color:var(--fg);border-radius:10px;padding:6px 10px;font:inherit;font-size:13px}
+.rv-back{position:fixed;inset:0;background:rgba(15,23,42,.45);display:none;align-items:center;justify-content:center;z-index:80;padding:24px}
+.rv-back.open{display:flex}
+.rv{background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:16px;box-shadow:0 20px 60px rgba(0,0,0,.28);width:min(1100px,100%);max-height:calc(100vh - 48px);display:flex;flex-direction:column;overflow:hidden}
+.rv-h{display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line)}
+.rv-h h3{margin:0;font-size:17px}.rv-h small{color:var(--fg2);font-size:12.5px}
+.rv-h .sp{flex:1}
+.rv-tabs{display:flex;gap:6px;padding:10px 18px 0;flex-wrap:wrap}
+.rv-tabs button{border:1px solid var(--line);background:var(--card);color:var(--fg2);border-radius:999px;padding:5px 12px;font:inherit;font-size:12.5px;cursor:pointer}
+.rv-tabs button.on{background:var(--a);color:#fff;border-color:var(--a)}
+.rv-tools{display:flex;gap:10px;align-items:center;padding:10px 18px;color:var(--fg2);font-size:13px}
+.rv-tools label{display:flex;gap:6px;align-items:center;cursor:pointer}
+.rv-body{overflow:auto;padding:0 18px 16px}
+.rv table{border-collapse:collapse;width:100%;font-size:13px}
+.rv th{position:sticky;top:0;background:var(--card);text-align:left;padding:8px 10px;border-bottom:2px solid var(--line);font-size:12px;color:var(--fg2);white-space:nowrap}
+.rv td{padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top;line-height:1.4}
+.rv td.c-n{white-space:nowrap;font-weight:700}
+.rv .chipx{white-space:nowrap}
+.rv-f{display:flex;justify-content:flex-end;gap:8px;padding:12px 18px;border-top:1px solid var(--line)}
 </style></head>
 <body>
 <div class="wrap">
@@ -239,7 +257,7 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 /* ========== S4C Hub v2.0 — wired to real backend ========== */
 var TOKEN='__S4C_TOKEN__';
 var $=function(i){return document.getElementById(i)};
-var PAGE_VER='2.9';
+var PAGE_VER='3.0';
 
 /* ---- tool metadata ---- */
 var TOOLS=[
@@ -364,20 +382,21 @@ function qeParse(t){var o=[],seen={};String(t||'').replace(/tables?|pages?|slide
 function qeValid(r){return qeKind()==='word'?!!r.cond:(qeParse(r.slides).length>0&&!!r.cond)}
 function qeUseSheet(){return xOk&&qeKind()==='ppt'}
 function qeLines(){return QE.rows.filter(qeValid).map(function(r){return{slides:(qeKind()==='word'&&!qeTbl(r.cond))?'':r.slides,cond:r.cond,note:r.note}})}
-function qeRender(){var b=$('qeBox');if(!b)return;if(!isIF()||!fileOk){b.classList.add('hide');return}b.classList.remove('hide');
+function qeRender(){var b=$('qeBox');if(!b)return;var ae=document.activeElement,fi=-1,ss=0,se=0;if(ae&&b.contains(ae)){fi=[].indexOf.call(b.querySelectorAll('input,select,button'),ae);try{ss=ae.selectionStart;se=ae.selectionEnd}catch(e){}}qeRender2(b);if(fi>=0){var el=b.querySelectorAll('input,select,button')[fi];if(el){el.focus();try{if(ss!=null)el.setSelectionRange(ss,se)}catch(e){}}}}
+function qeRender2(b){if(!isIF()||!fileOk){b.classList.add('hide');return}b.classList.remove('hide');
  var k=qeKind(),L=qeList();QE.rows.forEach(function(r){if(!L.some(function(o){return o[0]===r.cond}))r.cond=L[0][0]});
  if(qeUseSheet()){b.innerHTML='<h4>Issues</h4><p class="note">The issues are read from the issue report you added. <button class="lnk" onclick="qeDropSheet()">Type the issues instead</button></p>';return}
  var lh=k==='word'?'Table(s) (optional)':'Slide(s)';
  b.innerHTML='<h4>'+(k==='word'?'Which issues did the tester report?':'Which slides have which issue?')+'</h4><p class="s">'+(k==='word'?'Choose each issue the tester reported. For header-row issues, give the table numbers (for example Table 2, Table 4) or leave it empty for all tables.'+(xOk?' The issue report is not used for Word files.':''):'Type the slide numbers, for example 12, 15-18, and choose the issue the tester reported. Add a line for each issue. Or add the issue report (.xlsx) above instead.')+'</p>'+
   '<div class="ql h"><span>'+lh+'</span><span>Issue</span><span>Note (optional)</span><span></span></div>'+
   QE.rows.map(function(r,i){var dis=k==='word'&&!qeTbl(r.cond),ph=k==='word'?(dis?'Whole document':'Table 2, Table 4'):'12, 15-18';
-   return '<div class="ql"><input type="text" aria-label="'+lh+'" value="'+esc(dis?'':r.slides)+'" placeholder="'+ph+'"'+(dis?' disabled':'')+' oninput="QE.rows['+i+'].slides=this.value;updBtn()"><select aria-label="Issue" onchange="QE.rows['+i+'].cond=this.value;qeRender();updBtn()">'+L.map(function(o){return '<option value="'+esc(o[0])+'"'+(o[0]===r.cond?' selected':'')+'>'+esc(o[1])+'</option>'}).join('')+'</select><input type="text" aria-label="Note" value="'+esc(r.note)+'" oninput="QE.rows['+i+'].note=this.value"><button class="x" title="Remove this line" onclick="qeDel('+i+')">&times;</button></div>'}).join('')+
+   return '<div class="ql"><input type="text" aria-label="'+lh+'" value="'+esc(dis?'':r.slides)+'" placeholder="'+ph+'"'+(dis?' disabled':'')+' oninput="QE.rows['+i+'].slides=this.value;updBtn(1)"><select aria-label="Issue" onchange="QE.rows['+i+'].cond=this.value;qeRender();updBtn()">'+L.map(function(o){return '<option value="'+esc(o[0])+'"'+(o[0]===r.cond?' selected':'')+'>'+esc(o[1])+'</option>'}).join('')+'</select><input type="text" aria-label="Note" value="'+esc(r.note)+'" oninput="QE.rows['+i+'].note=this.value"><button class="x" title="Remove this line" onclick="qeDel('+i+')">&times;</button></div>'}).join('')+
   '<button class="btn sm" onclick="qeAdd()">+ Add a line</button>'}
 function qeAdd(){var L=qeList();QE.rows.push({slides:'',cond:L[0]?L[0][0]:'',note:''});qeRender();updBtn()}
 function qeDel(i){QE.rows.splice(i,1);if(!QE.rows.length)QE.rows.push({slides:'',cond:'',note:''});qeRender();updBtn()}
 function qeDropSheet(){xOk=false;chosenX=[];var d=$('d2');if(d){d.classList.remove('has');d.querySelector('.l').innerHTML='<b>'+esc(TOOLS[cur].extra)+'</b><span>Drag a file here or choose one ('+TOOLS[cur].extraAcc+')</span>';d.querySelector('.btn').textContent='Choose file'}qeRender();updBtn()}
-function updBtn(){var t=TOOLS[cur],ready=fileOk&&(!t.extra||xOk);
- if(isIF()){qeRender();var nl=qeLines().length;ready=fileOk&&(qeUseSheet()||nl>0);$('runBtn').disabled=!ready;$('runBtn').classList.toggle('hide',!ready);$('runBtn').textContent=qeUseSheet()?'Run tool':'Fix '+nl+' issue line'+(nl===1?'':'s');$('runHint').textContent=ready?'':(fileOk?(qeKind()==='word'?'Choose the issues to fix.':'Type the slide numbers and choose the issue, or add the issue report.'):'Add your file to continue.');return}$('runBtn').disabled=!ready;$('runBtn').classList.toggle('hide',!ready);$('runBtn').textContent=BATCH?'Run on '+BATCH+' files':'Run tool';$('runHint').textContent=ready?'':(fileOk?'Add the '+t.extra.toLowerCase()+' to continue.':'Add your file to continue.')}
+function updBtn(keep){var t=TOOLS[cur],ready=fileOk&&(!t.extra||xOk);
+ if(isIF()){if(!keep)qeRender();var nl=qeLines().length;ready=fileOk&&(qeUseSheet()||nl>0);$('runBtn').disabled=!ready;$('runBtn').classList.toggle('hide',!ready);$('runBtn').textContent=qeUseSheet()?'Run tool':'Fix '+nl+' issue line'+(nl===1?'':'s');$('runHint').textContent=ready?'':(fileOk?(qeKind()==='word'?'Choose the issues to fix.':'Type the slide numbers and choose the issue, or add the issue report.'):'Add your file to continue.');return}$('runBtn').disabled=!ready;$('runBtn').classList.toggle('hide',!ready);$('runBtn').textContent=BATCH?'Run on '+BATCH+' files':'Run tool';$('runHint').textContent=ready?'':(fileOk?'Add the '+t.extra.toLowerCase()+' to continue.':'Add your file to continue.')}
 
 /* ---- per-tool update row ---- */
 function tupd(){var el=$('tupd');if(!el||cur===null)return;var t=TOOLS[cur],v=vOf(t.n),s=TUS[t.n],h='';
@@ -466,7 +485,7 @@ function showResults(d){var t=TOOLS[cur],p=d.progress||{};if(PCREEP){clearInterv
  var ck=(t.k==='word'||isSD)?t.after.map(function(x){return[x,0]}):PPT_CL.map(function(c){return[c[0],0,c[1]]});window.CK=ck;$('ck').classList.remove('open');$('ckTab').setAttribute('aria-expanded','false');drawCK();loadState()}
 var RGROUPS=[],RFILT='a';
 function rngs(n){n=n.slice().sort(function(a,b){return a-b});var o=[],s=null,q=null;n.forEach(function(x){if(s===null){s=q=x}else if(x===q+1)q=x;else if(x!==q){o.push(s===q?''+s:s+'–'+q);s=q=x}});if(s!==null)o.push(s===q?''+s:s+'–'+q);return o.join(', ')}
-function groupResults(res){var g={},order=[];res.forEach(function(r){var m=/^(?:slides?\s+)?(\d+)$/i.exec(String(r.slide||'').trim()),chip=(r.status||'').match(/false/i)?'p':(r.status||'').match(/fixed|set|added|moved/i)?'f':'r';var k=(m?'S':'D:'+r.slide)+'|'+r.issue+'|'+chip+'|'+(r.why||'');if(!g[k]){g[k]={slide:r.slide,issue:r.issue,why:r.why,chip:chip,nums:[],per:!!m};order.push(k)}if(m)g[k].nums.push(+m[1])});
+function groupResults(res){var g={},order=[];res.forEach(function(r){var m=/^(?:slides?\s+)?(\d+)$/i.exec(String(r.slide||'').trim()),chip=(r.status||'').match(/false/i)?'p':(r.status||'').match(/not\s+fixed|needs|review|manual|fail/i)?'r':(r.status||'').match(/fixed|set|added|moved/i)?'f':'r';var k=(m?'S':'D:'+r.slide)+'|'+r.issue+'|'+chip+'|'+(r.why||'');if(!g[k]){g[k]={slide:r.slide,issue:r.issue,why:r.why,chip:chip,nums:[],per:!!m};order.push(k)}if(m)g[k].nums.push(+m[1])});
  var rk={r:0,p:1,f:2};return order.map(function(k){return g[k]}).sort(function(a,b){return rk[a.chip]-rk[b.chip]})}
 function gCount(g){return g.per?g.nums.length:1}
 function rFilter(f){RFILT=f;rRows()}
@@ -551,8 +570,37 @@ function openSet(){var p=$('setPop');if(!p.classList.contains('hide')){p.classLi
 function undoFile(f){api('/api/undoupdate?file='+encodeURIComponent(f)).then(function(d){if(d&&d.ok){toast('Previous version restored');if(d.hub)location.reload();loadState()}}).catch(function(){})}
 
 /* ---- open report/folder ---- */
-function openReport(){if(JP&&JP.integrityReport)api('/api/openfile?path='+encodeURIComponent(JP.integrityReport),{quiet:true})}
-function openIssue(){if(JP&&JP.issueReport)api('/api/openfile?path='+encodeURIComponent(JP.issueReport),{quiet:true})}
+/* ---- report windows: the Issue report and the Excel (integrity) report are shown inside the page, Excel is not opened ---- */
+var RV={sheets:[],cur:0,all:false,opener:null,kind:'',path:''};
+function enc(s){return encodeURIComponent(s)}
+function openIssue(){repOpen('issue')}
+function openReport(){repOpen('integrity')}
+function repOpen(kind){var path=kind==='issue'?(JP&&JP.issueReport):(JP&&JP.integrityReport);if(!path)return;
+ RV.opener=document.activeElement;RV.sheets=[];RV.cur=0;RV.all=false;RV.kind=kind;RV.path=path;
+ $('rvT').textContent=kind==='issue'?'Issue report':'Excel report (integrity check)';$('rvS').textContent=path.split(/[\\/]/).pop();$('rvTabs').innerHTML='';$('rvTools').innerHTML='';
+ $('rvD').classList.toggle('hide',kind==='issue');
+ $('rvBody').innerHTML='<p style="padding:14px 0;color:var(--fg2)">Loading the report...</p>';
+ $('rvBack').classList.add('open');$('rvX').focus();
+ api('/api/reportview?path='+enc(path),{quiet:true}).then(function(d){RV.sheets=(d&&d.sheets)||[];var fi=RV.sheets.findIndex(function(s){return /finding/i.test(s.name)});RV.cur=fi>=0?fi:0;repDraw()}).catch(function(){$('rvBody').innerHTML='<p style="padding:14px 0;color:#b42318">The report could not be read. Close this window and try again.</p>'})}
+function closeRep(){$('rvBack').classList.remove('open');if(RV.opener&&RV.opener.focus)RV.opener.focus()}
+function repKind(s){return /false/i.test(s)?'p':/not\s+fixed|needs|review|manual|flag|fail|changed/i.test(s)?'r':/fixed|set|added|moved|pass|ok|none/i.test(s)?'f':'r'}
+function repChip(s){var c=repKind(s);return '<span class="chipx '+c+'">'+esc(s||'')+'</span>'}
+function repDraw(){var S=RV.sheets;$('rvTabs').innerHTML=S.length>1?S.map(function(s,i){return '<button class="'+(i===RV.cur?'on':'')+'" onclick="RV.cur='+i+';repDraw()">'+esc(s.name)+'</button>'}).join(''):'';
+ var s=S[RV.cur];if(!s||!s.rows||!s.rows.length){$('rvBody').innerHTML='<p style="padding:14px 0;color:var(--fg2)">This sheet is empty.</p>';$('rvTools').innerHTML='';return}
+ var head=s.rows[0],rows=s.rows.slice(1),nc=head.length;
+ /* a sheet of label / value pairs (Summary, Notice): shown as a simple list, the first row is its heading */
+ if(nc<=2&&!(head[0]==='#')){$('rvS').textContent=RV.path.split(/[\\/]/).pop();$('rvTools').innerHTML='';
+  $('rvBody').innerHTML='<h4 style="margin:6px 0 10px;font-size:15px">'+esc(head[0])+'</h4><table><tbody>'+rows.map(function(r){return '<tr><th scope="row" style="position:static;width:190px;border-bottom:1px solid var(--line)">'+esc(r[0]||'')+'</th><td>'+(/^result$/i.test(r[0]||'')?repChip(r[1]):esc(r[1]||''))+'</td></tr>'}).join('')+'</tbody></table>';return}
+ var isF=/finding/i.test(s.name)&&head.indexOf('Status')>=0;
+ var want=isF&&!RV.all?['#','Location','Condition (what failed)','Status','Comment']:null,idx=[];
+ head.forEach(function(h,i){if(!want||want.indexOf(h)>=0)idx.push(i)});
+ var stI=head.indexOf('Status'),cnt={};if(isF)rows.forEach(function(r){var k={p:'False positive',f:'Fixed',r:'Needs review'}[repKind(r[stI])];cnt[k]=(cnt[k]||0)+1});
+ $('rvS').textContent=RV.path.split(/[\\/]/).pop()+' - '+s.name+': '+rows.length+' row'+(rows.length===1?'':'s')+(isF?' ('+Object.keys(cnt).map(function(k){return cnt[k]+' '+k.toLowerCase()}).join(', ')+')':'');
+ $('rvTools').innerHTML=isF?'<label><input type="checkbox" '+(RV.all?'checked':'')+' onchange="RV.all=this.checked;repDraw()"> Show all columns</label>':'';
+ $('rvBody').innerHTML='<table><caption style="position:absolute;left:-9999px">'+esc(s.name)+'</caption><thead><tr>'+idx.map(function(i){return '<th scope="col">'+esc(head[i])+'</th>'}).join('')+'</tr></thead><tbody>'+rows.map(function(r){return '<tr>'+idx.map(function(i){var v=r[i]||'';return '<td'+(head[i]==='#'||head[i]==='Location'||head[i]==='Where'?' class="c-n"':'')+'>'+(head[i]==='Status'||head[i]==='Result'?repChip(v):esc(v))+'</td>'}).join('')+'</tr>'}).join('')+'</tbody></table>'}
+document.addEventListener('keydown',function(e){if(e.key==='Escape'&&$('rvBack').classList.contains('open')){closeRep();e.stopPropagation()}},true);
+/* the Excel (integrity) report can also be saved: the button at the top right of its window puts the file in the browser's Downloads folder */
+function downloadRep(){if(!RV.path)return;var a=document.createElement('a');a.href='/api/getfile?path='+enc(RV.path)+'&t='+TOKEN;a.download=RV.path.split(/[\\/]/).pop();document.body.appendChild(a);a.click();document.body.removeChild(a);toast('Downloading '+a.download)}
 function openFolder(){if(JP&&JP.integrityReport)api('/api/openfolder?path='+encodeURIComponent(JP.integrityReport.replace(/[^\\/]+$/,'')),{quiet:true})}
 
 /* ---- work log ---- */
@@ -601,4 +649,4 @@ function loadWorkLog(){api('/api/state'+(DAY&&DAY!==TODAY?'?day='+encodeURICompo
 (function(){try{$('verPill').textContent='Hub v'+PAGE_VER}catch(e){}loadPrefs();loadState();setInterval(function(){if(JOB_POLL||window._updState)return;api('/api/hub',{quiet:true}).then(function(d){if(!d||!d.done)return;var newer=(d.version&&d.version!==PAGE_VER)||d.htmlChanged;if(!newer&&!d.restart)return;$('verPill').textContent='Hub v'+(d.version||PAGE_VER);
  if(d.restart&&!d.canRestart){if(!window._toldReopen){window._toldReopen=1;toast('A new version of S4C Tools is ready. Close it and open it again.')}return}
  applyHubUpdate({restart:d.restart,canRestart:d.canRestart,version:d.version})}).catch(function(){})},20000)})();
-</script></body></html>
+</script><div class="rv-back" id="rvBack" onclick="if(event.target===this)closeRep()"><div class="rv" role="dialog" aria-modal="true" aria-labelledby="rvT"><div class="rv-h"><div><h3 id="rvT">Issue report</h3><small id="rvS"></small></div><div class="sp"></div><button class="btn sm hide" id="rvD" onclick="downloadRep()"><span aria-hidden="true">&#8681;</span> Download Excel</button><button class="btn sm" id="rvX" onclick="closeRep()">Close</button></div><div class="rv-tabs" id="rvTabs"></div><div class="rv-tools" id="rvTools"></div><div class="rv-body" id="rvBody" tabindex="0"></div></div></div></body></html>
