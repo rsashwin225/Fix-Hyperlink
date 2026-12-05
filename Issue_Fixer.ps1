@@ -3,7 +3,7 @@
 # Status / Owner / Comment columns. The text and objects of the deck are NEVER changed or added to.
 # Quick entry: instead of an issue sheet, the slide numbers and issue types can be typed in the hub page (env IF_LINES = a json file), and a new report is written.
 # S4C ISSUE FIXER SCRIPT
-$IF_VERSION = '2.3'   # shown at the start of the window; the updater compares this number with GitHub
+$IF_VERSION = '2.4'   # shown at the start of the window; the updater compares this number with GitHub
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -717,7 +717,49 @@ try {
             $titleSh = @(); foreach ($s0 in (Shape-Children $tree)) { if ($s0.LocalName -ne 'sp') { continue }; $ph0 = $s0.SelectSingleNode('p:nvSpPr/p:nvPr/p:ph', $n); if ($ph0 -and (@('title', 'ctrTitle') -contains $ph0.GetAttribute('type'))) { $titleSh += $s0 } }
             $layoutIdx = $null; $layoutHas = $false; $layout = Rel-Target $part 'slideLayout'
             if ($layout) { $ld = Get-Doc $layout; if ($ld) { $ln = Get-Nsm $ld; foreach ($p2 in @($ld.SelectNodes('//p:sp/p:nvSpPr/p:nvPr/p:ph', $ln))) { if (@('title', 'ctrTitle') -contains $p2.GetAttribute('type')) { $layoutHas = $true; $layoutIdx = $p2.GetAttribute('idx'); break } } } }
-            $switched = $null
+            $switched = $null; $divDone = $false
+            # a divider-style slide (for example a section slide on a "Blank" layout with a colour band): its heading is a text placeholder that the LAYOUT styles
+            # (big, centred, coloured). Moving such a slide to another layout would lose the band and the look, so the layout is kept: the heading becomes the title
+            # placeholder and the look it got from the layout is written onto it. Text, position and size stay as they are.
+            if (-not $layoutHas -and $layout -and $titleSh.Count -eq 0 -and $ld) {
+                $txSp = @(); foreach ($s0 in (Shape-Children $tree)) { if ($s0.LocalName -eq 'sp' -and (Shape-Text $s0).Trim()) { $txSp += $s0 } }
+                if ($txSp.Count -eq 1) {
+                    $c0 = $txSp[0]; $q0 = $c0.SelectSingleNode('p:nvSpPr/p:nvPr/p:ph', $n)
+                    if ($q0 -and (@('title', 'ctrTitle', 'subTitle', 'dt', 'ftr', 'sldNum') -notcontains $q0.GetAttribute('type'))) {
+                        $qi = $q0.GetAttribute('idx'); $lph = $null
+                        foreach ($p2 in @($ld.SelectNodes('//p:sp[p:nvSpPr/p:nvPr/p:ph]', $ln))) { $pp = $p2.SelectSingleNode('p:nvSpPr/p:nvPr/p:ph', $ln); if ($pp.GetAttribute('idx') -eq $qi) { $lph = $p2; break } }
+                        $l1 = $null; if ($lph) { $l1 = $lph.SelectSingleNode('p:txBody/a:lstStyle/a:lvl1pPr', $ln) }
+                        $l1r = $null; if ($l1) { $l1r = $l1.SelectSingleNode('a:defRPr', $ln) }
+                        $heading = $false
+                        if ($l1) { if ($l1.SelectSingleNode('a:buNone', $ln)) { $heading = $true }; if ($l1r -and $l1r.GetAttribute('sz') -match '^\d+$' -and [int]$l1r.GetAttribute('sz') -ge 3200) { $heading = $true } }
+                        if ($heading) {
+                            $q0.SetAttribute('type', 'title'); if ($q0.HasAttribute('sz')) { [void]$q0.Attributes.RemoveNamedItem('sz') }; if ($q0.HasAttribute('idx')) { [void]$q0.Attributes.RemoveNamedItem('idx') }
+                            $bp = $c0.SelectSingleNode('p:txBody/a:bodyPr', $n); $lbp = $lph.SelectSingleNode('p:txBody/a:bodyPr', $ln)
+                            if ($bp -and $lbp) { foreach ($at in @('anchor', 'anchorCtr', 'lIns', 'tIns', 'rIns', 'bIns')) { if ($lbp.HasAttribute($at) -and -not $bp.HasAttribute($at)) { $bp.SetAttribute($at, $lbp.GetAttribute($at)) } } }
+                            foreach ($pa in @($c0.SelectNodes('p:txBody/a:p', $n))) {
+                                $ppr = $pa.SelectSingleNode('a:pPr', $n)
+                                if (-not $ppr) { $ppr = $d.CreateElement('a', 'pPr', $nsA); if ($pa.FirstChild) { [void]$pa.InsertBefore($ppr, $pa.FirstChild) } else { [void]$pa.AppendChild($ppr) } }
+                                foreach ($at in @('marL', 'indent', 'algn')) { if ($l1.HasAttribute($at) -and -not $ppr.HasAttribute($at)) { $ppr.SetAttribute($at, $l1.GetAttribute($at)) } }
+                                if (-not $ppr.SelectSingleNode('a:lnSpc', $n)) { $e1 = $d.CreateElement('a', 'lnSpc', $nsA); $e2 = $d.CreateElement('a', 'spcPct', $nsA); $e2.SetAttribute('val', '100000'); [void]$e1.AppendChild($e2); if ($ppr.FirstChild) { [void]$ppr.InsertBefore($e1, $ppr.FirstChild) } else { [void]$ppr.AppendChild($e1) } }
+                                if (-not $ppr.SelectSingleNode('a:spcBef', $n)) { $e1 = $d.CreateElement('a', 'spcBef', $nsA); $e2 = $d.CreateElement('a', 'spcPts', $nsA); $e2.SetAttribute('val', '1500'); [void]$e1.AppendChild($e2); $ls = $ppr.SelectSingleNode('a:lnSpc', $n); [void]$ppr.InsertAfter($e1, $ls) }
+                                if ($l1.SelectSingleNode('a:buNone', $ln) -and -not $ppr.SelectSingleNode('a:buNone|a:buChar|a:buAutoNum|a:buBlip', $n)) { $bn = $d.CreateElement('a', 'buNone', $nsA); $nx = $ppr.SelectSingleNode('a:tabLst|a:defRPr|a:extLst', $n); if ($nx) { [void]$ppr.InsertBefore($bn, $nx) } else { [void]$ppr.AppendChild($bn) } }
+                            }
+                            $rps = New-Object System.Collections.Generic.List[object]
+                            foreach ($r0 in @($c0.SelectNodes('p:txBody/a:p/a:r', $n))) { $rp = $r0.SelectSingleNode('a:rPr', $n); if (-not $rp) { $rp = $d.CreateElement('a', 'rPr', $nsA); if ($r0.FirstChild) { [void]$r0.InsertBefore($rp, $r0.FirstChild) } else { [void]$r0.AppendChild($rp) } }; $rps.Add($rp) }
+                            foreach ($e0 in @($c0.SelectNodes('p:txBody/a:p/a:endParaRPr', $n))) { $rps.Add($e0) }
+                            foreach ($rp in $rps) {
+                                if ($l1r) {
+                                    foreach ($at in @('sz', 'b', 'i')) { if ($l1r.HasAttribute($at) -and -not $rp.HasAttribute($at)) { $rp.SetAttribute($at, $l1r.GetAttribute($at)) } }
+                                    $lf = $l1r.SelectSingleNode('a:solidFill', $ln)
+                                    if ($lf -and -not $rp.SelectSingleNode('a:solidFill|a:noFill|a:gradFill', $n)) { $cp = $d.ImportNode($lf, $true); $after = $rp.SelectSingleNode('a:ln', $n); if ($after) { [void]$rp.InsertAfter($cp, $after) } elseif ($rp.FirstChild) { [void]$rp.InsertBefore($cp, $rp.FirstChild) } else { [void]$rp.AppendChild($cp) } }
+                                }
+                            }
+                            $nv = $c0.SelectSingleNode('p:nvSpPr/p:cNvPr', $n); if ($nv -and $nv.GetAttribute('name') -notmatch '^Title') { $nv.SetAttribute('name', 'Title 1') }
+                            $divDone = $true; $layoutHas = $true; $layoutIdx = ''; $titleSh = @($c0)
+                        }
+                    }
+                }
+            }
             if (-not $layoutHas -and $layout) {
                 # the layout (usually Blank) has no title placeholder: move the slide to a layout of the same master that has one. Shapes keep their own position and size.
                 $hasBodyPh = $false; foreach ($s0 in (Shape-Children $tree)) { if ($s0.LocalName -eq 'sp') { $q0 = $s0.SelectSingleNode('p:nvSpPr/p:nvPr/p:ph', $n); if ($q0 -and (@('title', 'ctrTitle', 'subTitle') -notcontains $q0.GetAttribute('type'))) { $hasBodyPh = $true } } }
@@ -764,7 +806,7 @@ try {
                         $ph1 = $ts.SelectSingleNode('p:nvSpPr/p:nvPr/p:ph', $n); $cur = $ph1.GetAttribute('idx'); $curN = if ($cur) { $cur } else { '0' }; $wantN = if ($want) { $want } else { '0' }
                         if ($curN -ne $wantN) { if ($want) { $ph1.SetAttribute('idx', $want) } else { [void]$ph1.Attributes.RemoveNamedItem('idx') }; $cnt++ }
                     }
-                    if ($cnt -or $switched) { Mark-Dirty $part; $status = 'Fixed'; $why = $(if ($switched) { 'The slide used a layout with no title placeholder (' + '"' + $oldLayName + '"), so its title could not be recognised. The slide now uses the layout "' + $newLayName + '" and the title is tied to its title placeholder. ' } else { 'The slide title had a placeholder number that does not exist on the layout (typical after pasting slides from another deck), so it was not recognised as the title. It is now tied to the layout title placeholder. ' }) + 'Text, position, size and look are unchanged.' }
+                    if ($cnt -or $switched -or $divDone) { Mark-Dirty $part; $status = 'Fixed'; $why = $(if ($divDone) { 'This is a divider-style slide: its heading was a text placeholder that the layout styles (size, colour, centring, colour band). The layout was kept so the design stays exactly as it was, and the heading is now the slide title placeholder. ' } elseif ($switched) { 'The slide used a layout with no title placeholder (' + '"' + $oldLayName + '"), so its title could not be recognised. The slide now uses the layout "' + $newLayName + '" and the title is tied to its title placeholder. ' } else { 'The slide title had a placeholder number that does not exist on the layout (typical after pasting slides from another deck), so it was not recognised as the title. It is now tied to the layout title placeholder. ' }) + 'Text, position, size and look are unchanged.' }
                     else { $status = 'False positive (likely)'; $why = 'The slide already has a title placeholder with text that is tied to the layout title. Nothing changed.' }
                 }
             }
