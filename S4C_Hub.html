@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>S4C Tools</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="s4c-hub-version" content="2.8">
+<meta name="s4c-hub-version" content="2.9">
 <style>
 :root{--sans:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
 --bg:#f4f6fb;--bg2:#ffffff;--card:#ffffff;--card2:#eef1f8;--line:#dfe4ee;--fg:#152033;--fg2:#44506a;--fg3:#77839b;
@@ -239,7 +239,7 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 /* ========== S4C Hub v2.0 — wired to real backend ========== */
 var TOKEN='__S4C_TOKEN__';
 var $=function(i){return document.getElementById(i)};
-var PAGE_VER='2.8';
+var PAGE_VER='2.9';
 
 /* ---- tool metadata ---- */
 var TOOLS=[
@@ -471,7 +471,7 @@ function groupResults(res){var g={},order=[];res.forEach(function(r){var m=/^(?:
 function gCount(g){return g.per?g.nums.length:1}
 function rFilter(f){RFILT=f;rRows()}
 function rRows(){var G=RGROUPS,cr=0,cf=0,cp=0;G.forEach(function(g){if(g.chip==='r')cr+=gCount(g);else if(g.chip==='p')cp+=gCount(g);else cf+=gCount(g)});
- $('rtabs').classList.toggle('hide',!G.length||((cr?1:0)+(cf?1:0)+(cp?1:0))<2&&G.length<6);$('rfR').textContent='Needs review ('+cr+')';$('rfF').textContent='Fixed ('+cf+')';$('rfA').textContent='All ('+(cr+cf+cp)+')';$('rfP').textContent='False positive ('+cp+')';
+ $('rtabs').classList.toggle('hide',!G.length);$('rfR').textContent='Needs review ('+cr+')';$('rfF').textContent='Fixed ('+cf+')';$('rfA').textContent='All ('+(cr+cf+cp)+')';$('rfP').textContent='False positive ('+cp+')';
  ['R','P','F','A'].forEach(function(x){$('rf'+x).className=(RFILT===x.toLowerCase()?'on':'')});$('rfP').classList.toggle('hide',!cp);$('rfR').classList.toggle('hide',!cr);$('rfF').classList.toggle('hide',!cf);
  var L=G.filter(function(g){return RFILT==='a'||g.chip===RFILT});
  $('rows').classList.toggle('scroll',L.length>8);
@@ -530,7 +530,17 @@ function doUpd(){window._updState='updating';$('updPop').innerHTML=updHtml();api
 function undoAll(){var tasks=Object.keys(PREV);if(!tasks.length)return;var done=0;tasks.forEach(function(n){var t=TOOLS.filter(function(x){return x.n===n})[0];if(!t){done++;return}api('/api/undoupdate?file='+encodeURIComponent(t.file),{quiet:true}).then(function(){delete PREV[n];if(++done>=tasks.length)loadState()}).catch(function(){if(++done>=tasks.length)loadState()})})}
 document.addEventListener('click',function(e){var inside=e.composedPath().some(function(el){return el.classList&&el.classList.contains('upd')});if(!inside)closeUpd()});
 document.addEventListener('click',function(e){var inside=e.composedPath().some(function(el){return el.id==='setPop'||el.id==='setBtn'});if(!inside){$('setPop').classList.add('hide');$('setBtn').setAttribute('aria-expanded','false')}});
-document.addEventListener('keydown',function(e){if(e.key==='Escape'){closeUpd();$('setPop').classList.add('hide');$('setBtn').setAttribute('aria-expanded','false')}});
+document.addEventListener('keydown',function(e){
+ if(e.key==='Enter'&&!e.ctrlKey&&!e.altKey&&!e.shiftKey&&!e.isComposing){
+  var a=document.activeElement,tg=a&&a.tagName?a.tagName:'';
+  /* Enter on a button, link, field or list keeps its own job; anywhere else it runs the tool once the file is added and Run is ready */
+  var inDrop=!!(a&&a.closest&&a.closest('.drop'));
+  if((tg!=='BUTTON'||inDrop)&&tg!=='A'&&tg!=='INPUT'&&tg!=='TEXTAREA'&&tg!=='SELECT'&&!(a&&a.isContentEditable)){
+   var rb=$('runBtn');
+   if(rb&&!rb.disabled&&!rb.classList.contains('hide')&&rb.offsetParent!==null&&!JOB_POLL&&!window._updState&&$('updPop').classList.contains('hide')&&$('setPop').classList.contains('hide')){e.preventDefault();rb.click();return}
+  }
+ }
+ if(e.key==='Escape'){closeUpd();$('setPop').classList.add('hide');$('setBtn').setAttribute('aria-expanded','false')}});
 
 /* ---- settings popup ---- */
 function openSet(){var p=$('setPop');if(!p.classList.contains('hide')){p.classList.add('hide');$('setBtn').setAttribute('aria-expanded','false');return}closeUpd();
