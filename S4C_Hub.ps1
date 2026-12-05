@@ -1,5 +1,5 @@
 # S4C HUB SCRIPT - the S4C Tools window. Runs a small page on this PC only (http://localhost) and opens it
-# S4C-FILE-VERSION: 1.4
+# S4C-FILE-VERSION: 4.0
 # in the browser. From the page you pick a tool, it checks GitHub for that one tool, then opens the tool
 # in its own window exactly as before. Close this window to close S4C Tools.
 $ErrorActionPreference = 'Stop'
@@ -17,7 +17,6 @@ $TOOLS = [ordered]@{
     'AltText_Tool.ps1' = @{ Name = 'Alt Text Tool'; Rx = "ALT_VERSION\s*=\s*'([^']+)'" }
     'Issue_Fixer.ps1'  = @{ Name = 'Issues Fix';   Rx = "IF_VERSION\s*=\s*'([^']+)'" }
     'Link_Fixer.ps1'   = @{ Name = 'Hyperlink Tool';    Rx = '(?m)^\$LF_VERSION\s*=\s*(\d+)' }
-    'Skill_Drill.ps1'  = @{ Name = 'Skill Drill Tool'; Rx = "SD_VERSION\s*=\s*'([^']+)'" }
 }
 function Get-ToolVersion([string]$file) {
     $p = Join-Path $here $file
@@ -305,7 +304,7 @@ function Step-Job($j) {
             $env:S4C_GH_STATUS = [string]$j.Status.status; $env:S4C_GH_MSG = [string]$j.Status.message; $env:S4C_GH_REASON = [string]$j.Status.reason
             $a = '-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $here 'S4C_RunTool.ps1') + '" -Tool ' + $j.File
             # files chosen on the page: hand them to the tool and run it hidden, its messages go to a log the page reads
-            $fileEnv = @{ 'Word_Fixer.ps1' = 'WF_FILES'; 'SLID_Macro.ps1' = 'SLID_FILES'; 'IMBK_Macro.ps1' = 'IMBK_FILES'; 'Link_Fixer.ps1' = 'LF_FILES'; 'Skill_Drill.ps1' = 'SD_FILES' }[$j.File]
+            $fileEnv = @{ 'Word_Fixer.ps1' = 'WF_FILES'; 'SLID_Macro.ps1' = 'SLID_FILES'; 'IMBK_Macro.ps1' = 'IMBK_FILES'; 'Link_Fixer.ps1' = 'LF_FILES' }[$j.File]
             $hidden = ($j.Files -and $j.Files.Count -gt 0)
             $env:S4C_GH_STATUS = [string]$j.Status.status; $env:S4C_GH_MSG = [string]$j.Status.message; $env:S4C_GH_REASON = [string]$j.Status.reason
             if ($hidden) {
@@ -657,6 +656,7 @@ function Send($res, [int]$code, [string]$ctype, $body, [string]$fileName) {
 function ToJson($o) { return ($o | ConvertTo-Json -Depth 6 -Compress) }
 
 function Write-HubLog([string]$m) { try { $lb = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [IO.Path]::GetTempPath() }; $ld = Join-Path $lb 'S4C_Tools'; if (-not (Test-Path -LiteralPath $ld)) { [void](New-Item -ItemType Directory -Path $ld -Force) }; $lf = Join-Path $ld 'hub.log'; if ((Test-Path -LiteralPath $lf) -and (Get-Item -LiteralPath $lf).Length -gt 200000) { Remove-Item -LiteralPath $lf -Force }; [IO.File]::AppendAllText($lf, ((Get-Date).ToString('yyyy-MM-dd HH:mm:ss') + '  ' + $m + [Environment]::NewLine)) } catch {} }
+try { $rd = Split-Path -Parent $resumeFile; if (-not (Test-Path -LiteralPath $rd)) { [void](New-Item -ItemType Directory -Path $rd -Force) }; [IO.File]::WriteAllText($resumeFile, ([string]$port + '|' + $token)) } catch {}
 Write-HubLog ('hub started, script ' + $startVer + ', port ' + $port + ', pid ' + $PID + ', PowerShell ' + $PSVersionTable.PSVersion + ', language mode ' + $ExecutionContext.SessionState.LanguageMode)
 try { Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter 's4c_*' -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-3) } | ForEach-Object { try { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop } catch { } } } catch { }
 $quit = $false
@@ -752,7 +752,7 @@ while ($listener.IsListening -and -not $quit) {
             '/api/runfiles' {
                 $b = (Read-Body $req) | ConvertFrom-Json
                 $f = [string]$b.tool
-                $allow = @{ 'Word_Fixer.ps1' = @('.docx'); 'SLID_Macro.ps1' = @('.pptx'); 'IMBK_Macro.ps1' = @('.pptx'); 'AltText_Tool.ps1' = @('.pptx', '.docx', '.xlsx', '.csv'); 'Link_Fixer.ps1' = @('.docx', '.pptx'); 'Issue_Fixer.ps1' = @('.pptx', '.docx', '.xlsx'); 'Skill_Drill.ps1' = @('.docx') }
+                $allow = @{ 'Word_Fixer.ps1' = @('.docx'); 'SLID_Macro.ps1' = @('.pptx'); 'IMBK_Macro.ps1' = @('.pptx'); 'AltText_Tool.ps1' = @('.pptx', '.docx', '.xlsx', '.csv'); 'Link_Fixer.ps1' = @('.docx', '.pptx'); 'Issue_Fixer.ps1' = @('.pptx', '.docx', '.xlsx'); }
                 if (-not $TOOLS.Contains($f) -or -not $allow.ContainsKey($f)) { Send $res 400 'text/plain' 'this tool does not take chosen files' $null; break }
                 $ok = @($b.files | Where-Object { $_ -and ($_.IndexOf(';') -lt 0) -and (Test-Path -LiteralPath $_ -PathType Leaf) -and ($allow[$f] -contains [IO.Path]::GetExtension($_).ToLowerInvariant()) })
                 if ($ok.Count -eq 0) { Send $res 400 'text/plain' 'no usable files' $null; break }
@@ -1011,7 +1011,7 @@ while ($listener.IsListening -and -not $quit) {
                 try { [IO.File]::WriteAllText($resumeFile, ([string]$port + '|' + $token)) } catch { Send $res 500 'text/plain' 'cannot restart' $null; break }
                 Send $res 200 'application/json' '{}' $null; $script:restart = $true; $quit = $true
             }
-            '/api/quit' { Send $res 200 'text/plain' 'bye' $null; $quit = $true }
+            '/api/quit' { Send $res 200 'text/plain' 'bye' $null; try { Remove-Item -LiteralPath $resumeFile -Force -ErrorAction SilentlyContinue } catch {}; $quit = $true }
             default { Send $res 404 'text/plain' 'not found' $null }
         }
     } catch {

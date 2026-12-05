@@ -1,5 +1,5 @@
 # S4C INTEGRITY SCRIPT - compares the text of a file before and after a tool ran and writes an Excel report next to the fixed file.
-# S4C-FILE-VERSION: 1.4
+# S4C-FILE-VERSION: 4.0
 # Nothing in the original or the fixed file is changed here: both are only read.
 # Every paragraph is compared exactly (spaces and punctuation included). A change a tool is allowed to make (for example the slide counter,
 # a typed list label that became a real list, hyperlink text) is marked "Expected". Anything else is marked FLAG for a person to check.

@@ -1,5 +1,5 @@
 # S4C SELFUPDATE SCRIPT - keeps the S4C Tools page files up to date from the 'updated-hub' branch on GitHub.
-# S4C-FILE-VERSION: 1.9
+# S4C-FILE-VERSION: 4.0
 # Started in the background by S4C_Hub.ps1. A file is replaced only when GitHub has a HIGHER version number
 # and the downloaded file is complete. The tool scripts are not touched here (each tool is checked when it is run).
 param([switch]$CheckOnly)

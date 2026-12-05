@@ -1,5 +1,5 @@
 # S4C UPDATE SCRIPT - checks the 'updated-hub' branch on GitHub for ONE tool and replaces the local copy
-# S4C-FILE-VERSION: 2.1
+# S4C-FILE-VERSION: 4.0
 # The copy here always matches the 'updated-hub' branch: when the GitHub file is different (newer, same number or older), it replaces the copy here.
 # Used by "S4C Tools.cmd" for the tool you pick. Never stops the tool from running.
 param([string]$Tool, [switch]$CheckOnly)
@@ -9,7 +9,6 @@ $info = @{
     'SLID_Macro.ps1'   = @('SLID Tool',    'SLID MACRO SCRIPT',    "SLID_VERSION\s*=\s*'([^']+)'")
     'AltText_Tool.ps1' = @('Alt Text Tool', 'ALT TEXT TOOL SCRIPT', "ALT_VERSION\s*=\s*'([^']+)'")
     'Issue_Fixer.ps1'  = @('Issues Fix',   'S4C ISSUE FIXER SCRIPT', "IF_VERSION\s*=\s*'([^']+)'")
-    'Skill_Drill.ps1'  = @('Skill Drill Tool', 'SKILL DRILL TOOL SCRIPT', "SD_VERSION\s*=\s*'([^']+)'")
     'Link_Fixer.ps1'   = @('Hyperlink Tool',    '# Link_Fixer.ps1',     '(?m)^\$LF_VERSION\s*=\s*(\d+)')
 }[$Tool]
 if (-not $info) { Write-Host ('Unknown tool: ' + $Tool) -ForegroundColor Red; exit 0 }

@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>S4C Tools</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="s4c-hub-version" content="2.6">
+<meta name="s4c-hub-version" content="2.7">
 <style>
 :root{--sans:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
 --bg:#f4f6fb;--bg2:#ffffff;--card:#ffffff;--card2:#eef1f8;--line:#dfe4ee;--fg:#152033;--fg2:#44506a;--fg3:#77839b;
@@ -190,7 +190,7 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 </div>
 
 <div id="msgArea"></div>
-<div class="offline-bar" id="offlineBar">Not connected to the server. If S4C Tools was closed, open it again.</div>
+<div class="offline-bar" id="offlineBar">Reconnecting to S4C Tools... If this stays, S4C Tools was closed: open S4C Tools.cmd again.</div>
 <div class="steps3" id="stepper"></div>
 
 <section id="home">
@@ -239,16 +239,13 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 /* ========== S4C Hub v2.0 — wired to real backend ========== */
 var TOKEN='__S4C_TOKEN__';
 var $=function(i){return document.getElementById(i)};
-var PAGE_VER='2.6';
+var PAGE_VER='2.7';
 
 /* ---- tool metadata ---- */
 var TOOLS=[
  {n:'Word Tool',file:'Word_Fixer.ps1',k:'word',acc:'.docx',d:'Fixes list levels, headings, empty paragraphs and table header rows in Word files.',unit:'Pages checked',
   steps:['Reading the document','Fixing list levels','Fixing headings and empty paragraphs','Setting table header rows','Running the integrity check'],
   after:['Open the Excel report and review the items marked Needs review','Check the list numbering in Word','Update the table of contents if one is present']},
- {n:'Skill Drill Tool',file:'Skill_Drill.ps1',k:'word',acc:'.docx',d:'Gives the title a Heading 1 if missing, then copies it into the document Title (File > Info).',unit:'Files checked',
-  steps:['Reading the document','Finding the Heading 1','Giving a Heading 1 if missing','Setting the Title in File > Info'],
-  after:['Open the fixed copy in Word: File > Info shows the Title the same as the Heading 1','Open the Navigation pane and check the Heading 1 is there']},
  {n:'SLID Tool',file:'SLID_Macro.ps1',k:'ppt',acc:'.pptx',d:'Sets the reading order, names shapes and fixes the title slide order in slide decks.',unit:'Slides checked',
   steps:['Reading the slides','Fixing the title slide order','Setting the reading order','Naming shapes (Title, Subtitle, Picture)','Running the integrity check'],
   after:['Open the Excel report and review the items marked Needs review','Check slide 1 in PowerPoint (title and reading order)','Add alt text where the report lists it','Run the PowerPoint Accessibility Checker once']},
@@ -297,7 +294,10 @@ function toggleTheme(){var on=document.body.classList.toggle('dark');$('tgPop').
 function toast(msg){var t=$('toast');t.textContent=msg;t.classList.add('show');clearTimeout(t._t);t._t=setTimeout(function(){t.classList.remove('show')},3200)}
 
 /* ---- offline ---- */
-function showOffline(on){$('offlineBar').style.display=on?'block':'none'}
+var OFFT=null;
+function showOffline(on){$('offlineBar').style.display=on?'block':'none';
+ if(on&&!OFFT){OFFT=setInterval(function(){fetch('/api/hub',{headers:{'X-S4C':TOKEN},cache:'no-store'}).then(function(r){if(r.ok){clearInterval(OFFT);OFFT=null;$('offlineBar').style.display='none';loadState()}else if(r.status===403){location.reload()}}).catch(function(){})},3000)}
+ if(!on&&OFFT){clearInterval(OFFT);OFFT=null}}
 
 /* ---- stepper ---- */
 function stepper(n){$('stepper').innerHTML=['Select a tool','Add your file','Review results'].map(function(s,i){return '<div class="st '+(i+1<n?'done':i+1===n?'on':'')+'"><b>'+(i+1<n?'✓':i+1)+'</b>'+s+'</div>'}).join('')}
@@ -325,7 +325,7 @@ function choose(i){
  cur=i;fileOk=false;xOk=false;chosenFiles=[];chosenX=[];BATCH=0;QE={rows:[{slides:'',cond:'',note:''}]};
  var t=TOOLS[i];tiles();stepper(2);$('err').textContent='';
  $('pt').textContent=t.n;$('pw').textContent=t.d+' Accepts: '+t.acc+'.';
- var dz=function(id,label,acc){return '<div class="drop" id="'+id+'"><div class="blob">+</div><div class="l"><b>'+label+'</b><span>Drag a file here or choose one ('+acc+')</span></div><button class="btn" onclick="pickFile(\''+id+'\')">Choose file</button></div>'};
+ var dz=function(id,label,acc){return '<div class="drop" id="'+id+'"><div class="blob" onclick="pickFile(\''+id+'\')" style="cursor:pointer" title="Choose file">+</div><div class="l" onclick="pickFile(\''+id+'\')" style="cursor:pointer"><b>'+label+'</b><span>Drag a file here or choose one ('+acc+')</span></div><button class="btn" onclick="pickFile(\''+id+'\')">Choose file</button></div>'};
  $('drops').className='drops'+(t.extra?' two':'');
  $('drops').innerHTML=dz('d1','Your file',t.acc)+(t.extra?dz('d2',t.extra,t.extraAcc):'');
  bindDrop('d1');if(t.extra)bindDrop('d2');
@@ -454,7 +454,7 @@ function stopTool(){if(JOB)api('/api/stop?id='+JOB.id,{quiet:true}).catch(functi
 function showResults(d){var t=TOOLS[cur],p=d.progress||{};if(PCREEP){clearInterval(PCREEP);PCREEP=null}$('bar').style.width='100%';$('work').classList.add('hide');$('res').classList.remove('hide');stepper(3);
  $('n3').parentElement.style.display='';$('n4').parentElement.style.display='';$('statsRow').style.gridTemplateColumns='';
  $('openIssue').classList.toggle('hide',!p.issueReport);var saved=p.saved||0,failed=(p.failed||[]).length,total=p.total||saved,flagged=p.flagged||0;
- var isBatch=(total>1),isSD=(t.n==='Skill Drill Tool');
+ var isBatch=(total>1),isSD=false;
  if(isSD){$('winTitle').textContent='Heading 1 and Title saved';$('openReport').style.display='none'}
  else if(p.integrityFailed){$('winTitle').textContent='Integrity check could not finish';$('winIcon').innerHTML='!';$('winIcon').style.color='var(--wa)';$('winBar').style.background='var(--wabg)';$('winBar').style.borderColor='var(--wa)'}
  else{$('winTitle').textContent=flagged?flagged+' text change'+(flagged>1?'s':'')+' flagged':'Integrity check passed';$('openReport').style.display='';$('winIcon').innerHTML='✓';$('winIcon').style.color='var(--ok)';$('winBar').style.background='var(--okbg)';$('winBar').style.borderColor='var(--ok)'}
@@ -536,7 +536,7 @@ document.addEventListener('keydown',function(e){if(e.key==='Escape'){closeUpd();
 function openSet(){var p=$('setPop');if(!p.classList.contains('hide')){p.classList.add('hide');$('setBtn').setAttribute('aria-expanded','false');return}closeUpd();
  var o=function(k,l,d){return '<label class="radio"><input type="radio" name="out" '+(OUT===k?'checked':'')+' onchange="OUT=\''+k+'\';savePref(\'s4c-outmode\',\''+k+'\');outHint()"><span><b>'+l+'</b><small>'+d+'</small></span></label>'};
  var undoHtml=UNDO_FILES.map(function(f){var t=toolByFile(f);return '<div class="urow"><b>'+(t?t.n:f)+'</b><button class="btn sm" onclick="undoFile(\''+esc(f)+'\')">Put the previous version back</button></div>'}).join('')||'<div class="urow"><em>No update to undo right now.</em></div>';
- p.innerHTML='<h4>Saving and updates</h4><p class="s">Where the Skill Drill Tool saves the fixed copy. Your originals are never changed.</p>'+o('folder','A “Remediated” folder next to the original','Same file name, for example Remediated\\Chapter 1.docx. Recommended.')+o('name','Next to the original, with Remediated in the name','For example Chapter 1 Remediated.docx.')+'<p class="s" style="margin-top:8px">The other tools keep their own file names (Remediated, Links, Fixed).</p><h4 style="margin-top:12px">Undo an update</h4>'+undoHtml+'<div style="display:flex;justify-content:flex-end;margin-top:10px"><button class="btn pri" onclick="openSet()">Done</button></div>';
+ p.innerHTML='<p class="s">Your originals are never changed. Fixed copies keep their own file names (Remediated, Links, Fixed).</p><h4 style="margin-top:12px">Undo an update</h4>'+undoHtml+'<div style="display:flex;justify-content:flex-end;margin-top:10px"><button class="btn pri" onclick="openSet()">Done</button></div>';
  p.classList.remove('hide');$('setBtn').setAttribute('aria-expanded','true')}
 function undoFile(f){api('/api/undoupdate?file='+encodeURIComponent(f)).then(function(d){if(d&&d.ok){toast('Previous version restored');if(d.hub)location.reload();loadState()}}).catch(function(){})}
 
