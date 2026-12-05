@@ -1,5 +1,5 @@
 # S4C HUB SCRIPT - the S4C Tools window. Runs a small page on this PC only (http://localhost) and opens it
-# S4C-FILE-VERSION: 5.0
+# S4C-FILE-VERSION: 5.1
 # in the browser. From the page you pick a tool, it checks GitHub for that one tool, then opens the tool
 # in its own window exactly as before. Close this window to close S4C Tools.
 $ErrorActionPreference = 'Stop'
@@ -475,15 +475,17 @@ function Start-UpdateAll([bool]$checkOnly = $false) {
     Remove-Item -LiteralPath $script:allOut, ($script:allOut + '.err'), $selfStatus -Force -ErrorAction SilentlyContinue
     $sfile = Join-Path $here 'S4C_SelfUpdate.ps1'; $upd = Join-Path $here 'S4C_Update.ps1'
     $names = ($TOOLS.Keys | ForEach-Object { "'" + $_ + "'" }) -join ','
-    $body = "`$ProgressPreference = 'SilentlyContinue'`r`n" +
-            "`$env:S4C_SELF_STATUS = '" + $selfStatus.Replace("'", "''") + "'`r`n" +
-            "if (Test-Path -LiteralPath '" + $sfile.Replace("'", "''") + "') { try { & '" + $sfile.Replace("'", "''") + "'" + $co + " *>&1 | Out-Null } catch { Write-Output ('page update: ' + `$_.Exception.Message) } }`r`n" +
-            "Remove-Item Env:S4C_SELF_STATUS -ErrorAction SilentlyContinue`r`n" +
-            "foreach (`$t in @($names)) { '### ' + `$t; try { & '" + $upd.Replace("'", "''") + "' -Tool `$t" + $co + " *>&1 | ForEach-Object { [string]`$_ } } catch { 'Could not reach GitHub' } }`r`n"
+    # the page-file check that starts with the hub may still be writing: let it finish first, so two checks never write the same file
+    try { if ($script:selfProc -and -not $script:selfProc.HasExited) { [void]$script:selfProc.WaitForExit(20000) } } catch {}
+    $uall = Join-Path $here 'S4C_UpdateAll.ps1'
     try {
-        $ps = Save-TempScript 'updall' $body
-        $script:allProc = Start-Process -FilePath $exe -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -File "' + $ps + '"') -NoNewWindow -PassThru -RedirectStandardOutput $script:allOut -RedirectStandardError ($script:allOut + '.err')
-        Write-HubLog ('update: started (' + $(if ($checkOnly) { 'check only' } else { 'install' }) + ')')
+        if (Test-Path -LiteralPath $uall) {
+            # the normal way: a script file that is already in the Tools folder (nothing is written and started again each time)
+            $ps = $uall
+            $args2 = '-NoProfile -ExecutionPolicy Bypass -File "' + $ps + '" -SelfStatus "' + $selfStatus + '" -Tools "' + (($TOOLS.Keys | ForEach-Object { $_ }) -join ',') + '"' + $co
+        } else { Write-HubLog 'update: S4C_UpdateAll.ps1 is missing in the Tools folder'; return }
+        $script:allProc = Start-Process -FilePath $exe -ArgumentList $args2 -NoNewWindow -PassThru -RedirectStandardOutput $script:allOut -RedirectStandardError ($script:allOut + '.err')
+        Write-HubLog ('update: started (' + $(if ($checkOnly) { 'check only' } else { 'install' }) + ', ' + $(if (Test-Path -LiteralPath $uall) { 'script file' } else { 'temp script' }) + ')')
     } catch { $script:allProc = $null; Write-HubLog ('update: could not start: ' + $_.Exception.Message) }
 }
 
@@ -663,6 +665,7 @@ try { $rd = Split-Path -Parent $resumeFile; if (-not (Test-Path -LiteralPath $rd
 Write-HubLog ('hub started, script ' + $startVer + ', port ' + $port + ', pid ' + $PID + ', PowerShell ' + $PSVersionTable.PSVersion + ', language mode ' + $ExecutionContext.SessionState.LanguageMode)
 try { Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Filter 's4c_*' -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-3) } | ForEach-Object { try { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop } catch { } } } catch { }
 $quit = $false
+try { Register-EngineEvent -SourceIdentifier PowerShell.Exiting -Action { try { $lb2 = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [IO.Path]::GetTempPath() }; [IO.File]::AppendAllText((Join-Path (Join-Path $lb2 'S4C_Tools') 'hub.log'), ((Get-Date).ToString('yyyy-MM-dd HH:mm:ss') + '  hub process is exiting' + [Environment]::NewLine)) } catch {} } | Out-Null } catch {}
 while ($listener.IsListening -and -not $quit) {
     try { $ctx = $listener.GetContext() } catch { Write-HubLog ('GetContext failed: ' + $_.Exception.Message); Start-Sleep -Milliseconds 300; continue }
     $req = $ctx.Request; $res = $ctx.Response
