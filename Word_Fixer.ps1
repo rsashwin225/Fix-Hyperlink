@@ -16,7 +16,7 @@
 # Version 3: the fixes above are only the SUGGESTION. A page opens in the browser where you choose each heading / list level, then Save
 # ("<name> Remediated.docx"). Set WF_AUTO=1 to save the automatic result as "<name> Fixed.docx" without the page.
 # The original file is never changed.
-$WF_VERSION = '3.4'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '3.5'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -1223,17 +1223,27 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
             return $r
         }
         $outGroups = New-Object System.Collections.Generic.List[object]; $curG = $null
+        $prevItem = $false
         foreach ($p in $paras) {
             if (-not $p.ParentNode) { continue }
             if (& $inBox $p) { continue }
             $t = Get-ParaText $p $nsm
-            if (& $isHeadPara $p) { if ($t.Trim()) { $curG = $null }; continue }
+            if (& $isHeadPara $p) { if ($t.Trim()) { $curG = $null; $prevItem = $false }; continue }
             if (-not $t.Trim()) { continue }
-            if (& $isListPara $p) { continue }
+            if (& $isListPara $p) {
+                # a numbered item that Word numbers by itself (for example "1." "2.") right after a typed outline line belongs to that outline:
+                # it is read by the number the reader sees, and put on the right level together with the typed lines around it
+                $lbl = ([string]$labelsBefore[$p]).Trim()
+                if ($prevItem -and $null -ne $curG -and $lbl) {
+                    $mkr = @(& $markOf ($lbl + 'X'))
+                    if ($mkr.Count -gt 0) { $curG.total++; $curG.items.Add(@{ p = $p; cands = $mkr; real = $true }); continue }
+                }
+                $prevItem = $false; continue
+            }
             $mk = @(& $markOf $t)
             if ($null -eq $curG) { $curG = @{ items = (New-Object System.Collections.Generic.List[object]); total = 0 }; $outGroups.Add($curG) }
             $curG.total++
-            if ($mk.Count -gt 0) { $curG.items.Add(@{ p = $p; cands = $mk }) }
+            if ($mk.Count -gt 0) { $curG.items.Add(@{ p = $p; cands = $mk }); $prevItem = $true } else { $prevItem = $false }
         }
         $nOutline = 0
         foreach ($g in $outGroups) {
@@ -1320,8 +1330,10 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                 for ($k = $lv + 1; $k -le 8; $k++) { $parentSince[$k] = $true }
                 $parentSince[$lv] = $false
                 $p = $it.p
-                $script:TypedRemoved[$p] = (Get-ParaText $p $nsm).Substring(0, $first.len)
-                Remove-LeadingChars $p $nsm $first.len
+                if (-not $it.real) {
+                    $script:TypedRemoved[$p] = (Get-ParaText $p $nsm).Substring(0, $first.len)
+                    Remove-LeadingChars $p $nsm $first.len
+                }
                 $pPr = $p.SelectSingleNode('w:pPr', $nsm); if (-not $pPr) { $pPr = New-W $doc 'pPr'; [void]$p.PrependChild($pPr) }
                 $pn = $pPr.SelectSingleNode('w:numPr', $nsm); if (-not $pn) { $pn = New-W $doc 'numPr'; [void]$pPr.AppendChild($pn); Sort-Kids $pPr $PPR_ORDER }
                 foreach ($x in @($pn.ChildNodes)) { [void]$pn.RemoveChild($x) }
