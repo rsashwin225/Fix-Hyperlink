@@ -16,7 +16,7 @@
 # Version 3: the fixes above are only the SUGGESTION. A page opens in the browser where you choose each heading / list level, then Save
 # ("<name> Remediated.docx"). Set WF_AUTO=1 to save the automatic result as "<name> Fixed.docx" without the page.
 # The original file is never changed.
-$WF_VERSION = '3.3'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '3.4'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -2238,7 +2238,9 @@ try {
         if ($line) { $files = @([regex]::Matches($line, '"([^"]+)"|(\S+\.docx)') | ForEach-Object { if ($_.Groups[1].Success) { $_.Groups[1].Value } else { $_.Groups[2].Value } } | Where-Object { Test-Path -LiteralPath $_ }) }
     }
     if ($files.Count -eq 0) { Write-Host 'No file selected.' }
-    if ($files.Count -gt 0 -and $env:WF_AUTO -ne '1') {
+    # started from the S4C Tools page (S4C_AUTO=1): the tool fixes and saves by itself, no review page
+    $autoRun = ($env:WF_AUTO -eq '1' -or $env:S4C_AUTO -eq '1')
+    if ($files.Count -gt 0 -and -not $autoRun) {
         # the page opens in the browser: choose the headings and list levels, then Save
         Start-WordEditor ([string[]]@($files | ForEach-Object { [IO.Path]::GetFullPath($_) }))
         $files = @()
@@ -2247,7 +2249,7 @@ try {
         $f = [IO.Path]::GetFullPath($f)
         Write-Host ('Fixing: ' + [IO.Path]::GetFileName($f))
         try {
-            $out = [IO.Path]::Combine([IO.Path]::GetDirectoryName($f), [IO.Path]::GetFileNameWithoutExtension($f) + ' Fixed.docx')
+            $out = [IO.Path]::Combine([IO.Path]::GetDirectoryName($f), [IO.Path]::GetFileNameWithoutExtension($f) + $(if ($env:S4C_AUTO -eq '1') { ' Remediated.docx' } else { ' Fixed.docx' }))
             $rep = Repair-Docx $f $out
             foreach ($l in $rep) { if ($l.StartsWith('CHECK')) { Write-Host ('  ' + $l) -ForegroundColor Yellow } else { Write-Host ('  ' + $l) } }
             Write-Host ('  Saved: ' + $out) -ForegroundColor Green
