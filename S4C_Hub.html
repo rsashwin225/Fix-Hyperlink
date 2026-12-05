@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>S4C Tools</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="s4c-hub-version" content="3.1">
+<meta name="s4c-hub-version" content="3.2">
 <style>
 :root{--sans:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
 --bg:#f4f6fb;--bg2:#ffffff;--card:#ffffff;--card2:#eef1f8;--line:#dfe4ee;--fg:#152033;--fg2:#44506a;--fg3:#77839b;
@@ -198,6 +198,19 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 .rv td.c-n{white-space:nowrap;font-weight:700}
 .rv .chipx{white-space:nowrap}
 .rv-f{display:flex;justify-content:flex-end;gap:8px;padding:12px 18px;border-top:1px solid var(--line)}
+.fmt{margin:14px 0 4px;padding:14px 16px;border:1px solid var(--line);border-radius:14px;background:var(--card)}
+.fmt .r1{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.fmt label{font-weight:700;font-size:14px}
+.fmt select{font:inherit;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--fg);min-width:280px}
+.fmt .auto{font-size:12.5px;color:var(--fg2)}.fmt .auto b{color:#1a7f37}
+.fmt ul{margin:10px 0 0 18px;padding:0;font-size:13.5px;line-height:1.55;color:var(--fg)}
+.fmt .keep{margin-top:10px;font-size:12.5px;color:var(--fg2)}
+.fmt .warn{margin-top:8px;font-size:13px;color:#a15c00}
+.fmt .fl{margin:10px 0 0;padding:0;list-style:none;font-size:13px}
+.fmt .fl li{display:flex;gap:8px;align-items:center;padding:4px 0;border-top:1px solid var(--line)}
+.fmt .fl li:first-child{border-top:0}
+.fmt .fl .tg{font-weight:700;font-size:11.5px;background:color-mix(in srgb,var(--a) 14%,transparent);color:var(--a);padding:2px 8px;border-radius:999px}
+.fmt .fl .tg.no{background:#eef0f4;color:#667}
 </style></head>
 <body>
 <div class="wrap">
@@ -257,7 +270,7 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 /* ========== S4C Hub v2.0 — wired to real backend ========== */
 var TOKEN='__S4C_TOKEN__';
 var $=function(i){return document.getElementById(i)};
-var PAGE_VER='3.1';
+var PAGE_VER='3.2';
 
 /* ---- tool metadata ---- */
 var TOOLS=[
@@ -340,7 +353,7 @@ function tiles(){
 
 /* ---- choose tool ---- */
 function choose(i){
- cur=i;fileOk=false;xOk=false;chosenFiles=[];chosenX=[];BATCH=0;QE={rows:[{slides:'',cond:'',note:''}]};
+ cur=i;fileOk=false;xOk=false;chosenFiles=[];chosenX=[];BATCH=0;WSEL='AUTO';QE={rows:[{slides:'',cond:'',note:''}]};
  var t=TOOLS[i];tiles();stepper(2);$('err').textContent='';
  $('pt').textContent=t.n;$('pw').textContent=t.d+' Accepts: '+t.acc+'.';
  var dz=function(id,label,acc){return '<div class="drop" id="'+id+'"><div class="blob" onclick="pickFile(\''+id+'\')" style="cursor:pointer" title="Choose file">+</div><div class="l" onclick="pickFile(\''+id+'\')" style="cursor:pointer"><b>'+label+'</b><span>Drag a file here or choose one ('+acc+')</span></div><button class="btn" onclick="pickFile(\''+id+'\')">Choose file</button></div>'};
@@ -353,6 +366,7 @@ function choose(i){
 }
 function bindDrop(id){var d=$(id);if(!d)return;['dragenter','dragover'].forEach(function(e){d.addEventListener(e,function(ev){ev.preventDefault();d.classList.add('over')})});['dragleave','drop'].forEach(function(e){d.addEventListener(e,function(ev){ev.preventDefault();d.classList.remove('over');if(e==='drop'&&ev.dataTransfer.files.length)acceptDropped(id,ev.dataTransfer.files)})})}
 function acceptDropped(id,files){
+ if(id==='d1')WSEL='AUTO';
  var t=TOOLS[cur],acc=(id==='d1'?t.acc:(t.extraAcc||'')).split(',').map(function(s){return s.trim().toLowerCase()});
  var good=[],bad=[];
  for(var i=0;i<files.length;i++){var f=files[i],ext='.'+f.name.split('.').pop().toLowerCase();if(acc.indexOf(ext)>=0)good.push(f);else bad.push(f.name)}
@@ -396,8 +410,32 @@ function qeAdd(){var L=qeList();QE.rows.push({slides:'',cond:L[0]?L[0][0]:'',not
 function qeDel(i){QE.rows.splice(i,1);if(!QE.rows.length)QE.rows.push({slides:'',cond:'',note:''});qeRender();updBtn()}
 function qeDropSheet(){xOk=false;chosenX=[];var d=$('d2');if(d){d.classList.remove('has');d.querySelector('.l').innerHTML='<b>'+esc(TOOLS[cur].extra)+'</b><span>Drag a file here or choose one ('+TOOLS[cur].extraAcc+')</span>';d.querySelector('.btn').textContent='Choose file'}qeRender();updBtn()}
 function updBtn(keep){var t=TOOLS[cur],ready=fileOk&&(!t.extra||xOk);
- if(isIF()){if(!keep)qeRender();var nl=qeLines().length;ready=fileOk&&(qeUseSheet()||nl>0);$('runBtn').disabled=!ready;$('runBtn').classList.toggle('hide',!ready);$('runBtn').textContent=qeUseSheet()?'Run tool':'Fix '+nl+' issue line'+(nl===1?'':'s');$('runHint').textContent=ready?'':(fileOk?(qeKind()==='word'?'Choose the issues to fix.':'Type the slide numbers and choose the issue, or add the issue report.'):'Add your file to continue.');return}$('runBtn').disabled=!ready;$('runBtn').classList.toggle('hide',!ready);$('runBtn').textContent=BATCH?'Run on '+BATCH+' files':'Run tool';$('runHint').textContent=ready?'':(fileOk?'Add the '+t.extra.toLowerCase()+' to continue.':'Add your file to continue.')}
+ if(isIF()){if(!keep)qeRender();var nl=qeLines().length;ready=fileOk&&(qeUseSheet()||nl>0);$('runBtn').disabled=!ready;$('runBtn').classList.toggle('hide',!ready);$('runBtn').textContent=qeUseSheet()?'Run tool':'Fix '+nl+' issue line'+(nl===1?'':'s');$('runHint').textContent=ready?'':(fileOk?(qeKind()==='word'?'Choose the issues to fix.':'Type the slide numbers and choose the issue, or add the issue report.'):'Add your file to continue.');return}$('runBtn').disabled=!ready;$('runBtn').classList.toggle('hide',!ready);$('runBtn').textContent=BATCH?'Run on '+BATCH+' files':'Run tool';$('runHint').textContent=ready?'':(fileOk?'Add the '+t.extra.toLowerCase()+' to continue.':'Add your file to continue.');wfDraw()}
 
+
+/* ---- Word Tool: book format (found from the file name, or chosen here) ---- */
+var WFMT={
+ LOUT:{n:'LOUT - Lecture Outline',rules:['Section titles (shaded lines such as Unit Summary, Knowledge Objectives) become Heading 1.','Sub-headings keep their order as Heading 2, Heading 3.',"The book's own outline styles (LO_1_A, LO_2_1) are kept; a wrong list level is corrected.",'Chapter title line becomes Title.']},
+ LPxx:{n:'LPxx - Lesson Plan',rules:['Chapter title and lecture title lines become Title.',"The book's H1 style becomes Heading 1; section lines such as Chapter Overview and Teaching Tips are set from the team section list.",'Bold lines inside a section stay plain text.','Typed bullets and numbers are turned into real lists.']},
+ EXLP:{n:'EXLP - EMS Lesson Plan',rules:['No special rules for this format yet - the standard fix is used.'],ask:true},
+ SESx:{n:'SESx - Skill Sheet',rules:['The skill title line (SKILL_TTL) becomes Heading 1.','Everything else keeps its style.']},
+ DCxx:{n:'DCxx - Discussion Chapter',rules:['No special rules for this format yet - the standard fix is used.'],ask:true},
+ STD:{n:'Standard (no format)',rules:['The tool decides from the document: finds headings, fixes list levels, joins split paragraphs.']}
+};
+var WORDER=['LOUT','LPxx','EXLP','SESx','DCxx','STD'],WSEL='AUTO';
+function wfDetect(name){var m=/_(LOUT|LPxx|EXLP|SESx|DCxx)(?=[_.\s])/i.exec(name);if(m){return WORDER.filter(function(x){return x.toLowerCase()===m[1].toLowerCase()})[0]}return 'STD'}
+function wfFmt(name){return WSEL==='AUTO'?wfDetect(name):WSEL}
+function wfDraw(){var b=$('fmtBox'),t=(typeof cur==='number'&&cur!==null)?TOOLS[cur]:null;
+ if(!t||t.file!=='Word_Fixer.ps1'||!fileOk||!chosenFiles||!chosenFiles.length){if(b)b.remove();return}
+ var names=chosenFiles.map(function(f){return typeof f==='string'?f.split(/[\\/]/).pop():f.name}),first=wfFmt(names[0]),f=WFMT[first],many=names.length>1;
+ var opts='<option value="AUTO"'+(WSEL==='AUTO'?' selected':'')+'>Auto - from the file name</option>'+WORDER.map(function(k){return '<option value="'+k+'"'+(WSEL===k?' selected':'')+'>'+WFMT[k].n+'</option>'}).join('');
+ var found=WSEL==='AUTO'&&wfDetect(names[0])!=='STD';
+ var note=WSEL==='AUTO'?(many?'<span class="auto">Each file gets the format its name shows.</span>':(found?'<span class="auto"><b>&#10003; Found from the file name</b> ('+esc(names[0])+')</span>':'<span class="auto">The file name does not show a format, so the standard fix is used. You can choose one.</span>')):'<span class="auto">You chose this format for '+(many?'all files':'this file')+'.</span>';
+ var list=many?'<ul class="fl">'+names.map(function(n){var k=wfFmt(n);return '<li><span class="tg'+(k==='STD'?' no':'')+'">'+(k==='STD'?'Standard':k)+'</span>'+esc(n)+'</li>'}).join('')+'</ul>':'';
+ if(!b){b=document.createElement('div');b.id='fmtBox';b.className='fmt';var r=$('drops');r.parentNode.insertBefore(b,r.nextSibling)}
+ b.innerHTML='<div class="r1"><label for="fmtSel">Format</label><select id="fmtSel" onchange="WSEL=this.value;wfDraw()">'+opts+'</select>'+note+'</div>'+list+
+  (many?'':'<ul>'+f.rules.map(function(x){return '<li>'+x+'</li>'}).join('')+'</ul>')+
+  '<div class="keep">The integrity check still runs after the fix, and the text of the document is never changed.</div>'}
 /* ---- per-tool update row ---- */
 function tupd(){var el=$('tupd');if(!el||cur===null)return;var t=TOOLS[cur],v=vOf(t.n),s=TUS[t.n],h='';
  var btn=function(l,f,p){return '<button class="btn sm'+(p?' pri':'')+'" onclick="'+f+'">'+l+'</button>'};
@@ -419,6 +457,7 @@ function refresh(){tupd();tiles();if(!anyNew())$('updBtn').textContent='Check fo
 /* ---- run tool ---- */
 function runTool(){var t=TOOLS[cur];resolveFiles(function(mainFiles,extraFiles){
  var body={tool:t.file,files:mainFiles};
+ if(t.file==='Word_Fixer.ps1')body.format=WSEL;
  if(t.file==='AltText_Tool.ps1'&&extraFiles.length){body.files=mainFiles;body.chapter=''}
  else if(t.file==='Issue_Fixer.ps1'&&!qeUseSheet()){body.lines=qeLines()}
  else if(extraFiles.length){body.files=mainFiles.concat(extraFiles)}

@@ -776,6 +776,7 @@ while ($listener.IsListening -and -not $quit) {
                 if ($skipped.Count -gt 0 -and ($good.Count -eq 0 -or $f -eq 'AltText_Tool.ps1' -or $f -eq 'Issue_Fixer.ps1')) { Send $res 400 'text/plain' ($badZip + ' could not be opened (' + $badWhy + '). It may be damaged, still open in Office, or not a real Office file - close it, open it in Office, save it again and retry.') $null; break }
                 $ok = @($good)
                 $envs = @{}; $jobFiles = $ok
+                if ($f -eq 'Word_Fixer.ps1' -and ([string]$b.format) -match '^(AUTO|LOUT|LPxx|EXLP|SESx|DCxx|STD)$') { $envs['WF_FORMAT'] = [string]$b.format }
                 if ($f -eq 'AltText_Tool.ps1') {
                     $pp = @($ok | Where-Object { $_.ToLowerInvariant().EndsWith('.pptx') -or $_.ToLowerInvariant().EndsWith('.docx') }); $xx = @($ok | Where-Object { $_.ToLowerInvariant().EndsWith('.xlsx') }); $cc = @($ok | Where-Object { $_.ToLowerInvariant().EndsWith('.csv') })
                     if ($pp.Count -eq 0 -or $xx.Count -eq 0) { Send $res 400 'text/plain' 'Alt Text Tool needs the deck (.pptx) or Word file (.docx) and the Excel file (.xlsx)' $null; break }

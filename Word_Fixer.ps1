@@ -16,7 +16,7 @@
 # Version 3: the fixes above are only the SUGGESTION. A page opens in the browser where you choose each heading / list level, then Save
 # ("<name> Remediated.docx"). Set WF_AUTO=1 to save the automatic result as "<name> Fixed.docx" without the page.
 # The original file is never changed.
-$WF_VERSION = '3.2'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '3.3'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -371,6 +371,18 @@ function Step-ListLabels($state, $paras, [int]$upTo, $nsm, $sty, $snsm, $num, $n
     $state.pos = [math]::Max($state.pos, $upTo)
 }
 
+
+# ----------------------------------------------------------------- book format (chosen on the page, or found from the file name)
+# WF_FORMAT: AUTO (default) = from the file name, or LOUT / LPxx / EXLP / SESx / DCxx / STD. The text of the document is never changed.
+$WF_FORMAT_NAMES = @{ 'LOUT' = 'LOUT - Lecture Outline'; 'LPxx' = 'LPxx - Lesson Plan'; 'EXLP' = 'EXLP - EMS Lesson Plan'; 'SESx' = 'SESx - Skill Sheet'; 'DCxx' = 'DCxx - Discussion Chapter'; 'STD' = 'Standard (no format)' }
+function Get-WfFormat([string]$path) {
+    $want = [string]$env:WF_FORMAT
+    foreach ($k in $WF_FORMAT_NAMES.Keys) { if ($want -ieq $k) { return $k } }
+    $m = [regex]::Match([IO.Path]::GetFileName($path), '_(LOUT|LPxx|EXLP|SESx|DCxx)(?=[_.\s])', 'IgnoreCase')
+    if ($m.Success) { foreach ($k in $WF_FORMAT_NAMES.Keys) { if ($m.Groups[1].Value -ieq $k) { return $k } } }
+    return 'STD'
+}
+
 # ----------------------------------------------------------------- the fix
 function Repair-Docx([string]$inPath, [string]$outPath) {
     Copy-Item -LiteralPath $inPath -Destination $outPath -Force
@@ -392,6 +404,24 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
         $labelsBefore = Get-ListLabels $paras $nsm $sty $snsm $num $nnsm $defStyle
         $pStyleOf = { param($p) $v = WAttr (SSN $p 'w:pPr/w:pStyle' $nsm) 'val'; if ($v) { $v } else { $defStyle } }
         $usedIds = @{}; foreach ($p in $paras) { $usedIds[(& $pStyleOf $p)] = $true }
+        $script:Format = Get-WfFormat $inPath
+        $report.Add('Format: ' + $WF_FORMAT_NAMES[$script:Format] + $(if ([string]$env:WF_FORMAT -and [string]$env:WF_FORMAT -ine 'AUTO') { ' (chosen on the page)' } elseif ($script:Format -ne 'STD') { ' (found from the file name)' } else { '' }) + $(if ($script:Format -eq 'EXLP' -or $script:Format -eq 'DCxx') { ' - no special rules for this format yet, the standard fix is used' } else { '' }))
+        if ($script:Format -eq 'SESx') {
+            # skill sheet: only the skill title line (SKILL_TTL) becomes Heading 1; everything else keeps its style
+            $nT = 0
+            foreach ($p in $paras) {
+                $sid0 = & $pStyleOf $p; $nm0 = if ($info.ContainsKey($sid0)) { [string]$info[$sid0].name } else { '' }
+                if ($nm0 -match '^(?i)SKILL[_\s]?TTL$' -and (Get-ParaText $p $nsm).Trim()) {
+                    $tgt = Use-BuiltinStyle $sty $snsm $info 'heading 1' 'Heading1' $null $usedIds 0
+                    Set-StyleKeepLook $p $nsm $info $snsm $sty $sid0 $tgt $defStyle; $nT++
+                }
+            }
+            Write-Entry $zip 'word/document.xml' $doc.OuterXml
+            Write-Entry $zip 'word/styles.xml' $sty.OuterXml
+            $report.Add('Skill title set to Heading 1: ' + $nT)
+            if ($nT -eq 0) { $report.Add('Nothing needed fixing in this file.') }
+            return ,$report
+        }
         # Learned from the team's finished lesson plans and lecture outlines (30 files): these books keep their own outline styles and
         # their bold lines stay plain text; only the section headings are set, from the team's section list.
         $script:LessonPlan = $false; $script:TeamBook = $false
@@ -400,6 +430,9 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
         if ($secHit.Count -ge 6 -and $secHit.ContainsKey('chapter overview') -and $secHit.ContainsKey('presentation overview')) { $script:LessonPlan = $true }
         $loCount = 0; foreach ($p in $paras) { $sid0 = & $pStyleOf $p; if ($info.ContainsKey($sid0) -and ([string]$info[$sid0].name) -match '(?i)lect_?outln\d') { $loCount++ } }
         if ($script:LessonPlan -or $loCount -ge 10) { $script:TeamBook = $true }
+        # a format chosen on the page (or found in the file name) decides the team layout; otherwise the document is read as before
+        if ($script:Format -eq 'LPxx') { $script:LessonPlan = $true; $script:TeamBook = $true }
+        elseif ($script:Format -eq 'LOUT') { $script:TeamBook = $true }
         $joined = 0; $levelFixes = 0
 
         Write-Host ('    ' + 'Reading the document and finding headings...') -ForegroundColor DarkGray
