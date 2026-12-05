@@ -16,7 +16,7 @@
 # Version 3: the fixes above are only the SUGGESTION. A page opens in the browser where you choose each heading / list level, then Save
 # ("<name> Remediated.docx"). Set WF_AUTO=1 to save the automatic result as "<name> Fixed.docx" without the page.
 # The original file is never changed.
-$WF_VERSION = '3.5'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '3.6'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -1245,7 +1245,7 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
             $curG.total++
             if ($mk.Count -gt 0) { $curG.items.Add(@{ p = $p; cands = $mk }); $prevItem = $true } else { $prevItem = $false }
         }
-        $nOutline = 0
+        $nOutline = 0; $script:RenumNotes = @()
         foreach ($g in $outGroups) {
             if ($g.items.Count -lt 4 -or $g.items.Count -lt [math]::Ceiling($g.total * 0.5)) { continue }
             # work out the level of every marker line: a marker that carries on a level (next number / letter) stays on it;
@@ -1262,8 +1262,8 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                     }
                 }
                 if (-not $pick) {
-                    # numbers that jump (a missing number): stays on the level of that kind if it was used before
-                    foreach ($c in $it.cands) { for ($j = $stack.Count - 1; $j -ge 0; $j--) { if ($stack[$j].kind -eq $c.kind -and $c.value -gt $stack[$j].last) { $pick = $c; $lv = $j; $jump = $true; break } }; if ($pick) { break } }
+                    # a number that jumps far ahead (for example XV. after VII.: more than two numbers missing) carries on from the number before it; a small gap keeps the typed number
+                    foreach ($c in $it.cands) { for ($j = $stack.Count - 1; $j -ge 0; $j--) { if ($stack[$j].kind -eq $c.kind -and $c.value -gt $stack[$j].last) { if ($c.value - $stack[$j].last -gt 2) { $pick = @{ kind = $c.kind; value = ($stack[$j].last + 1); len = $c.len; typed = $c.value }; $it.renum = $true } else { $pick = $c; $jump = $true }; $lv = $j; break } }; if ($pick) { break } }
                 }
                 if (-not $pick) {
                     # same kind of marker as a level in use (a repeated or out-of-order number): stays on that level
@@ -1276,6 +1276,7 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                 while ($stack.Count -gt $lv) { $stack.RemoveAt($stack.Count - 1) }
                 $stack.Add(@{ kind = $pick.kind; last = $pick.value })
                 $it.pick = $pick; $it.lv = $lv; $it.restart = $restart; $it.jump = $jump
+                if ($it.renum) { $script:RenumNotes += ("'" + (((Get-ParaText $it.p $nsm).Substring([math]::Min($pick.len, (Get-ParaText $it.p $nsm).Length)).Trim()) -replace '^(.{50}).+$', '$1...') + "' typed " + (Format-Number $pick.kind $pick.typed) + ' now ' + (Format-Number $pick.kind $pick.value)) }
             }
             if (-not $ok) { continue }
             $maxLv = ($g.items | ForEach-Object { $_.lv } | Measure-Object -Maximum).Maximum
@@ -1292,7 +1293,16 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                 $fmtName = switch ($kd) { 'pLowerRoman' { 'lowerRoman' } 'pLowerLetter' { 'lowerLetter' } default { $kd } }
                 $txt = if ($kd -like 'p*') { '(%' + ($d + 1) + ')' } else { '%' + ($d + 1) + '.' }
                 # indent of the first line at this level: the marker sits where the typed one did
-                $rep = $null; foreach ($it in $g.items) { if ($it.lv -eq $d) { $rep = $it.p; break } }
+                # (every line of a level gets the indent most lines of that level already have, so the levels line up)
+                $rep = $null; $bestN = 0; $cntI = @{}
+                foreach ($it in $g.items) {
+                    if ($it.lv -ne $d) { continue }
+                    $dd0 = SSN $it.p 'w:pPr/w:ind' $nsm
+                    if (-not $dd0) { $sp0 = Get-ChainProps $info $snsm (& $pStyleOf $it.p) 'pPr'; if ($sp0.ContainsKey('ind')) { $dd0 = $sp0['ind'] } }
+                    $k0 = if ($dd0) { [string](WAttr $dd0 'left') + '|' + [string](WAttr $dd0 'start') + '|' + [string](WAttr $dd0 'hanging') + '|' + [string](WAttr $dd0 'firstLine') } else { 'none' }
+                    $cntI[$k0] = 1 + [int]$cntI[$k0]
+                    if ($cntI[$k0] -gt $bestN) { $bestN = $cntI[$k0]; $rep = $it.p }
+                }
                 $indL = 720 * ($d + 1) / 2; $hang = 360
                 if ($rep) {
                     $dd = SSN $rep 'w:pPr/w:ind' $nsm
@@ -1337,11 +1347,13 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                 $pPr = $p.SelectSingleNode('w:pPr', $nsm); if (-not $pPr) { $pPr = New-W $doc 'pPr'; [void]$p.PrependChild($pPr) }
                 $pn = $pPr.SelectSingleNode('w:numPr', $nsm); if (-not $pn) { $pn = New-W $doc 'numPr'; [void]$pPr.AppendChild($pn); Sort-Kids $pPr $PPR_ORDER }
                 foreach ($x in @($pn.ChildNodes)) { [void]$pn.RemoveChild($x) }
+                $di = $pPr.SelectSingleNode('w:ind', $nsm); if ($di) { [void]$pPr.RemoveChild($di) }   # the indent now comes from the list level, the same for every line of that level
                 $il = New-W $doc 'ilvl'; Set-WAttr $il 'val' ([string]$lv); [void]$pn.AppendChild($il)
                 $ni = New-W $doc 'numId'; Set-WAttr $ni 'val' $curNum; [void]$pn.AppendChild($ni)
                 $nOutline++
             }
         }
+        foreach ($rn in @($script:RenumNotes)) { $report.Add('Lists: numbering that jumped ahead was made continuous - ' + $rn) }
         if ($nOutline) { $report.Add("Lists: $nOutline typed outline line(s) (I. / A. / 1. / a. / i. ...) made one real multilevel list - first marker after a heading is level 1, each kind under it one level deeper (same numbers shown)") }
 
         Write-Host ('    ' + 'Turning typed numbers into real lists...') -ForegroundColor DarkGray
