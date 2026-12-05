@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>S4C Tools</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="s4c-hub-version" content="2.7">
+<meta name="s4c-hub-version" content="2.8">
 <style>
 :root{--sans:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
 --bg:#f4f6fb;--bg2:#ffffff;--card:#ffffff;--card2:#eef1f8;--line:#dfe4ee;--fg:#152033;--fg2:#44506a;--fg3:#77839b;
@@ -239,7 +239,7 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 /* ========== S4C Hub v2.0 — wired to real backend ========== */
 var TOKEN='__S4C_TOKEN__';
 var $=function(i){return document.getElementById(i)};
-var PAGE_VER='2.7';
+var PAGE_VER='2.8';
 
 /* ---- tool metadata ---- */
 var TOOLS=[
@@ -518,7 +518,7 @@ function closeUpd(){$('updPop').classList.add('hide');$('updBtn').setAttribute('
 function checkUpd(force){var p=$('updPop');if(!force&&!p.classList.contains('hide')){closeUpd();return}p.classList.remove('hide');$('updBtn').setAttribute('aria-expanded','true');window._updState='checking';p.innerHTML=updHtml();setGH('chk');api('/api/updateall',{quiet:true}).then(function(){pollUpdateAll()}).catch(function(){window._updState='';p.innerHTML=updHtml()})}
 function applyHubUpdate(h){if(!h)return;
  if(h.restart&&h.canRestart){toast('S4C Tools was updated. Restarting...');setTimeout(function(){api('/api/restart',{quiet:true}).catch(function(){});var tries=0,iv=setInterval(function(){tries++;fetch('/?t='+Date.now(),{cache:'no-store'}).then(function(r){if(r.ok){clearInterval(iv);location.reload()}}).catch(function(){});if(tries>40){clearInterval(iv);location.reload()}},1500)},1200)}
- else if(!h.restart&&h.version&&h.version!==PAGE_VER){toast('S4C Tools was updated. Reloading...');setTimeout(function(){location.reload()},1500)}}
+ else if(!h.restart&&((h.version&&h.version!==PAGE_VER)||h.htmlChanged)){toast('S4C Tools was updated. Reloading...');setTimeout(function(){location.reload()},1500)}}
 function pollUpdateAll(){var iv=setInterval(function(){api('/api/updateallstatus',{quiet:true}).then(function(d){if(!d.done)return;clearInterval(iv);
  d.tools.forEach(function(t){var v=vOf(t.name);if(!v)return;v[4]=t.status;v[5]=t.message;
   if(t.status==='updated'){var m=(t.message||'').match(/Updated (\S+) -> (\S+)/),m2=(t.message||'').match(/\((\S+)\)/);v[6]=v[1];if(m){v[6]=m[1];v[1]=m[2]}else if(m2)v[1]=m2[1];v[2]=v[1];PREV[t.name]=1}
@@ -588,7 +588,7 @@ function loadState(){api('/api/state'+(DAY&&DAY!==TODAY?'?day='+encodeURICompone
 function loadWorkLog(){api('/api/state'+(DAY&&DAY!==TODAY?'?day='+encodeURIComponent(DAY):''),{quiet:true}).then(function(d){LOG=d.rows||[];drawLog()}).catch(function(){})}
 
 /* ---- init ---- */
-(function(){loadPrefs();loadState();setInterval(function(){if(JOB_POLL||window._updState)return;api('/api/hub',{quiet:true}).then(function(d){if(!d||!d.done)return;var newer=d.version&&d.version!==PAGE_VER;if(!newer&&!d.restart)return;$('verPill').textContent='Hub v'+(d.version||PAGE_VER);
+(function(){try{$('verPill').textContent='Hub v'+PAGE_VER}catch(e){}loadPrefs();loadState();setInterval(function(){if(JOB_POLL||window._updState)return;api('/api/hub',{quiet:true}).then(function(d){if(!d||!d.done)return;var newer=(d.version&&d.version!==PAGE_VER)||d.htmlChanged;if(!newer&&!d.restart)return;$('verPill').textContent='Hub v'+(d.version||PAGE_VER);
  if(d.restart&&!d.canRestart){if(!window._toldReopen){window._toldReopen=1;toast('A new version of S4C Tools is ready. Close it and open it again.')}return}
  applyHubUpdate({restart:d.restart,canRestart:d.canRestart,version:d.version})}).catch(function(){})},20000)})();
 </script></body></html>

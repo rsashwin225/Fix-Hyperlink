@@ -1,7 +1,7 @@
 # S4C SELFUPDATE SCRIPT - keeps the S4C Tools page files up to date from the 'updated-hub' branch on GitHub.
-# S4C-FILE-VERSION: 4.0
-# Started in the background by S4C_Hub.ps1. A file is replaced only when GitHub has a HIGHER version number
-# and the downloaded file is complete. The tool scripts are not touched here (each tool is checked when it is run).
+# S4C-FILE-VERSION: 5.0
+# Started in the background by S4C_Hub.ps1. A file is replaced whenever the copy on GitHub is different from the copy on this PC
+# (no version number needed) and the downloaded file is complete. The tool scripts are not touched here (each tool is checked when it is run).
 param([switch]$CheckOnly)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -53,11 +53,18 @@ foreach ($f in $files) {
     if ($new.Length -lt 1000 -or $new -notmatch [regex]::Escape($f.M)) { continue }
     if ($f.Ps) { $e = $null; $t = $null; [void][Management.Automation.Language.Parser]::ParseInput($new, [ref]$t, [ref]$e); if ($e -and $e.Count) { continue } }
     $vn = V $new $f.R; $vo = V $old $f.R
-    if ($vn -and (-not $vo -or $vn -gt $vo) -and $CheckOnly) { $updated += ('available: ' + $f.F + ' ' + $(if ($vo) { $vo } else { 'new' }) + ' -> ' + $vn) }
-    elseif ($vn -and (-not $vo -or $vn -gt $vo)) {
+    # GitHub is the master copy: replace whenever the content is different (line endings and trailing spaces do not count)
+    $same = ((($new -replace '\s+', ' ').Trim()) -eq (($old -replace '\s+', ' ').Trim()))
+    if ($same) { if ($f.F -eq 'S4C_Hub.ps1') { Remove-Item -LiteralPath ($local + '.new') -Force -ErrorAction SilentlyContinue }; continue }
+    $lo = $(if ($vo) { [string]$vo } else { 'this PC' }); $ln = $(if ($vn) { [string]$vn } else { 'GitHub' })
+    if ($CheckOnly) { $updated += ('available: ' + $f.F + ' ' + $lo + ' -> ' + $ln) }
+    else {
         if ($old) { try { $pd = Join-Path $PSScriptRoot '_previous'; if (-not (Test-Path -LiteralPath $pd)) { [void](New-Item -ItemType Directory -Path $pd -Force) }; [IO.File]::WriteAllText((Join-Path $pd $f.F), $old, (New-Object Text.UTF8Encoding($false))) } catch {} }
-        [IO.File]::WriteAllText($local, $new, (New-Object Text.UTF8Encoding($false)))
-        $updated += ($f.F + ' ' + $(if ($vo) { $vo } else { 'new' }) + ' -> ' + $vn)
+        # the hub script itself is running right now: when S4C Tools.cmd started it, the new copy waits next to it as S4C_Hub.ps1.new
+        # and the launcher puts it in place while the hub is stopped (replacing a running script is what breaks restarts on some PCs)
+        if ($f.F -eq 'S4C_Hub.ps1' -and $env:S4C_FROM_CMD -eq '1') { [IO.File]::WriteAllText(($local + '.new'), $new, (New-Object Text.UTF8Encoding($false))) }
+        else { [IO.File]::WriteAllText($local, $new, (New-Object Text.UTF8Encoding($false))) }
+        $updated += ($f.F + ' ' + $lo + ' -> ' + $ln)
     }
 }
 # the team settings file (which tools are hidden): a plain data file, replaced only when GitHub has a valid, different one

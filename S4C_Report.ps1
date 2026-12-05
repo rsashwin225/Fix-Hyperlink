@@ -1,5 +1,5 @@
 # S4C REPORT SCRIPT - makes the daily work report from the work log the tools keep on this PC.
-# S4C-FILE-VERSION: 4.0
+# S4C-FILE-VERSION: 5.0
 # The log is %LOCALAPPDATA%\S4C_Tools\WorkLog\worklog.tsv (one line per file a tool saved).
 $ErrorActionPreference = 'Stop'
 $ci = [Globalization.CultureInfo]::InvariantCulture

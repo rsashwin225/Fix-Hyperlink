@@ -1,5 +1,5 @@
 # S4C HUB SCRIPT - the S4C Tools window. Runs a small page on this PC only (http://localhost) and opens it
-# S4C-FILE-VERSION: 4.0
+# S4C-FILE-VERSION: 5.0
 # in the browser. From the page you pick a tool, it checks GitHub for that one tool, then opens the tool
 # in its own window exactly as before. Close this window to close S4C Tools.
 $ErrorActionPreference = 'Stop'
@@ -404,6 +404,9 @@ function Read-XlsxRows([string]$path) {
 $hubVerRx = '# S4C-FILE-VERSION: ([0-9.]+)'
 function Get-HubVer { try { $m = [regex]::Match([IO.File]::ReadAllText($PSCommandPath), $hubVerRx); if ($m.Success) { return [version]$m.Groups[1].Value } } catch {}; return $null }
 $startVer = Get-HubVer
+function Get-FileSig([string]$f) { try { return (([IO.File]::ReadAllText($f, [Text.Encoding]::UTF8) -replace '\s+', ' ').Trim()).GetHashCode().ToString() + ':' + ([IO.File]::ReadAllText($f, [Text.Encoding]::UTF8)).Length } catch { return '' } }
+$startSig = Get-FileSig $PSCommandPath
+$script:servedSig = ''
 $hubBase = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [IO.Path]::GetTempPath() }
 $resumeFile = Join-Path (Join-Path $hubBase 'S4C_Tools') 'resume.txt'
 $resumePort = 0; $resumeTok = ''
@@ -679,6 +682,7 @@ while ($listener.IsListening -and -not $quit) {
         }
         if ($path -eq '/' -or $path -eq '/index.html') {
             $html = [IO.File]::ReadAllText((Join-Path $here 'S4C_Hub.html'), [Text.Encoding]::UTF8).Replace('__S4C_TOKEN__', $token)
+            $script:servedSig = Get-FileSig (Join-Path $here 'S4C_Hub.html')
             Send $res 200 'text/html; charset=utf-8' $html $null; continue
         }
         if ($path.StartsWith('/api/') -and $req.Headers['X-S4C'] -ne $token -and $q['t'] -ne $token) { Send $res 403 'text/plain' 'no' $null; continue }
@@ -987,13 +991,13 @@ while ($listener.IsListening -and -not $quit) {
                     $hv = ''; try { $hv = [regex]::Match([IO.File]::ReadAllText((Join-Path $here 'S4C_Hub.html')), 'name="s4c-hub-version" content="([0-9.]+)"').Groups[1].Value } catch {}
                     $avail = @($hl | Where-Object { $_ -like 'available: S4C_*' } | ForEach-Object { $_.Substring(11) })
                     $didUpd = @($hl | Select-Object -Skip 1 | Where-Object { $_ -like 'S4C_*' -and $_ -notlike 'S4C_Config*' })
-                    $next = ''; foreach ($x in ($avail + $didUpd)) { if ($x -match '^S4C_Hub\.html \S+ -> (\S+)') { $next = $Matches[1] } }
+                    $next = ''; foreach ($x in ($avail + $didUpd)) { if ($x -match '^S4C_Hub\.html .+ -> (\d[\d.]*)$') { $next = $Matches[1] } }
                     $why = ''; foreach ($x in $hl) { if ($x -like 'reason: *') { $why = $x.Substring(8) } }
                     $didUpd = @($didUpd | Where-Object { $_ -notlike 'reason: *' })
                     $hst = if ($hl.Count -eq 0) { 'unknown' } elseif ($hl[0] -eq 'offline') { 'offline' } elseif ($avail.Count) { 'available' } elseif ($didUpd.Count) { 'updated' } else { 'latest' }
                     if ($hst -ne 'latest') { Write-HubLog ('update: hub ' + $hst + ' ' + ($hl -join ' | ')) }
                     $nowVer = Get-HubVer
-                    $hub = [ordered]@{ status = $hst; reason = $why; version = $hv; next = $next; files = @($avail + $didUpd); restart = [bool]($startVer -and $nowVer -and $nowVer -gt $startVer); canRestart = ($env:S4C_FROM_CMD -eq '1') }
+                    $hub = [ordered]@{ status = $hst; reason = $why; version = $hv; next = $next; files = @($avail + $didUpd); restart = [bool](Test-Path -LiteralPath ($PSCommandPath + '.new')) -or [bool]($startSig -and (Get-FileSig $PSCommandPath) -ne $startSig); htmlChanged = [bool]($script:servedSig -and (Get-FileSig (Join-Path $here 'S4C_Hub.html')) -ne $script:servedSig); canRestart = ($env:S4C_FROM_CMD -eq '1') }
                 }
                 Send $res 200 'application/json' (ToJson ([ordered]@{ done = $done; tools = $list; hub = $hub })) $null
             }
@@ -1002,8 +1006,8 @@ while ($listener.IsListening -and -not $quit) {
                 $st = ''; $upd = @()
                 if ($done -and (Test-Path -LiteralPath $selfStatus)) { $lines = [IO.File]::ReadAllText($selfStatus).Split("`n") | Where-Object { $_ }; if ($lines) { $st = $lines[0]; $upd = @($lines | Select-Object -Skip 1) } }
                 $hv = [regex]::Match([IO.File]::ReadAllText((Join-Path $here 'S4C_Hub.html')), 'name="s4c-hub-version" content="([0-9.]+)"').Groups[1].Value
-                $nowVer = Get-HubVer; $need = [bool]($startVer -and $nowVer -and $nowVer -gt $startVer)
-                Send $res 200 'application/json' (ToJson ([ordered]@{ done = $done; status = $st; updated = $upd; version = $hv; restart = $need; canRestart = ($env:S4C_FROM_CMD -eq '1') })) $null
+                $nowVer = Get-HubVer; $need = [bool](Test-Path -LiteralPath ($PSCommandPath + '.new')) -or [bool]($startSig -and (Get-FileSig $PSCommandPath) -ne $startSig); $hc = [bool]($script:servedSig -and (Get-FileSig (Join-Path $here 'S4C_Hub.html')) -ne $script:servedSig)
+                Send $res 200 'application/json' (ToJson ([ordered]@{ done = $done; status = $st; updated = $upd; version = $hv; restart = $need; htmlChanged = $hc; canRestart = ($env:S4C_FROM_CMD -eq '1') })) $null
             }
             '/api/restart' {
                 # applies an update of this program: it ends with code 75 and the launcher starts it again on the same address
