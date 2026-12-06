@@ -1,5 +1,5 @@
 # S4C HUB SCRIPT - the S4C Tools window. Runs a small page on this PC only (http://localhost) and opens it
-# S4C-FILE-VERSION: 5.1
+# S4C-FILE-VERSION: 5.2
 # in the browser. From the page you pick a tool, it checks GitHub for that one tool, then opens the tool
 # in its own window exactly as before. Close this window to close S4C Tools.
 $ErrorActionPreference = 'Stop'
@@ -344,6 +344,7 @@ function Get-JobProgress($j) {
         elseif ($t -match '^Saved:\s*(.+?)\s*$') { $sv = $Matches[1]; if ($sv -match '(?i)\.xlsx$') { $p.issueReport = $sv } else { $p.saved++ } }
         elseif ($t -match '^Slides:\s*(\d+)\s*$') { $p.units += [int]$Matches[1] }
         elseif ($t -match 'The review page is open at') { $p.serving = $true }
+        elseif ($t -match '^Look:\s*(\{.*\})\s*$') { try { $p.look = ($Matches[1] | ConvertFrom-Json) } catch { } }
         elseif ($t -match '^Result:\s*([^|]*)\|([^|]*)\|([^|]*)\|(.*)$') { if ($p.results.Count -lt 800) { $p.results += , @{ slide = $Matches[1]; issue = $Matches[2]; status = $Matches[3]; why = $Matches[4] } } }
         elseif ($t -match '^(Integrity check (skipped|could not finish)|The text integrity check could not run)') { $p.integrityFailed = $true }
         elseif ($t -match '^Integrity:\s*(.+)$') { $p.integrity = $Matches[1]; $p.checkDone++ }

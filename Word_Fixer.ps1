@@ -16,7 +16,12 @@
 # Version 3: the fixes above are only the SUGGESTION. A page opens in the browser where you choose each heading / list level, then Save
 # ("<name> Remediated.docx"). Set WF_AUTO=1 to save the automatic result as "<name> Fixed.docx" without the page.
 # The original file is never changed.
-$WF_VERSION = '3.6'   # shown at the start of the window; the updater compares this number with GitHub
+#
+# Version 3.8: after the fix, a look check compares the remediated file with the original (text, spaces, tabs, punctuation, fonts,
+# sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow, list numbers and their look) and puts
+# back anything that changed, again and again until nothing is left (up to 5 rounds). Only the heading styles and the list levels
+# differ from the original. Then a page check in Word compares where every paragraph sits on every page. Paragraphs are never joined.
+$WF_VERSION = '3.8'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -266,7 +271,7 @@ function Remove-LeadingChars($p, $nsm, [int]$count) {
     foreach ($r in @($p.SelectNodes('.//w:r', $nsm))) {
         if ($done) { break }
         foreach ($ch in @($r.ChildNodes)) {
-            if ($ch.LocalName -eq 'rPr') { continue }
+            if ($ch.LocalName -eq 'rPr' -or $ch.LocalName -eq 'lastRenderedPageBreak') { continue }   # (a page-break marker in front of the number must not stop the clean-up)
             if ($ch.LocalName -eq 'tab' -or ($ch.LocalName -eq 't' -and $ch.InnerText.Length -eq 0)) { [void]$r.RemoveChild($ch); continue }
             $done = $true; break
         }
@@ -385,6 +390,7 @@ function Get-WfFormat([string]$path) {
 
 # ----------------------------------------------------------------- the fix
 function Repair-Docx([string]$inPath, [string]$outPath) {
+    $script:RenumTexts = @()
     Copy-Item -LiteralPath $inPath -Destination $outPath -Force
     $report = New-Object System.Collections.Generic.List[string]
     $zip = [IO.Compression.ZipFile]::Open($outPath, 'Update')
@@ -1276,6 +1282,7 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                 while ($stack.Count -gt $lv) { $stack.RemoveAt($stack.Count - 1) }
                 $stack.Add(@{ kind = $pick.kind; last = $pick.value })
                 $it.pick = $pick; $it.lv = $lv; $it.restart = $restart; $it.jump = $jump
+                if ($it.renum) { $script:RenumTexts += ((Get-ParaText $it.p $nsm).Substring([math]::Min($pick.len, (Get-ParaText $it.p $nsm).Length)).Trim()) }
                 if ($it.renum) { $script:RenumNotes += ("'" + (((Get-ParaText $it.p $nsm).Substring([math]::Min($pick.len, (Get-ParaText $it.p $nsm).Length)).Trim()) -replace '^(.{50}).+$', '$1...') + "' typed " + (Format-Number $pick.kind $pick.typed) + ' now ' + (Format-Number $pick.kind $pick.value)) }
             }
             if (-not $ok) { continue }
@@ -1406,6 +1413,13 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
             for ($qi = 0; $qi -lt $paras.Count; $qi++) { $paraIdx[$paras[$qi]] = $qi }
             $curLabels = $null; $labState = New-LabelState
             $sInfo3d = Get-StyleInfo $sty $snsm   # the styles do not change in this step: read them once
+            # real list items by style, in document order (to find the one before a typed item without scanning back)
+            $realIdx = @{}
+            for ($qi = 0; $qi -lt $paras.Count; $qi++) {
+                $q = $paras[$qi]; if (-not $q.ParentNode -or -not (& $isRealItem $q)) { continue }
+                $qs = [string](& $pStyleOf $q); if (-not $realIdx.ContainsKey($qs)) { $realIdx[$qs] = New-Object 'System.Collections.Generic.List[int]' }
+                $realIdx[$qs].Add($qi)
+            }
             foreach ($c in $toConvert) {
                 $sg = $c.seg
                 if ($sg.items.Count -lt 2) {
@@ -1414,7 +1428,11 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                     if ($sg.kind -ne 'decimal' -or $sg.first -lt 2) { continue }
                     $p0 = $sg.items[0].p; $lastReal = $null
                     # look back from the item for the nearest real list item in the same style (fast: no full scan)
-                    for ($qi = $paraIdx[$p0] - 1; $qi -ge 0; $qi--) { $q = $paras[$qi]; if ($q.ParentNode -and ((& $pStyleOf $q) -eq $sg.style) -and (& $isRealItem $q)) { $lastReal = $q; break } }
+                    $lst = $realIdx[[string]$sg.style]
+                    if ($lst) {
+                        $k = $lst.BinarySearch($paraIdx[$p0] - 1); if ($k -lt 0) { $k = (-bnot $k) - 1 }
+                        while ($k -ge 0) { $q = $paras[$lst[$k]]; if ($q.ParentNode -and (& $isRealItem $q)) { $lastReal = $q; break }; $k-- }
+                    }
                     if (-not $lastReal) { continue }
                     # list numbers up to this item (carried on from the last item, not worked out again from the start)
                     Step-ListLabels $labState $paras $paraIdx[$p0] $nsm $sty $snsm $num $nnsm $defStyle $sInfo3d; $curLabels = $labState.labels
@@ -1462,9 +1480,11 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                     $il = New-W $doc 'ilvl'; Set-WAttr $il 'val' $ilvl; [void]$pn.AppendChild($il)
                     $ni = New-W $doc 'numId'; Set-WAttr $ni 'val' $numId; [void]$pn.AppendChild($ni)
                     $nItems++
-                    # a sentence that was broken over two paragraphs ("...After carefully" / "checking the patient's ID ...")
-                    # or the rest of the question on the next line: joined into this list item
-                    $nx = $p.NextSibling
+                    $qs = [string](& $pStyleOf $p); if (-not $realIdx.ContainsKey($qs)) { $realIdx[$qs] = New-Object 'System.Collections.Generic.List[int]' }
+                    $pos = $realIdx[$qs].BinarySearch($paraIdx[$p]); if ($pos -lt 0) { $realIdx[$qs].Insert((-bnot $pos), $paraIdx[$p]) }
+                    # (paragraphs are never joined: the remediated file must look exactly like the original, so a sentence
+                    #  broken over two paragraphs stays as two paragraphs)
+                    $nx = $null
                     while ($nx -and $nx.LocalName -eq 'p' -and (Get-ParaText $nx $nsm).Trim() -and -not (& $typedOf $nx) -and -not (& $isRealItem $nx) -and (& $pStyleOf $nx) -eq (& $pStyleOf $p) -and (Get-ParaText $nx $nsm).Trim() -notmatch '^(?i)answer\b' -and -not $nx.SelectSingleNode('.//w:drawing|.//w:pict|.//w:object', $nsm)) {
                         $after2 = $nx.NextSibling
                         $blockEnds = (-not $after2) -or ($after2.LocalName -ne 'p') -or -not (Get-ParaText $after2 $nsm).Trim()
@@ -1511,9 +1531,8 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
             $an = $num.CreateElement('w', 'abstractNum', $NS_W); Set-WAttr $an 'abstractNumId' ([string]$uAbsId)
             $mt = New-W $num 'multiLevelType'; Set-WAttr $mt 'val' 'singleLevel'; [void]$an.AppendChild($mt)
             $lv = New-W $num 'lvl'; Set-WAttr $lv 'ilvl' '0'
-            $fmt = if ($isObj) { @('decimal', '%1.') } else { @('bullet', [string][char]0x2022) }
-            foreach ($pair in @(@('start', '1'), @('numFmt', $fmt[0]), @('lvlText', $fmt[1]), @('lvlJc', 'left'))) { $x = New-W $num $pair[0]; Set-WAttr $x 'val' $pair[1]; [void]$lv.AppendChild($x) }
-            $lp = New-W $num 'pPr'; $ind = New-W $num 'ind'; Set-WAttr $ind 'left' '720'; Set-WAttr $ind 'hanging' '360'; [void]$lp.AppendChild($ind); [void]$lv.AppendChild($lp)
+            # no marker is shown and the lines keep their own indent: the page looks exactly as before, only the structure is a list
+            foreach ($pair in @(@('start', '1'), @('numFmt', 'none'), @('suff', 'nothing'), @('lvlText', ''), @('lvlJc', 'left'))) { $x = New-W $num $pair[0]; Set-WAttr $x 'val' $pair[1]; [void]$lv.AppendChild($x) }
             [void]$an.AppendChild($lv)
             $firstNum = $num.SelectSingleNode('/w:numbering/w:num', $nnsm)
             if ($firstNum) { [void]$num.DocumentElement.InsertBefore($an, $firstNum) } else { [void]$num.DocumentElement.AppendChild($an) }
@@ -1525,11 +1544,11 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                 $pPr = $q.SelectSingleNode('w:pPr', $nsm); if (-not $pPr) { $pPr = New-W $doc 'pPr'; [void]$q.PrependChild($pPr) }
                 $pn = New-W $doc 'numPr'; $il = New-W $doc 'ilvl'; Set-WAttr $il 'val' '0'; [void]$pn.AppendChild($il)
                 $ni = New-W $doc 'numId'; Set-WAttr $ni 'val' ([string]$uNumId); [void]$pn.AppendChild($ni)
-                foreach ($x in @($pPr.SelectNodes('w:numPr|w:ind', $nsm))) { [void]$pPr.RemoveChild($x) }
+                foreach ($x in @($pPr.SelectNodes('w:numPr', $nsm))) { [void]$pPr.RemoveChild($x) }
                 [void]$pPr.AppendChild($pn); Sort-Kids $pPr $PPR_ORDER
                 $script:MarkerAdded[$q] = $true; $unmarked++
             }
-            $report.Add("Lists: " + $run.Count + " line(s) under '" + $ht + "' made a " + $(if ($isObj) { 'numbered' } else { 'bulleted' }) + " list (a marker is added in front of each line)")
+            $report.Add("Lists: " + $run.Count + " line(s) under '" + $ht + "' made a real list (no marker is added, so the lines look the same)")
         }
 
         # ---- checks the tool reports but does not change
@@ -1763,13 +1782,16 @@ function Invoke-TeamFormat($doc, $nsm, $sty, $snsm, $numRef, $nnsmRef, $info, [s
     $script:TFmaxNum = $maxNum
 
     # ---- b. typed bullets -> real bullets
-    $bulNum = $null
+    $bulNum = $null; $bulNums = @{}
     foreach ($p in $all) {
         if (SSN $p 'w:pPr/w:numPr/w:numId' $nsm) { continue }
         $sid = & $pStyleId $p; if ((& $styName $sid) -match '^(?i)(heading \d|title)') { continue }
         $t = Get-ParaText $p $nsm
         $m = [regex]::Match($t, $TEAM_BULLET_RX); if (-not $m.Success -or $t.Trim().Length -le $m.Length) { continue }
         if (Get-StyleChainValue $info $sid 'numPr') { continue }
+        $typedCh = $m.Value.Trim()
+        if (-not $bulNums) { $bulNums = @{} }
+        $bulNum = $bulNums[$typedCh]
         if (-not $bulNum) {
             $maxAbs++; $ab = New-W $num 'abstractNum'; Set-WAttr $ab 'abstractNumId' ([string]$maxAbs)
             $mt = New-W $num 'multiLevelType'; Set-WAttr $mt 'val' 'hybridMultilevel'; [void]$ab.AppendChild($mt)
@@ -1777,14 +1799,18 @@ function Invoke-TeamFormat($doc, $nsm, $sty, $snsm, $numRef, $nnsmRef, $info, [s
                 $lvl = New-W $num 'lvl'; Set-WAttr $lvl 'ilvl' ([string]$l)
                 $st = New-W $num 'start'; Set-WAttr $st 'val' '1'; [void]$lvl.AppendChild($st)
                 $nf = New-W $num 'numFmt'; Set-WAttr $nf 'val' 'bullet'; [void]$lvl.AppendChild($nf)
-                $lt = New-W $num 'lvlText'; $ch = @([string][char]0xF0B7, 'o', [string][char]0xF0A7)[$l % 3]; Set-WAttr $lt 'val' $ch; [void]$lvl.AppendChild($lt)
+                # level 1 shows the very character that was typed (same look as before); deeper levels keep the usual bullets
+                $lt = New-W $num 'lvlText'; $ch = $(if ($l -eq 0) { $typedCh } else { @([string][char]0xF0B7, 'o', [string][char]0xF0A7)[$l % 3] }); Set-WAttr $lt 'val' $ch; [void]$lvl.AppendChild($lt)
                 $jc = New-W $num 'lvlJc'; Set-WAttr $jc 'val' 'left'; [void]$lvl.AppendChild($jc)
                 $pp = New-W $num 'pPr'; $ind = New-W $num 'ind'; Set-WAttr $ind 'left' ([string](720 + 720 * $l)); Set-WAttr $ind 'hanging' '360'; [void]$pp.AppendChild($ind); [void]$lvl.AppendChild($pp)
-                $rp = New-W $num 'rPr'; $rf = New-W $num 'rFonts'; $fn = @('Symbol', 'Courier New', 'Wingdings')[$l % 3]; Set-WAttr $rf 'ascii' $fn; Set-WAttr $rf 'hAnsi' $fn; Set-WAttr $rf 'cs' $fn; Set-WAttr $rf 'hint' 'default'; [void]$rp.AppendChild($rf); [void]$lvl.AppendChild($rp)
+                if ($l -gt 0) {
+                    $rp = New-W $num 'rPr'; $rf = New-W $num 'rFonts'; $fn = @('Symbol', 'Courier New', 'Wingdings')[$l % 3]; Set-WAttr $rf 'ascii' $fn; Set-WAttr $rf 'hAnsi' $fn; Set-WAttr $rf 'cs' $fn; Set-WAttr $rf 'hint' 'default'; [void]$rp.AppendChild($rf); [void]$lvl.AppendChild($rp)
+                }
                 [void]$ab.AppendChild($lvl)
             }
             & $addAbs $ab
             $bulNum = & $addNum ([string]$maxAbs) 0 -1
+            $bulNums[$typedCh] = $bulNum
         }
         Remove-LeadingChars $p $nsm $m.Length
         $pPr = $p.SelectSingleNode('w:pPr', $nsm); if (-not $pPr) { $pPr = New-W $doc 'pPr'; [void]$p.PrependChild($pPr) }
@@ -2202,6 +2228,7 @@ function Start-WordEditor([string[]]$files) {
                     $out = [IO.Path]::Combine([IO.Path]::GetDirectoryName($f), [IO.Path]::GetFileNameWithoutExtension($f) + ' Remediated.docx')
                     $skipped = Save-WordEdit $pp.Sug $out $choices $pp.Plan.Orig
                     Write-Host ('  ' + $choices.Count + ' paragraph(s) changed by you on the page')
+                    try { Invoke-LookCheck $f $out -NoPageCheck } catch { Write-Host ('  CHECK: the look check could not run: ' + $_.Exception.Message) -ForegroundColor Yellow }
                     foreach ($s in $skipped) { Write-Host ('  CHECK: ' + $s) -ForegroundColor Yellow }
                     Write-Host ('  Saved: ' + $out) -ForegroundColor Green
                     Add-WorkLog 'Word Fixer' $f $out
@@ -2231,6 +2258,1649 @@ function Start-WordEditor([string[]]$files) {
     foreach ($k in $plans.Keys) { try { Remove-Item -LiteralPath $plans[$k].Sug -Force -ErrorAction SilentlyContinue } catch { } }
     Write-Host 'Page closed.'
 }
+
+# ----------------------------------------------------------------- look check
+# After the fix the remediated file is compared with the original, paragraph by paragraph: text, spaces, tabs, punctuation,
+# fonts, sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow settings, the list numbers the
+# reader sees and their look. Anything that changed (other than the heading styles and the list levels) is put back, then the
+# file is checked again, up to 5 rounds. A page check in Word then compares where every paragraph sits on the page.
+$script:RenumTexts = @()
+function Get-LookEngine {
+    if ('S4CLook.Engine' -as [type]) { return $true }
+    try {
+        if ($PSVersionTable.PSEdition -eq 'Core') { Add-Type -TypeDefinition $script:LookSrc -IgnoreWarnings -ErrorAction Stop }
+        else { Add-Type -TypeDefinition $script:LookSrc -ReferencedAssemblies @('System.Xml', 'System.Core', 'System.IO.Compression') -IgnoreWarnings -ErrorAction Stop }
+    } catch { $script:LookLoadError = $_.Exception.Message; return $false }
+    return [bool]('S4CLook.Engine' -as [type])
+}
+function Get-LookSidecar([string]$fixedPath) {
+    $base = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [IO.Path]::GetTempPath() }
+    $dir = Join-Path (Join-Path $base 'S4C_Tools') 'LookCheck'
+    $sha = [Security.Cryptography.SHA1]::Create()
+    $h = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(([IO.Path]::GetFullPath($fixedPath)).ToLowerInvariant()))).Replace('-', '')
+    return @{ Dir = $dir; Path = (Join-Path $dir ($h + '.tsv')) }
+}
+
+# Word itself lays out both files: where every paragraph starts and ends on the page is compared
+function Invoke-PageCheck([string]$orig, [string]$fixed, $map) {
+    $res = [ordered]@{ ran = $false; why = ''; pagesO = 0; pagesR = 0; diff = @(); bad = @(); pageOf = @{}; secs = 0 }
+    if ($env:WF_PAGECHECK -eq '0') { $res.why = 'switched off'; return $res }
+    if ($env:OS -ne 'Windows_NT') { $res.why = 'Word is only available on Windows'; return $res }
+    $t0 = Get-Date
+    $word = $null; $own = $false; $docs = @(); $tmp = @()
+    try {
+        try { $word = New-Object -ComObject Word.Application } catch { $res.why = 'Microsoft Word could not be started on this PC'; return $res }
+        $own = (-not $word.Visible) -and ($word.Documents.Count -eq 0)
+        try { $word.DisplayAlerts = 0 } catch { }
+        $info = @()
+        foreach ($src in @($orig, $fixed)) {
+            # a copy, so a file that is open in Word on this PC can still be read
+            $cp = Join-Path ([IO.Path]::GetTempPath()) ('S4C_page_' + [guid]::NewGuid().ToString('N') + '.docx')
+            Copy-Item -LiteralPath $src -Destination $cp -Force; $tmp += $cp
+            $d = $word.Documents.Open($cp, $false, $true, $false); $docs += $d
+            try { $d.ActiveWindow.View.Type = 3 } catch { }
+            $d.Repaginate()
+            $list = New-Object System.Collections.Generic.List[object]
+            $p = $d.Paragraphs.First
+            while ($null -ne $p) {
+                $rg = $p.Range; $txt = [string]$rg.Text
+                $k = New-Object Text.StringBuilder; foreach ($ch in $txt.ToCharArray()) { if ([char]::IsLetterOrDigit($ch)) { [void]$k.Append($ch); if ($k.Length -ge 60) { break } } }
+                $list.Add([pscustomobject]@{ Key = $k.ToString(); Start = $rg.Start; End = $rg.End })
+                $p = $p.Next()
+                if (((Get-Date) - $t0).TotalSeconds -gt 240) { throw 'the page check took too long' }
+            }
+            $info += , @{ Doc = $d; Paras = $list; Pages = [int]$d.ComputeStatistics(2) }
+        }
+        $res.pagesO = $info[0].Pages; $res.pagesR = $info[1].Pages
+        # line the paragraphs up with the look check's pairs (by their letters and digits)
+        $pos = @(0, 0)
+        $where = {
+            param($d, [int]$at)
+            $r = $d.Range($at, $at)
+            return @([int]$r.Information(3), [double]$r.Information(6), [double]$r.Information(5))   # page, from the top, from the left
+        }
+        foreach ($m in $map) {
+            if (-not $m.OKey -or -not $m.RKey) { continue }
+            $hit = @($null, $null)
+            for ($s = 0; $s -lt 2; $s++) {
+                $key = if ($s -eq 0) { $m.OKey } else { $m.RKey }
+                $L = $info[$s].Paras
+                for ($q = $pos[$s]; $q -lt [math]::Min($L.Count, $pos[$s] + 40); $q++) { if ($L[$q].Key -eq $key) { $hit[$s] = $q; break } }
+            }
+            if ($null -eq $hit[0] -or $null -eq $hit[1]) { continue }
+            $pos[0] = $hit[0] + 1; $pos[1] = $hit[1] + 1
+            $po = $info[0].Paras[$hit[0]]; $pr = $info[1].Paras[$hit[1]]
+            $a = & $where $info[0].Doc ($po.Start + [int]$m.OSkip)
+            $b = & $where $info[1].Doc ($pr.Start + [int]$m.RSkip)
+            $ae = & $where $info[0].Doc ([math]::Max($po.Start, $po.End - 1))
+            $be = & $where $info[1].Doc ([math]::Max($pr.Start, $pr.End - 1))
+            $res.pageOf[[int]$m.OMain] = $a[0]
+            $why = @()
+            if ($a[0] -ne $b[0]) { $why += ('starts on page ' + $b[0] + ' instead of page ' + $a[0]) }
+            elseif ([math]::Abs($a[1] - $b[1]) -gt 1) { $why += ('starts ' + [math]::Round([math]::Abs($a[1] - $b[1]), 1) + ' pt ' + $(if ($b[1] -gt $a[1]) { 'lower' } else { 'higher' })) }
+            if ([math]::Abs($a[2] - $b[2]) -gt 1) { $why += ('text starts ' + [math]::Round([math]::Abs($a[2] - $b[2]), 1) + ' pt more to the ' + $(if ($b[2] -gt $a[2]) { 'right' } else { 'left' })) }
+            if (-not $why.Count -and ($ae[0] -ne $be[0] -or [math]::Abs($ae[1] - $be[1]) -gt 1)) { $why += 'its last line sits in a different place (the lines break differently)' }
+            if ($why.Count) { $res.bad += , [pscustomobject]@{ OMain = [int]$m.OMain; Page = $a[0]; Why = ($why -join '; '); Text = [string]$m.Text } }
+            if (((Get-Date) - $t0).TotalSeconds -gt 300) { throw 'the page check took too long' }
+        }
+        $res.diff = @($res.bad | ForEach-Object { $_.Page } | Sort-Object -Unique)
+        $res.ran = $true
+    } catch { $res.why = [string]$_.Exception.Message; $res.ran = $false }
+    finally {
+        foreach ($d in $docs) { try { $d.Close(0) } catch { } ; try { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($d) } catch { } }
+        if ($word) { if ($own) { try { $word.Quit(0) } catch { } }; try { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($word) } catch { } }
+        foreach ($f in $tmp) { try { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } catch { } }
+        [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+    }
+    $res.secs = [math]::Round(((Get-Date) - $t0).TotalSeconds, 1)
+    return $res
+}
+
+function Invoke-LookCheck([string]$orig, [string]$fixed, [switch]$NoPageCheck) {
+    $t0 = Get-Date
+    if (-not (Get-LookEngine)) {
+        Write-Host ('  CHECK: the look check could not run on this PC (' + $script:LookLoadError + '). Compare the file with the original by eye.') -ForegroundColor Yellow
+        Write-Host 'Result: Document|Look check could not run|Needs review|Compare the remediated file with the original by eye'
+        return
+    }
+    $r = [S4CLook.Engine]::Run($orig, $fixed, [string[]]@($script:RenumTexts), 5, $true)
+    if ($r.Error) {
+        Write-Host ('  CHECK: the look check stopped: ' + $r.Error + ' (the file is saved as fixed; compare it with the original by eye)') -ForegroundColor Yellow
+        Write-Host ('Result: Document|Look check stopped|Needs review|' + ($r.Error -replace '[|\r\n]', ' '))
+        return
+    }
+    $put = @($r.Log | Where-Object { $_.Status -eq 'Put back' }).Count
+    $rounds = @($r.Rounds)
+    $nRounds = @($rounds | Where-Object { $_.Fixed -gt 0 }).Count
+    if ($put -gt 0) { Write-Host ('  Look check: ' + $put + ' difference(s) from the original put back in ' + $nRounds + ' round(s) (text, spacing, fonts, indents, list numbers)') }
+    else { Write-Host '  Look check: the remediated file already matched the original (only headings and list levels differ)' }
+    # ---- page check in Word
+    $pc = $null
+    if (-not $NoPageCheck) {
+        Write-Host 'Step: 6/6'
+        Write-Host '  Page check: opening both files in Word to compare every page...'
+        $pc = Invoke-PageCheck $orig $fixed @($r.Map)
+        if ($pc.ran) {
+            if ($pc.bad.Count -eq 0 -and $pc.pagesO -eq $pc.pagesR) { Write-Host ('  Page check: all ' + $pc.pagesO + ' page(s) match the original (' + $pc.secs + ' s)') }
+            else { Write-Host ('  CHECK: page check - ' + $pc.diff.Count + ' page(s) differ from the original (pages ' + ($pc.diff -join ', ') + '); the original has ' + $pc.pagesO + ' page(s), the remediated file ' + $pc.pagesR) -ForegroundColor Yellow }
+        } else { Write-Host ('  Page check could not run: ' + $pc.why) -ForegroundColor Yellow }
+    }
+    $pageOf = if ($pc -and $pc.ran) { $pc.pageOf } else { @{} }
+    $whereOf = { param($d) if ($d.OMain -ge 0 -and $pageOf.ContainsKey([int]$d.OMain)) { 'Page ' + $pageOf[[int]$d.OMain] } elseif ($d.Part -and $d.Part -ne 'word/document.xml') { ($d.Part -replace '^word/', '' -replace '\.xml$', '' -replace '\d+$', '') } elseif ($d.OIndex -ge 0) { 'Paragraph ' + ($d.OIndex + 1) } else { 'Paragraph' } }
+    # ---- what is still different
+    $left = New-Object System.Collections.Generic.List[object]
+    foreach ($d in @($r.Left)) { $left.Add([pscustomobject]@{ Where = (& $whereOf $d); What = ($d.Kind + ': ' + $d.Where) }) }
+    if ($pc -and $pc.ran) { foreach ($b in $pc.bad) { $left.Add([pscustomobject]@{ Where = ('Page ' + $b.Page); What = ('"' + $b.Text + '" ' + $b.Why) }) } }
+    foreach ($l in ($left | Select-Object -First 40)) { Write-Host ('  CHECK: still different from the original - ' + $l.Where + ': ' + $l.What) -ForegroundColor Yellow }
+    # ---- results for the S4C Tools page
+    $allowed = @()
+    if ($r.Headings) { $allowed += ([string]$r.Headings + ' heading style(s) applied (the text keeps its look)') }
+    if ($r.ListItems) { $allowed += ([string]$r.ListItems + ' list item(s) on real list levels') }
+    if ($r.Labels) { $allowed += ([string]$r.Labels + ' typed number(s) / bullet(s) made Word numbering (the same numbers are shown)') }
+    if ($r.Headings) { Write-Host ('Result: Document|Heading styles applied|Fixed|' + $r.Headings + ' heading(s), look kept as in the original') }
+    if ($r.ListItems) { Write-Host ('Result: Document|List levels set|Fixed|' + $r.ListItems + ' list item(s), the numbers shown stay the same') }
+    if ($put -gt 0) { Write-Host ('Result: Document|Look check: put back to match the original|Fixed|' + $put + ' difference(s) in text, spacing, fonts, indents or list numbers put back in ' + $nRounds + ' round(s)') }
+    else { Write-Host 'Result: Document|Look check: matches the original|Fixed|Only headings and list levels differ' }
+    if ($pc -and $pc.ran) { Write-Host ('Result: Document|Page check in Word|' + $(if ($pc.diff.Count) { 'Needs review' } else { 'Fixed' }) + '|' + ($pc.pagesO - $pc.diff.Count) + ' of ' + $pc.pagesO + ' page(s) match the original') }
+    elseif ($pc) { Write-Host ('Result: Document|Page check in Word could not run|Needs review|' + ($pc.why -replace '[|\r\n]', ' ')) }
+    foreach ($l in ($left | Select-Object -First 60)) { Write-Host ('Result: ' + $l.Where + '|Still different from the original|Needs review|' + (($l.What + ' - kept as is; check by hand') -replace '[|\r\n]', ' ')) }
+    $look = [ordered]@{
+        secs = [math]::Round(((Get-Date) - $t0).TotalSeconds, 0)
+        rounds = @($rounds | ForEach-Object { [ordered]@{ found = $_.Found; fixed = $_.Fixed } })
+        pages = $(if ($pc -and $pc.ran) { [ordered]@{ ran = $true; total = $pc.pagesR; orig = $pc.pagesO; diff = @($pc.diff) } } else { [ordered]@{ ran = $false; why = $(if ($pc) { $pc.why } else { 'not run' }) } })
+        left = @($left | Select-Object -First 60 | ForEach-Object { [ordered]@{ where = $_.Where; what = $_.What } })
+        allowed = $allowed
+    }
+    Write-Host ('Look: ' + (ConvertTo-Json -InputObject $look -Depth 5 -Compress))
+    # ---- rows for the "Look check" sheet of the Excel report (read by the integrity check, then deleted)
+    try {
+        $sc = Get-LookSidecar $fixed
+        if (-not (Test-Path -LiteralPath $sc.Dir)) { [void](New-Item -ItemType Directory -Path $sc.Dir -Force) }
+        $sb = New-Object Text.StringBuilder
+        $cl = { param($s) return ([string]$s -replace "[`t`r`n]", ' ') }
+        [void]$sb.AppendLine((@('#', 'Where', 'What changed', 'Original', 'Remediated (before put back)', 'Round', 'Status', 'Paragraph') -join "`t"))
+        $n = 0
+        foreach ($d in @($r.Log)) { $n++; if ($n -gt 3000) { break }; [void]$sb.AppendLine((@($n, (& $whereOf $d), (& $cl $d.Kind), (& $cl $d.Orig), (& $cl $d.Rem), $d.Round, $d.Status, (& $cl $d.Where)) -join "`t")) }
+        foreach ($d in @($r.Left)) { $n++; [void]$sb.AppendLine((@($n, (& $whereOf $d), (& $cl $d.Kind), (& $cl $d.Orig), (& $cl $d.Rem), '-', 'Still different - check by hand', (& $cl $d.Where)) -join "`t")) }
+        if ($pc -and $pc.ran) { foreach ($b in $pc.bad) { $n++; [void]$sb.AppendLine((@($n, ('Page ' + $b.Page), 'Layout (page check in Word)', '', (& $cl $b.Why), '-', 'Still different - check by hand', (& $cl $b.Text)) -join "`t")) } }
+        $sum = @('#summary', ('Rounds: ' + (@($rounds | ForEach-Object { [string]$_.Found + ' found / ' + [string]$_.Fixed + ' put back' }) -join ', ')), ('Still different: ' + $left.Count), $(if ($pc -and $pc.ran) { 'Page check: ' + ($pc.pagesO - $pc.diff.Count) + ' of ' + $pc.pagesO + ' page(s) match' } elseif ($pc) { 'Page check could not run: ' + $pc.why } else { 'Page check: not run' })) -join "`t"
+        [void]$sb.AppendLine($sum)
+        [IO.File]::WriteAllText($sc.Path, $sb.ToString(), (New-Object Text.UTF8Encoding($false)))
+    } catch { }
+}
+
+# the look check engine (C#, compiled by PowerShell when the tool starts; about a second)
+$script:LookSrc = @'
+// S4C Look check engine (Word Tool). C# 5 only (Windows PowerShell 5.1 compiles it with the .NET Framework compiler).
+// Compares every paragraph of the original and the remediated .docx (text, spaces, tabs, punctuation, fonts, sizes,
+// bold/italic, colours, indents, spacing, alignment, tabs, borders, page flow settings, visible list numbers and their
+// look) and puts back anything that changed, except the paragraph style (headings) and the list structure (list levels).
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Text;
+using System.Xml;
+
+namespace S4CLook
+{
+    public class Diff
+    {
+        public string Part; public int OIndex; public int RIndex; public int OMain = -1; public string Where; public string Kind; public string Orig; public string Rem; public string Status; public int Round;
+    }
+    public class RoundInfo { public int Found; public int Fixed; }
+    public class ParaMap { public int OMain; public int RMain; public int OSkip; public int RSkip; public string Text; public string OKey; public string RKey; }
+    public class Result
+    {
+        public List<RoundInfo> Rounds = new List<RoundInfo>();
+        public List<Diff> Log = new List<Diff>();      // every difference found and what happened to it
+        public List<Diff> Left = new List<Diff>();     // still different at the end
+        public int Headings, ListItems, Labels, ParasO, ParasR;
+        public List<ParaMap> Map = new List<ParaMap>();
+        public bool Saved; public string Error = "";
+        public double Seconds;
+    }
+
+    // ------------------------------------------------------------------ package
+    class Pkg
+    {
+        public const string W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        public List<string> Order = new List<string>();
+        public Dictionary<string, byte[]> Raw = new Dictionary<string, byte[]>();
+        public Dictionary<string, XmlDocument> Xml = new Dictionary<string, XmlDocument>();
+        public HashSet<string> Dirty = new HashSet<string>();
+        public XmlNamespaceManager Ns;
+        public XmlDocument Styles, Numbering;
+        public Dictionary<string, XmlElement> StyleById = new Dictionary<string, XmlElement>();
+        public string DefPara = "", DefChar = "";
+        public XmlElement PPrDef, RPrDef;
+        public Dictionary<string, XmlElement> Abs = new Dictionary<string, XmlElement>();
+        public Dictionary<string, XmlElement> Nums = new Dictionary<string, XmlElement>();
+        public int DefaultTab = 720;
+
+        public static Pkg Load(string path)
+        {
+            var p = new Pkg();
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (var z = new ZipArchive(fs, ZipArchiveMode.Read))
+            {
+                foreach (var e in z.Entries)
+                {
+                    using (var s = e.Open()) using (var ms = new MemoryStream()) { s.CopyTo(ms); p.Raw[e.FullName] = ms.ToArray(); }
+                    p.Order.Add(e.FullName);
+                }
+            }
+            p.Index();
+            return p;
+        }
+        public XmlDocument Get(string name)
+        {
+            XmlDocument d;
+            if (Xml.TryGetValue(name, out d)) return d;
+            byte[] b; if (!Raw.TryGetValue(name, out b)) return null;
+            d = new XmlDocument(); d.PreserveWhitespace = true; d.XmlResolver = null;
+            using (var ms = new MemoryStream(b)) { var rs = new XmlReaderSettings(); rs.DtdProcessing = DtdProcessing.Prohibit; rs.XmlResolver = null; using (var xr = XmlReader.Create(ms, rs)) d.Load(xr); }
+            Xml[name] = d; return d;
+        }
+        public void Index()
+        {
+            var doc = Get("word/document.xml");
+            Ns = new XmlNamespaceManager(doc.NameTable); Ns.AddNamespace("w", W);
+            Styles = Get("word/styles.xml"); Numbering = Get("word/numbering.xml");
+            Reindex();
+            var st = Get("word/settings.xml");
+            if (st != null)
+            {
+                var dt = st.SelectSingleNode("//w:defaultTabStop", NsFor(st)) as XmlElement;
+                int v; if (dt != null && int.TryParse(A(dt, "val"), out v) && v > 0) DefaultTab = v;
+            }
+        }
+        public XmlNamespaceManager NsFor(XmlDocument d) { var n = new XmlNamespaceManager(d.NameTable); n.AddNamespace("w", W); return n; }
+        public void Reindex()
+        {
+            StyleById.Clear(); Abs.Clear(); Nums.Clear(); DefPara = ""; DefChar = ""; PPrDef = null; RPrDef = null;
+            if (Styles != null)
+            {
+                foreach (XmlElement s in Styles.DocumentElement.ChildNodes.OfType<XmlElement>())
+                {
+                    if (s.LocalName == "docDefaults")
+                    {
+                        foreach (XmlElement c in s.ChildNodes.OfType<XmlElement>())
+                        {
+                            if (c.LocalName == "pPrDefault") PPrDef = Kid(c, "pPr");
+                            if (c.LocalName == "rPrDefault") RPrDef = Kid(c, "rPr");
+                        }
+                    }
+                    if (s.LocalName != "style") continue;
+                    var id = A(s, "styleId"); if (id == null) continue;
+                    StyleById[id] = s;
+                    var def = A(s, "default");
+                    if (def == "1" || def == "true" || def == "on")
+                    {
+                        var ty = A(s, "type");
+                        if (ty == "paragraph" && DefPara == "") DefPara = id;
+                        if (ty == "character" && DefChar == "") DefChar = id;
+                    }
+                }
+            }
+            if (Numbering != null)
+            {
+                foreach (XmlElement c in Numbering.DocumentElement.ChildNodes.OfType<XmlElement>())
+                {
+                    if (c.LocalName == "abstractNum") { var id = A(c, "abstractNumId"); if (id != null) Abs[id] = c; }
+                    if (c.LocalName == "num") { var id = A(c, "numId"); if (id != null) Nums[id] = c; }
+                }
+            }
+        }
+        public void Save(string path)
+        {
+            string tmp = path + ".s4ctmp";
+            using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write))
+            using (var z = new ZipArchive(fs, ZipArchiveMode.Create))
+            {
+                foreach (var n in Order)
+                {
+                    var e = z.CreateEntry(n, CompressionLevel.Optimal);
+                    using (var s = e.Open())
+                    {
+                        if (Dirty.Contains(n))
+                        {
+                            var xs = new XmlWriterSettings(); xs.Encoding = new UTF8Encoding(false); xs.Indent = false;
+                            using (var xw = XmlWriter.Create(s, xs)) Xml[n].Save(xw);
+                        }
+                        else { var b = Raw[n]; s.Write(b, 0, b.Length); }
+                    }
+                }
+            }
+            File.Copy(tmp, path, true); File.Delete(tmp);
+        }
+        // ---- helpers
+        public static string A(XmlElement e, string name) { if (e == null) return null; var a = e.GetAttributeNode(name, W); return a == null ? null : a.Value; }
+        public static XmlElement Kid(XmlElement e, string name) { if (e == null) return null; foreach (XmlNode n in e.ChildNodes) { var x = n as XmlElement; if (x != null && x.LocalName == name && x.NamespaceURI == W) return x; } return null; }
+        public static IEnumerable<XmlElement> Kids(XmlElement e) { if (e == null) yield break; foreach (XmlNode n in e.ChildNodes) { var x = n as XmlElement; if (x != null) yield return x; } }
+
+        public List<XmlElement> StyleChain(string id)
+        {
+            var list = new List<XmlElement>(); var seen = new HashSet<string>();
+            XmlElement s;
+            while (id != null && !seen.Contains(id) && StyleById.TryGetValue(id, out s))
+            {
+                seen.Add(id); list.Insert(0, s);
+                var b = Kid(s, "basedOn"); id = b == null ? null : A(b, "val");
+            }
+            return list;
+        }
+        // abstract level definition (with lvlOverride/lvl and numStyleLink followed)
+        public XmlElement Lvl(string numId, int ilvl)
+        {
+            XmlElement num; if (numId == null || !Nums.TryGetValue(numId, out num)) return null;
+            foreach (var o in Kids(num)) if (o.LocalName == "lvlOverride" && A(o, "ilvl") == ilvl.ToString()) { var l = Kid(o, "lvl"); if (l != null) return l; }
+            var ab = AbsOf(numId); if (ab == null) return null;
+            foreach (var l in Kids(ab)) if (l.LocalName == "lvl" && A(l, "ilvl") == ilvl.ToString()) return l;
+            return null;
+        }
+        public XmlElement AbsOf(string numId)
+        {
+            XmlElement num; if (numId == null || !Nums.TryGetValue(numId, out num)) return null;
+            var a = Kid(num, "abstractNumId"); if (a == null) return null;
+            XmlElement ab; if (!Abs.TryGetValue(A(a, "val") ?? "", out ab)) return null;
+            for (int guard = 0; guard < 5; guard++)
+            {
+                var link = Kid(ab, "numStyleLink"); if (link == null) break;
+                XmlElement st; if (!StyleById.TryGetValue(A(link, "val") ?? "", out st)) break;
+                var np = Kid(Kid(st, "pPr"), "numPr"); var ni = Kid(np, "numId"); if (ni == null) break;
+                XmlElement n2; if (!Nums.TryGetValue(A(ni, "val") ?? "", out n2)) break;
+                var a2 = Kid(n2, "abstractNumId"); XmlElement ab2; if (a2 == null || !Abs.TryGetValue(A(a2, "val") ?? "", out ab2) || ab2 == ab) break;
+                ab = ab2;
+            }
+            return ab;
+        }
+        public string AbsId(string numId) { var ab = AbsOf(numId); return ab == null ? null : A(ab, "abstractNumId"); }
+    }
+
+    // ------------------------------------------------------------------ one paragraph, as the reader sees it
+    class VChar { public char C; public string Sig; public XmlElement Run; public XmlNode Src; public int Off; }
+    class PInfo
+    {
+        public XmlElement P; public int Main = -1;
+        public string Style; public string NumId; public int Ilvl; public bool NumFromStyle;
+        public Dictionary<string, string> PP; public Dictionary<string, string> PPInherited; public SortedDictionary<int, string> TabsInherited;
+        public string Label = ""; public string LabelSig = ""; public char Suff = '\0'; public Dictionary<string, string> LabelR;
+        public List<VChar> Chars = new List<VChar>();
+        public string Text = "";      // text only (no label)
+        public string Vis = "";       // label + suffix + text
+        public string MarkSig = ""; public Dictionary<string, string> MarkR;
+        public bool HasSect; public string SectXml = "";
+    }
+
+    class DeferException : Exception { }
+    public static class Engine
+    {
+        static HashSet<XmlElement> Touched = new HashSet<XmlElement>();
+        static void Claim(XmlElement p) { if (Touched.Contains(p)) throw new DeferException(); Touched.Add(p); }
+        const string W = Pkg.W;
+        static readonly string[] PKeys = { "jc", "ind.l", "ind.r", "ind.fl", "ind.lc", "ind.rc", "ind.flc", "sp.b", "sp.a", "sp.l", "sp.lr", "sp.ba", "sp.aa", "sp.bl", "sp.al",
+            "keepNext", "keepLines", "pageBreakBefore", "widowControl", "contextualSpacing", "suppressAutoHyphens", "snapToGrid", "bidi", "adjustRightInd", "mirrorIndents",
+            "wordWrap", "kinsoku", "overflowPunct", "topLinePunct", "autoSpaceDE", "autoSpaceDN", "suppressLineNumbers", "suppressOverlap", "textAlignment", "textDirection", "textboxTightWrap",
+            "framePr", "pBdr.top", "pBdr.left", "pBdr.bottom", "pBdr.right", "pBdr.between", "pBdr.bar", "shd", "tabs" };
+        static readonly Dictionary<string, string> PDefault = new Dictionary<string, string> {
+            {"jc","left"},{"ind.l","0"},{"ind.r","0"},{"ind.fl","0"},{"ind.lc","0"},{"ind.rc","0"},{"ind.flc","0"},{"sp.b","0"},{"sp.a","0"},{"sp.l","240"},{"sp.lr","auto"},{"sp.ba","0"},{"sp.aa","0"},{"sp.bl","0"},{"sp.al","0"},
+            {"keepNext","0"},{"keepLines","0"},{"pageBreakBefore","0"},{"widowControl","1"},{"contextualSpacing","0"},{"suppressAutoHyphens","0"},{"snapToGrid","1"},{"bidi","0"},{"adjustRightInd","1"},{"mirrorIndents","0"},
+            {"wordWrap","1"},{"kinsoku","1"},{"overflowPunct","1"},{"topLinePunct","0"},{"autoSpaceDE","1"},{"autoSpaceDN","1"},{"suppressLineNumbers","0"},{"suppressOverlap","0"},{"textAlignment","auto"},{"textDirection","lrTb"},{"textboxTightWrap","none"},
+            {"framePr",""},{"pBdr.top",""},{"pBdr.left",""},{"pBdr.bottom",""},{"pBdr.right",""},{"pBdr.between",""},{"pBdr.bar",""},{"shd",""},{"tabs",""} };
+        static readonly HashSet<string> POnOff = new HashSet<string> { "keepNext", "keepLines", "pageBreakBefore", "widowControl", "contextualSpacing", "suppressAutoHyphens", "snapToGrid", "bidi", "adjustRightInd", "mirrorIndents", "wordWrap", "kinsoku", "overflowPunct", "topLinePunct", "autoSpaceDE", "autoSpaceDN", "suppressLineNumbers", "suppressOverlap" };
+        static readonly string[] Toggles = { "b", "bCs", "i", "iCs", "caps", "smallCaps", "strike", "dstrike", "outline", "shadow", "emboss", "imprint", "vanish" };
+        static readonly HashSet<string> ToggleSet = new HashSet<string>(Toggles);
+        static readonly string[] ROnOffOther = { "rtl", "cs", "specVanish", "webHidden", "snapToGrid", "noProof" };
+        static readonly string[] RKeys = { "f.a", "f.h", "f.e", "f.c", "b", "bCs", "i", "iCs", "caps", "smallCaps", "strike", "dstrike", "outline", "shadow", "emboss", "imprint", "vanish",
+            "color", "spacing", "w", "kern", "position", "sz", "szCs", "highlight", "u", "effect", "bdr", "shd", "fitText", "vertAlign", "rtl", "cs", "em", "specVanish" };
+        static readonly Dictionary<string, string> RDefault = new Dictionary<string, string> {
+            {"f.a",""},{"f.h",""},{"f.e",""},{"f.c",""},{"color","auto"},{"spacing","0"},{"w","100"},{"kern","0"},{"position","0"},{"sz","20"},{"szCs","20"},{"highlight","none"},{"u","none"},{"effect","none"},{"bdr",""},{"shd",""},{"fitText",""},{"vertAlign","baseline"},{"em","none"},{"rtl","0"},{"cs","0"},{"specVanish","0"} };
+        // keys that change how the text looks (compared); the rest are kept but not compared
+        static readonly string[] RCompare = { "f.a", "f.h", "f.e", "f.c", "b", "i", "caps", "smallCaps", "strike", "dstrike", "outline", "shadow", "emboss", "imprint", "vanish", "color", "spacing", "w", "kern", "position", "sz", "highlight", "u", "effect", "bdr", "shd", "vertAlign", "em" };
+
+        static readonly string[] PPrOrder = { "ins", "del", "pStyle", "keepNext", "keepLines", "pageBreakBefore", "framePr", "widowControl", "numPr", "suppressLineNumbers", "pBdr", "shd", "tabs", "suppressAutoHyphens", "kinsoku", "wordWrap", "overflowPunct", "topLinePunct", "autoSpaceDE", "autoSpaceDN", "bidi", "adjustRightInd", "snapToGrid", "spacing", "ind", "contextualSpacing", "mirrorIndents", "suppressOverlap", "jc", "textDirection", "textAlignment", "textboxTightWrap", "outlineLvl", "divId", "cnfStyle", "rPr", "sectPr", "pPrChange" };
+        static readonly string[] RPrOrder = { "ins", "del", "moveFrom", "moveTo", "rStyle", "rFonts", "b", "bCs", "i", "iCs", "caps", "smallCaps", "strike", "dstrike", "outline", "shadow", "emboss", "imprint", "noProof", "snapToGrid", "vanish", "webHidden", "color", "spacing", "w", "kern", "position", "sz", "szCs", "highlight", "u", "effect", "bdr", "shd", "fitText", "vertAlign", "rtl", "cs", "em", "lang", "eastAsianLayout", "specVanish", "oMath", "rPrChange" };
+        static readonly string[] LvlOrder = { "start", "numFmt", "lvlRestart", "pStyle", "isLgl", "suff", "lvlText", "lvlPicBulletId", "legacy", "lvlJc", "pPr", "rPr" };
+
+        static string A(XmlElement e, string n) { return Pkg.A(e, n); }
+        static XmlElement Kid(XmlElement e, string n) { return Pkg.Kid(e, n); }
+        static IEnumerable<XmlElement> Kids(XmlElement e) { return Pkg.Kids(e); }
+        static string OnOff(XmlElement e) { var v = A(e, "val"); if (v == null) return "1"; v = v.ToLowerInvariant(); return (v == "0" || v == "false" || v == "off" || v == "none") ? "0" : "1"; }
+        static string Canon(XmlElement e)
+        {
+            if (e == null) return "";
+            var at = new List<string>();
+            foreach (XmlAttribute a in e.Attributes) { if (a.Prefix == "xmlns" || a.Name == "xmlns") continue; at.Add(a.LocalName + "=" + a.Value); }
+            at.Sort(StringComparer.Ordinal);
+            var sb = new StringBuilder(e.LocalName + "[" + string.Join(",", at.ToArray()) + "]");
+            foreach (var k in Kids(e)) sb.Append("{" + Canon(k) + "}");
+            return sb.ToString();
+        }
+
+        // ---------------------------------------------------------- paragraph properties
+        static void ApplyPPr(Dictionary<string, string> d, SortedDictionary<int, string> tabs, XmlElement pPr, Dictionary<string, XmlElement> raw)
+        {
+            if (pPr == null) return;
+            foreach (var c in Kids(pPr))
+            {
+                if (c.NamespaceURI != W) continue;
+                var n = c.LocalName;
+                if (n == "jc") { var v = A(c, "val") ?? "left"; if (v == "start") v = "left"; if (v == "end") v = "right"; if (v == "both") v = "both"; d["jc"] = v; }
+                else if (n == "ind")
+                {
+                    var l = A(c, "left") ?? A(c, "start"); var r = A(c, "right") ?? A(c, "end");
+                    if (l != null) d["ind.l"] = Num(l); if (r != null) d["ind.r"] = Num(r);
+                    var h = A(c, "hanging"); var f = A(c, "firstLine");
+                    if (h != null) d["ind.fl"] = (-Int(h)).ToString(); else if (f != null) d["ind.fl"] = Int(f).ToString();
+                    var lc = A(c, "leftChars") ?? A(c, "startChars"); var rc = A(c, "rightChars") ?? A(c, "endChars");
+                    if (lc != null) d["ind.lc"] = Num(lc); if (rc != null) d["ind.rc"] = Num(rc);
+                    var hc = A(c, "hangingChars"); var fc = A(c, "firstLineChars");
+                    if (hc != null) d["ind.flc"] = (-Int(hc)).ToString(); else if (fc != null) d["ind.flc"] = Int(fc).ToString();
+                }
+                else if (n == "spacing")
+                {
+                    string v;
+                    if ((v = A(c, "before")) != null) d["sp.b"] = Num(v); if ((v = A(c, "after")) != null) d["sp.a"] = Num(v);
+                    if ((v = A(c, "line")) != null) d["sp.l"] = Num(v); if ((v = A(c, "lineRule")) != null) d["sp.lr"] = v;
+                    if ((v = A(c, "beforeAutospacing")) != null) d["sp.ba"] = OnOffVal(v); if ((v = A(c, "afterAutospacing")) != null) d["sp.aa"] = OnOffVal(v);
+                    if ((v = A(c, "beforeLines")) != null) d["sp.bl"] = Num(v); if ((v = A(c, "afterLines")) != null) d["sp.al"] = Num(v);
+                }
+                else if (POnOff.Contains(n)) d[n] = OnOff(c);
+                else if (n == "textAlignment" || n == "textDirection" || n == "textboxTightWrap") d[n] = A(c, "val") ?? "";
+                else if (n == "framePr") { d[n] = Canon(c); if (raw != null) raw[n] = c; }
+                else if (n == "shd") { d[n] = ShdKey(c); if (raw != null) raw[n] = c; }
+                else if (n == "pBdr") { foreach (var s in Kids(c)) { var side = s.LocalName == "start" ? "left" : s.LocalName == "end" ? "right" : s.LocalName; d["pBdr." + side] = BdrKey(s); if (raw != null) raw["pBdr." + side] = s; } }
+                else if (n == "tabs")
+                {
+                    foreach (var t in Kids(c))
+                    {
+                        if (t.LocalName != "tab") continue;
+                        int pos = Int(A(t, "pos") ?? "0"); var v = A(t, "val") ?? "left";
+                        if (v == "clear") tabs.Remove(pos); else tabs[pos] = (v == "start" ? "left" : v == "end" ? "right" : v) + ":" + (A(t, "leader") ?? "none");
+                    }
+                }
+            }
+        }
+        static string OnOffVal(string v) { v = v.ToLowerInvariant(); return (v == "0" || v == "false" || v == "off") ? "0" : "1"; }
+        static int Int(string s) { int v; double dv; if (int.TryParse(s, out v)) return v; if (double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out dv)) return (int)Math.Round(dv); return 0; }
+        static string Num(string s) { return Int(s).ToString(); }
+        static string TabsKey(SortedDictionary<int, string> t) { return string.Join(";", t.Select(kv => kv.Key + ":" + kv.Value).ToArray()); }
+
+        static void NumOf(Pkg pk, XmlElement p, PInfo pi)
+        {
+            var pPr = Kid(p, "pPr");
+            var ps = Kid(pPr, "pStyle"); pi.Style = ps != null ? A(ps, "val") : null;
+            if (pi.Style == null || !pk.StyleById.ContainsKey(pi.Style)) pi.Style = pk.DefPara;
+            string numId = null; string ilvl = null; bool direct = false;
+            var np = Kid(pPr, "numPr");
+            if (np != null)
+            {
+                var ni = Kid(np, "numId"); var il = Kid(np, "ilvl");
+                if (ni != null) { numId = A(ni, "val"); direct = true; }
+                if (il != null) { ilvl = A(il, "val"); direct = true; }
+            }
+            if (numId == null || ilvl == null)
+            {
+                var chain = pk.StyleChain(pi.Style);
+                for (int i = chain.Count - 1; i >= 0; i--)
+                {
+                    var snp = Kid(Kid(chain[i], "pPr"), "numPr"); if (snp == null) continue;
+                    var ni = Kid(snp, "numId"); var il = Kid(snp, "ilvl");
+                    if (numId == null && ni != null) numId = A(ni, "val");
+                    if (ilvl == null && il != null) ilvl = A(il, "val");
+                }
+                if (np == null || Kid(np, "numId") == null) direct = false;
+            }
+            if (numId == null || numId == "0" || !pk.Nums.ContainsKey(numId)) { pi.NumId = null; return; }
+            pi.NumId = numId; pi.Ilvl = Math.Max(0, Math.Min(8, Int(ilvl ?? "0"))); pi.NumFromStyle = !direct;
+        }
+
+        static void ResolveP(Pkg pk, PInfo pi, Dictionary<string, XmlElement> raw)
+        {
+            var d = new Dictionary<string, string>(); var tabs = new SortedDictionary<int, string>();
+            ApplyPPr(d, tabs, pk.PPrDef, raw);
+            var chain = pk.StyleChain(pi.Style);
+            XmlElement lvl = pi.NumId != null ? pk.Lvl(pi.NumId, pi.Ilvl) : null;
+            if (lvl != null && pi.NumFromStyle) ApplyPPr(d, tabs, Kid(lvl, "pPr"), raw);
+            foreach (var s in chain) ApplyPPr(d, tabs, Kid(s, "pPr"), raw);
+            if (lvl != null && !pi.NumFromStyle) ApplyPPr(d, tabs, Kid(lvl, "pPr"), raw);
+            pi.PPInherited = new Dictionary<string, string>(d); pi.TabsInherited = new SortedDictionary<int, string>(tabs);
+            pi.PPInherited["tabs"] = TabsKey(tabs);
+            ApplyPPr(d, tabs, Kid(pi.P, "pPr"), raw);
+            d["tabs"] = TabsKey(tabs);
+            foreach (var k in PKeys) if (!d.ContainsKey(k)) d[k] = PDefault[k];
+            foreach (var k in PKeys) if (!pi.PPInherited.ContainsKey(k)) pi.PPInherited[k] = PDefault[k];
+            pi.PP = d;
+        }
+
+        // ---------------------------------------------------------- run properties
+        static void ApplyRPr(Dictionary<string, string> d, XmlElement rPr, Dictionary<string, string> tog, bool styleLayer)
+        {
+            if (rPr == null) return;
+            foreach (var c in Kids(rPr))
+            {
+                var n = c.LocalName;
+                if (c.NamespaceURI != W)
+                {
+                    // Word 2010 text effects (fill, outline, glow ...): kept as they are written
+                    if (c.NamespaceURI.IndexOf("wordml", StringComparison.Ordinal) >= 0) d["x:" + n] = Canon(c);
+                    continue;
+                }
+                if (n == "rFonts")
+                {
+                    string[,] pairs = { { "f.a", "ascii", "asciiTheme" }, { "f.h", "hAnsi", "hAnsiTheme" }, { "f.e", "eastAsia", "eastAsiaTheme" }, { "f.c", "cs", "cstheme" } };
+                    for (int i = 0; i < 4; i++)
+                    {
+                        var th = A(c, pairs[i, 2]); var nm = A(c, pairs[i, 1]);
+                        if (th != null) d[pairs[i, 0]] = "t:" + th; else if (nm != null) d[pairs[i, 0]] = nm;
+                    }
+                }
+                else if (ToggleSet.Contains(n)) { if (styleLayer && tog != null) tog[n] = OnOff(c); else d[n] = OnOff(c); }
+                else if (n == "rtl" || n == "cs" || n == "specVanish") d[n] = OnOff(c);
+                else if (n == "color") d["color"] = (A(c, "val") ?? "auto") + "|" + (A(c, "themeColor") ?? "") + "|" + (A(c, "themeTint") ?? "") + "|" + (A(c, "themeShade") ?? "");
+                else if (n == "u") d["u"] = (A(c, "val") ?? "single") + ((A(c, "val") ?? "single") == "none" ? "" : "|" + (A(c, "color") ?? "") + "|" + (A(c, "themeColor") ?? ""));
+                else if (n == "sz" || n == "szCs" || n == "spacing" || n == "w" || n == "kern" || n == "position") d[n] = Num(A(c, "val") ?? "0");
+                else if (n == "highlight" || n == "effect" || n == "vertAlign" || n == "em") d[n] = A(c, "val") ?? "";
+                else if (n == "shd") d[n] = ShdKey(c);
+                else if (n == "bdr") d[n] = BdrKey(c);
+                else if (n == "fitText") d[n] = Canon(c);
+            }
+        }
+        // "no border" and "no shading" written in different ways are the same thing
+        static string BdrKey(XmlElement e) { var v = A(e, "val") ?? ""; return (v == "" || v == "none" || v == "nil") ? "" : Canon(e); }
+        static string ShdKey(XmlElement e)
+        {
+            var v = A(e, "val") ?? ""; var f = A(e, "fill") ?? "auto";
+            if ((v == "clear" || v == "nil" || v == "") && (f == "auto" || f == "")) return "";
+            return Canon(e);
+        }
+        static Dictionary<string, string> NormColor(Dictionary<string, string> d)
+        {
+            string c; if (d.TryGetValue("color", out c) && c.EndsWith("|||")) d["color"] = c.Substring(0, c.Length - 3);
+            return d;
+        }
+        // effective look of a run (rStyle = character style of the run, rPr = its direct formatting)
+        static Dictionary<string, string> ResolveR(Pkg pk, string pStyle, XmlElement rPr, XmlElement extraAbsolute)
+        {
+            var d = new Dictionary<string, string>();
+            ApplyRPr(d, pk.RPrDef, null, false);
+            var ptog = new Dictionary<string, string>(); var ctog = new Dictionary<string, string>();
+            foreach (var s in pk.StyleChain(pStyle)) ApplyRPr(d, Kid(s, "rPr"), ptog, true);
+            var rs = Kid(rPr, "rStyle"); var cid = rs != null ? A(rs, "val") : null;
+            if (cid != null) foreach (var s in pk.StyleChain(cid)) ApplyRPr(d, Kid(s, "rPr"), ctog, true);
+            foreach (var t in Toggles)
+            {
+                string a, b; bool ha = ptog.TryGetValue(t, out a), hb = ctog.TryGetValue(t, out b);
+                if (ha || hb) d[t] = ((ha && a == "1") ^ (hb && b == "1")) ? "1" : "0";
+            }
+            ApplyRPr(d, rPr, null, false);
+            ApplyRPr(d, extraAbsolute, null, false);
+            foreach (var k in RKeys) if (!d.ContainsKey(k)) d[k] = RDefault.ContainsKey(k) ? RDefault[k] : "0";
+            if (d["szCs"] == "20" && rPr != null && Kid(rPr, "szCs") == null) { }
+            return NormColor(d);
+        }
+        // which of the four fonts Word uses for a character (Latin basic = ascii, East Asian = eastAsia, right-to-left / complex = cs, the rest = hAnsi)
+        static int Script(char ch)
+        {
+            if (ch < 0x80) return 0;
+            if ((ch >= 0x0590 && ch <= 0x08FF) || (ch >= 0xFB1D && ch <= 0xFDFF) || (ch >= 0xFE70 && ch <= 0xFEFF) || (ch >= 0x0900 && ch <= 0x0DFF) || (ch >= 0x0E00 && ch <= 0x0EFF)) return 3;
+            if ((ch >= 0x1100 && ch <= 0x11FF) || (ch >= 0x2E80 && ch <= 0x9FFF) || (ch >= 0xAC00 && ch <= 0xD7AF) || (ch >= 0xF900 && ch <= 0xFAFF) || (ch >= 0xFF00 && ch <= 0xFFEF)) return 2;
+            return 1;
+        }
+        static readonly string[] SigKeysLatin = { "b", "i", "caps", "smallCaps", "strike", "dstrike", "outline", "shadow", "emboss", "imprint", "vanish", "color", "spacing", "w", "kern", "position", "sz", "highlight", "u", "effect", "bdr", "shd", "vertAlign", "em" };
+        static string Sig(Dictionary<string, string> r) { return Sig(r, 'a'); }
+        static string Sig(Dictionary<string, string> r, char ch)
+        {
+            int sc = r["cs"] == "1" || r["rtl"] == "1" ? 3 : Script(ch);
+            var sb = new StringBuilder();
+            sb.Append("font=").Append(sc == 0 ? r["f.a"] : sc == 1 ? r["f.h"] : sc == 2 ? r["f.e"] : r["f.c"]).Append(';');
+            foreach (var k in SigKeysLatin)
+            {
+                string key = k;
+                if (sc == 3) { if (k == "b") key = "bCs"; else if (k == "i") key = "iCs"; else if (k == "sz") key = "szCs"; }
+                sb.Append(k).Append('=').Append(r[key]).Append(';');
+            }
+            foreach (var kv in r.Where(q => q.Key.StartsWith("x:")).OrderBy(q => q.Key, StringComparer.Ordinal)) sb.Append(kv.Key).Append('=').Append(kv.Value).Append(';');
+            return sb.ToString();
+        }
+        // the keys that make two looks differ for the given characters
+        static List<string> DiffKeys(Dictionary<string, string> a, Dictionary<string, string> b, string chars)
+        {
+            var set = new HashSet<string>();
+            foreach (char ch in (chars.Length == 0 ? "a" : chars))
+            {
+                int sc = (a["cs"] == "1" || a["rtl"] == "1" || b["cs"] == "1" || b["rtl"] == "1") ? 3 : Script(ch);
+                string fk = sc == 0 ? "f.a" : sc == 1 ? "f.h" : sc == 2 ? "f.e" : "f.c";
+                if (a[fk] != b[fk]) set.Add(fk);
+                foreach (var k in SigKeysLatin)
+                {
+                    string key = k; if (sc == 3) { if (k == "b") key = "bCs"; else if (k == "i") key = "iCs"; else if (k == "sz") key = "szCs"; }
+                    if (a[key] != b[key]) set.Add(key);
+                }
+                if (a["cs"] != b["cs"]) set.Add("cs"); if (a["rtl"] != b["rtl"]) set.Add("rtl");
+            }
+            foreach (var k in a.Keys.Concat(b.Keys).Where(q => q.StartsWith("x:")).Distinct()) { string x, y; a.TryGetValue(k, out x); b.TryGetValue(k, out y); if ((x ?? "") != (y ?? "")) set.Add(k); }
+            return set.ToList();
+        }
+
+        // ---------------------------------------------------------- list numbers
+        static string Roman(int n) { if (n <= 0) return n.ToString(); var v = new[] { 1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1 }; var s = new[] { "M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I" }; var sb = new StringBuilder(); for (int i = 0; i < v.Length; i++) while (n >= v[i]) { sb.Append(s[i]); n -= v[i]; } return sb.ToString(); }
+        static string Letter(int n) { if (n <= 0) return ""; int k = (n - 1) % 26; int rep = (n - 1) / 26 + 1; return new string((char)('A' + k), rep); }
+        static string Fmt(string f, int n)
+        {
+            switch (f)
+            {
+                case "upperRoman": return Roman(n);
+                case "lowerRoman": return Roman(n).ToLowerInvariant();
+                case "upperLetter": return Letter(n);
+                case "lowerLetter": return Letter(n).ToLowerInvariant();
+                case "decimalZero": return n < 10 ? "0" + n : n.ToString();
+                case "none": return "";
+                case "bullet": return "";
+                case "ordinal": return n + (n % 100 >= 11 && n % 100 <= 13 ? "th" : n % 10 == 1 ? "st" : n % 10 == 2 ? "nd" : n % 10 == 3 ? "rd" : "th");
+                default: return n.ToString();
+            }
+        }
+        class NumState { public Dictionary<string, int[]> Cnt = new Dictionary<string, int[]>(); public HashSet<string> Seen = new HashSet<string>(); }
+        static void Labels(Pkg pk, List<PInfo> paras)
+        {
+            var st = new NumState();
+            foreach (var pi in paras)
+            {
+                if (pi.NumId == null) continue;
+                var ab = pk.AbsOf(pi.NumId); if (ab == null) { pi.NumId = null; continue; }
+                var key = A(ab, "abstractNumId") ?? "";
+                int[] c; if (!st.Cnt.TryGetValue(key, out c)) { c = new int[9]; for (int i = 0; i < 9; i++) c[i] = int.MinValue; st.Cnt[key] = c; }
+                var lvls = new XmlElement[9]; for (int i = 0; i < 9; i++) lvls[i] = pk.Lvl(pi.NumId, i);
+                if (!st.Seen.Contains(pi.NumId))
+                {
+                    st.Seen.Add(pi.NumId);
+                    XmlElement num = pk.Nums[pi.NumId];
+                    foreach (var o in Kids(num))
+                    {
+                        if (o.LocalName != "lvlOverride") continue;
+                        int ol = Int(A(o, "ilvl") ?? "0"); var so = Kid(o, "startOverride");
+                        var ovl = Kid(o, "lvl");
+                        if (so == null && ovl != null) so = Kid(ovl, "start");
+                        if (so != null && ol >= 0 && ol < 9) { c[ol] = Int(A(so, "val") ?? "1") - 1; for (int j = ol + 1; j < 9; j++) c[j] = int.MinValue; }
+                    }
+                }
+                int L = pi.Ilvl;
+                var lv = lvls[L];
+                int start = 1; var se = Kid(lv, "start"); if (se != null) start = Int(A(se, "val") ?? "1");
+                c[L] = (c[L] == int.MinValue ? start - 1 : c[L]) + 1;
+                for (int j = L + 1; j < 9; j++)
+                {
+                    // a deeper level restarts after this level unless lvlRestart says otherwise
+                    var lr = Kid(lvls[j], "lvlRestart");
+                    if (lr == null || Int(A(lr, "val") ?? "1") != 0 && Int(A(lr, "val")) - 1 <= L) c[j] = int.MinValue;
+                }
+                var fmtE = Kid(lv, "numFmt"); var fmt = fmtE != null ? (A(fmtE, "val") ?? "decimal") : "decimal";
+                var txE = Kid(lv, "lvlText"); var tx = txE != null ? (A(txE, "val") ?? "") : "";
+                bool lgl = Kid(lv, "isLgl") != null && OnOff(Kid(lv, "isLgl")) == "1";
+                var sb = new StringBuilder();
+                for (int i = 0; i < tx.Length; i++)
+                {
+                    if (tx[i] == '%' && i + 1 < tx.Length && tx[i + 1] >= '1' && tx[i + 1] <= '9')
+                    {
+                        int k = tx[i + 1] - '1'; i++;
+                        var lk = lvls[k]; int sk = 1; var sek = Kid(lk, "start"); if (sek != null) sk = Int(A(sek, "val") ?? "1");
+                        int v = c[k] == int.MinValue ? sk : c[k];
+                        var fk = Kid(lk, "numFmt"); var ff = fk != null ? (A(fk, "val") ?? "decimal") : "decimal";
+                        if (lgl && k < L) ff = "decimal";
+                        sb.Append(Fmt(ff, v));
+                    }
+                    else sb.Append(tx[i]);
+                }
+                pi.Label = fmt == "none" && tx.IndexOf('%') >= 0 ? "" : sb.ToString();
+                var sf = Kid(lv, "suff"); var sv = sf != null ? (A(sf, "val") ?? "tab") : "tab";
+                pi.Suff = pi.Label.Length == 0 ? '\0' : sv == "space" ? ' ' : sv == "nothing" ? '\0' : '\t';
+                pi.LabelR = ResolveR(pk, pi.Style, Kid(Kid(pi.P, "pPr"), "rPr"), Kid(lv, "rPr"));
+                { var lsb = new StringBuilder(); foreach (var ch in pi.Label) lsb.Append(Sig(pi.LabelR, ch)); pi.LabelSig = lsb.ToString(); }
+            }
+        }
+
+        // ---------------------------------------------------------- reading a part
+        static bool InSkipped(XmlNode n, XmlNode stopAt)
+        {
+            for (var x = n.ParentNode; x != null && x != stopAt; x = x.ParentNode)
+            {
+                if (x.LocalName == "Fallback") return true;
+                if (x.NamespaceURI == W && (x.LocalName == "del" || x.LocalName == "moveFrom")) return true;
+            }
+            return false;
+        }
+        static List<PInfo> ReadPart(Pkg pk, XmlDocument d)
+        {
+            var list = new List<PInfo>();
+            int main = 0;
+            foreach (XmlElement p in d.GetElementsByTagName("p", W))
+            {
+                if (InSkipped(p, null)) continue;
+                var pi = new PInfo(); pi.P = p;
+                bool inTx = false; for (var x = p.ParentNode; x != null; x = x.ParentNode) if (x.LocalName == "txbxContent") { inTx = true; break; }
+                if (!inTx) pi.Main = main++;
+                NumOf(pk, p, pi);
+                list.Add(pi);
+            }
+            return list;
+        }
+        static void Fill(Pkg pk, List<PInfo> paras)
+        {
+            Labels(pk, paras);
+            foreach (var pi in paras)
+            {
+                ResolveP(pk, pi, null);
+                pi.Chars.Clear();
+                var mark = Kid(Kid(pi.P, "pPr"), "rPr");
+                pi.MarkR = ResolveR(pk, pi.Style, mark, null); pi.MarkSig = Sig(pi.MarkR);
+                var sect = Kid(Kid(pi.P, "pPr"), "sectPr"); pi.HasSect = sect != null; pi.SectXml = sect != null ? Canon(sect) : "";
+                ReadRuns(pk, pi);
+                var sb = new StringBuilder(); foreach (var c in pi.Chars) sb.Append(c.C); pi.Text = sb.ToString();
+                pi.Vis = (pi.NumId != null ? pi.Label + (pi.Suff == '\0' ? "" : pi.Suff.ToString()) : "") + pi.Text;
+            }
+            Contextual(paras);
+        }
+        // space before / after each paragraph as Word applies it: "don't add space between paragraphs of the same style"
+        // (contextual spacing) takes the space away next to a paragraph of the same style
+        static void Contextual(List<PInfo> paras)
+        {
+            for (int i = 0; i < paras.Count; i++)
+            {
+                var p = paras[i];
+                string b = p.PP["sp.ba"] == "1" ? "auto" : p.PP["sp.bl"] != "0" ? "L" + p.PP["sp.bl"] : p.PP["sp.b"];
+                string a = p.PP["sp.aa"] == "1" ? "auto" : p.PP["sp.al"] != "0" ? "L" + p.PP["sp.al"] : p.PP["sp.a"];
+                if (p.PP["contextualSpacing"] == "1")
+                {
+                    var prev = i > 0 && paras[i - 1].P.ParentNode == p.P.ParentNode && Adjacent(paras[i - 1].P, p.P) ? paras[i - 1] : null;
+                    var next = i + 1 < paras.Count && paras[i + 1].P.ParentNode == p.P.ParentNode && Adjacent(p.P, paras[i + 1].P) ? paras[i + 1] : null;
+                    if (prev != null && prev.Style == p.Style) b = "0";
+                    if (next != null && next.Style == p.Style) a = "0";
+                }
+                p.PP["eff.b"] = b; p.PP["eff.a"] = a;
+            }
+        }
+        static bool Adjacent(XmlElement a, XmlElement b)
+        {
+            for (var n = a.NextSibling; n != null; n = n.NextSibling) { if (n == b) return true; var e = n as XmlElement; if (e != null && (e.LocalName == "p" || e.LocalName == "tbl")) return false; }
+            return false;
+        }
+        static void ReadRuns(Pkg pk, PInfo pi)
+        {
+            var fld = new List<bool>();   // true = in the code part of a field
+            var cache = new Dictionary<XmlElement, string>();
+            Walk(pk, pi, pi.P, fld, cache);
+        }
+        static void Walk(Pkg pk, PInfo pi, XmlElement e, List<bool> fld, Dictionary<XmlElement, string> cache)
+        {
+            foreach (var c in Kids(e))
+            {
+                var n = c.LocalName;
+                if (n == "pPr" || n == "p" || n == "txbxContent" || n == "Fallback" || n == "del" || n == "moveFrom" || n == "rPrChange" || n == "pPrChange") continue;
+                if (n == "r") { Run(pk, pi, c, fld); continue; }
+                Walk(pk, pi, c, fld, cache);
+            }
+        }
+        static void Run(Pkg pk, PInfo pi, XmlElement r, List<bool> fld)
+        {
+            Dictionary<string, string> look = null; var sigs = new Dictionary<int, string>();
+            Func<char, string> S1 = ch => { if (look == null) look = ResolveR(pk, pi.Style, Kid(r, "rPr"), null); int sc = Script(ch); string v; if (!sigs.TryGetValue(sc, out v)) { v = Sig(look, ch); sigs[sc] = v; } return v; };
+            Func<string> S = () => S1('a');
+            foreach (var c in Kids(r))
+            {
+                var n = c.LocalName;
+                if (n == "fldChar")
+                {
+                    var t = A(c, "fldCharType");
+                    if (t == "begin") fld.Add(true); else if (t == "separate") { if (fld.Count > 0) fld[fld.Count - 1] = false; } else if (t == "end") { if (fld.Count > 0) fld.RemoveAt(fld.Count - 1); }
+                    continue;
+                }
+                bool hidden = fld.Any(x => x);
+                if (hidden) continue;
+                if (n == "t") { var s = c.InnerText; for (int i = 0; i < s.Length; i++) pi.Chars.Add(new VChar { C = s[i], Sig = S1(s[i]), Run = r, Src = c, Off = i }); }
+                else if (n == "tab" || n == "ptab") pi.Chars.Add(new VChar { C = '\t', Sig = S(), Run = r, Src = c });
+                else if (n == "br") { var ty = A(c, "type"); pi.Chars.Add(new VChar { C = ty == "page" ? '\f' : ty == "column" ? '\v' : '\n', Sig = S(), Run = r, Src = c }); }
+                else if (n == "cr") pi.Chars.Add(new VChar { C = '\n', Sig = S(), Run = r, Src = c });
+                else if (n == "noBreakHyphen") pi.Chars.Add(new VChar { C = '\u2011', Sig = S(), Run = r, Src = c });
+                else if (n == "sym") { int code = 0; try { code = Convert.ToInt32(A(c, "char") ?? "0", 16); } catch { } pi.Chars.Add(new VChar { C = (char)code, Sig = S1((char)code) + "sym=" + (A(c, "font") ?? ""), Run = r, Src = c }); }
+                else if (n == "drawing" || n == "pict" || n == "object" || n == "AlternateContent") pi.Chars.Add(new VChar { C = '\ufffc', Sig = S(), Run = r, Src = c });
+                else if (n == "footnoteReference" || n == "endnoteReference") pi.Chars.Add(new VChar { C = '\u2020', Sig = S(), Run = r, Src = c });
+            }
+        }
+
+        // ---------------------------------------------------------- pairing paragraphs
+        // letters and digits only (to find the same paragraph in Word's own list of paragraphs)
+        static string WKey(string s) { var sb = new StringBuilder(); foreach (var ch in s) { if (char.IsLetterOrDigit(ch)) { sb.Append(ch); if (sb.Length >= 60) break; } } return sb.ToString(); }
+        static string Key(string s) { var sb = new StringBuilder(); foreach (var ch in s) if (!char.IsWhiteSpace(ch)) sb.Append(ch); return sb.ToString(); }
+        static readonly System.Text.RegularExpressions.Regex LabelRx = new System.Text.RegularExpressions.Regex(@"^\(?(?:[IVXLCDM]+|[ivxlcdm]+|[A-Za-z]{1,2}|\d{1,3})[.)]\s*|^[\u2022\u25cf\u25aa\u25a0\u2013\u2014\-\*\u00b7\uf0b7\uf0a7o]\s*");
+        static string Key2(string s) { return Key(LabelRx.Replace(s.TrimStart(), "")); }
+        static List<int[]> Pair(List<PInfo> O, List<PInfo> R)
+        {
+            var res = new List<int[]>();
+            int i = 0, j = 0;
+            Func<int, int, bool> eq = (a, b) => Key(O[a].Vis) == Key(R[b].Vis) || Key2(O[a].Vis) == Key2(R[b].Vis);
+            while (i < O.Count && j < R.Count)
+            {
+                if (eq(i, j)) { res.Add(new[] { i, j }); i++; j++; continue; }
+                int best = -1, bi = 0, bj = 0;
+                for (int d = 1; d <= 40 && best < 0; d++)
+                {
+                    if (j + d < R.Count && eq(i, j + d)) { best = d; bi = 0; bj = d; }
+                    else if (i + d < O.Count && eq(i + d, j)) { best = d; bi = d; bj = 0; }
+                }
+                if (best < 0) { res.Add(new[] { i, j }); i++; j++; continue; }   // same place, different text
+                for (int k = 0; k < bi; k++) res.Add(new[] { i + k, -1 });
+                for (int k = 0; k < bj; k++) res.Add(new[] { -1, j + k });
+                i += bi; j += bj;
+            }
+            for (; i < O.Count; i++) res.Add(new[] { i, -1 });
+            for (; j < R.Count; j++) res.Add(new[] { -1, j });
+            return res;
+        }
+
+        // ---------------------------------------------------------- comparing one pair
+        class Problem { public string Kind; public Action Fix; public string Orig = ""; public string Rem = ""; }
+
+        static string Short(string s) { s = s.Replace("\t", "<tab>").Replace("\n", " ").Replace("\f", " "); return s.Length > 90 ? s.Substring(0, 87) + "..." : s; }
+        static string PName(string k)
+        {
+            if (k.StartsWith("ind")) return "Indent"; if (k.StartsWith("sp.") || k == "eff") return "Paragraph spacing"; if (k == "jc") return "Alignment"; if (k == "tabs") return "Tab stops";
+            if (k.StartsWith("pBdr") || k == "shd") return "Border / shading"; if (k == "keepNext" || k == "keepLines" || k == "pageBreakBefore" || k == "widowControl") return "Page flow"; return "Paragraph setting";
+        }
+        static string RName(string k)
+        {
+            if (k.StartsWith("f.")) return "Font"; if (k == "sz") return "Font size"; if (k == "b") return "Bold"; if (k == "i") return "Italic"; if (k == "color") return "Text colour"; if (k == "u") return "Underline";
+            if (k == "caps" || k == "smallCaps") return "Capitals"; if (k == "spacing" || k == "w" || k == "kern" || k == "position") return "Character spacing"; if (k == "vertAlign") return "Superscript / subscript"; if (k == "vanish") return "Hidden text"; return "Text look";
+        }
+
+        // ---------------------------------------------------------- writing
+        static XmlElement NewW(XmlDocument d, string n) { return d.CreateElement("w", n, W); }
+        static void SetA(XmlElement e, string n, string v) { e.SetAttribute(n, W, v); }
+        static XmlElement Ensure(XmlElement parent, string name, string[] order)
+        {
+            var k = Kid(parent, name); if (k != null) return k;
+            k = NewW(parent.OwnerDocument, name); Insert(parent, k, order); return k;
+        }
+        static void Insert(XmlElement parent, XmlElement child, string[] order)
+        {
+            int my = Array.IndexOf(order, child.LocalName); if (my < 0) my = order.Length;
+            XmlNode before = null;
+            foreach (XmlNode n in parent.ChildNodes)
+            {
+                var x = n as XmlElement; if (x == null) continue;
+                int o = Array.IndexOf(order, x.LocalName); if (o < 0) o = order.Length;
+                if (o > my) { before = x; break; }
+            }
+            if (before != null) parent.InsertBefore(child, before); else parent.AppendChild(child);
+        }
+        static XmlElement PPrOf(XmlElement p)
+        {
+            var pPr = Kid(p, "pPr");
+            if (pPr == null) { pPr = NewW(p.OwnerDocument, "pPr"); p.PrependChild(pPr); }
+            return pPr;
+        }
+        static XmlElement RPrOf(XmlElement r)
+        {
+            var rPr = Kid(r, "rPr");
+            if (rPr == null) { rPr = NewW(r.OwnerDocument, "rPr"); r.PrependChild(rPr); }
+            return rPr;
+        }
+        // writes paragraph settings on the paragraph itself so they win over the style and the list
+        static void WriteP(PInfo r, Dictionary<string, string> want, IEnumerable<string> keys, Dictionary<string, XmlElement> rawO)
+        {
+            var pPr = PPrOf(r.P); var d = r.P.OwnerDocument;
+            var ks = new HashSet<string>(keys);
+            if (ks.Any(k => k.StartsWith("ind.")))
+            {
+                var ind = Kid(pPr, "ind"); if (ind != null) pPr.RemoveChild(ind);
+                ind = NewW(d, "ind");
+                SetA(ind, "left", want["ind.l"]); SetA(ind, "right", want["ind.r"]);
+                int fl = Int(want["ind.fl"]); if (fl < 0) SetA(ind, "hanging", (-fl).ToString()); else SetA(ind, "firstLine", fl.ToString());
+                if (want["ind.lc"] != "0" || r.PP["ind.lc"] != "0") SetA(ind, "leftChars", want["ind.lc"]);
+                if (want["ind.rc"] != "0" || r.PP["ind.rc"] != "0") SetA(ind, "rightChars", want["ind.rc"]);
+                int flc = Int(want["ind.flc"]); if (flc != 0 || r.PP["ind.flc"] != "0") { if (flc < 0) SetA(ind, "hangingChars", (-flc).ToString()); else SetA(ind, "firstLineChars", flc.ToString()); }
+                Insert(pPr, ind, PPrOrder);
+            }
+            if (ks.Contains("eff"))
+            {
+                var sp = Kid(pPr, "spacing"); if (sp != null) pPr.RemoveChild(sp);
+                sp = NewW(d, "spacing");
+                string b = want["eff.b"], a = want["eff.a"];
+                // "lines" spacing is only written when it is used, or when the style has it and it must be switched off
+                bool inhBL = r.PPInherited["sp.bl"] != "0", inhAL = r.PPInherited["sp.al"] != "0";
+                if (b == "auto") { SetA(sp, "before", "0"); SetA(sp, "beforeAutospacing", "1"); } else if (b.StartsWith("L")) { SetA(sp, "beforeLines", b.Substring(1)); SetA(sp, "before", "0"); if (r.PPInherited["sp.ba"] != "0") SetA(sp, "beforeAutospacing", "0"); } else { SetA(sp, "before", b); if (inhBL) SetA(sp, "beforeLines", "0"); if (r.PPInherited["sp.ba"] != "0") SetA(sp, "beforeAutospacing", "0"); }
+                if (a == "auto") { SetA(sp, "after", "0"); SetA(sp, "afterAutospacing", "1"); } else if (a.StartsWith("L")) { SetA(sp, "afterLines", a.Substring(1)); SetA(sp, "after", "0"); if (r.PPInherited["sp.aa"] != "0") SetA(sp, "afterAutospacing", "0"); } else { SetA(sp, "after", a); if (inhAL) SetA(sp, "afterLines", "0"); if (r.PPInherited["sp.aa"] != "0") SetA(sp, "afterAutospacing", "0"); }
+                SetA(sp, "line", want["sp.l"]); SetA(sp, "lineRule", want["sp.lr"]);
+                Insert(pPr, sp, PPrOrder);
+                var cs = Ensure(pPr, "contextualSpacing", PPrOrder); cs.RemoveAllAttributes(); SetA(cs, "val", "0");
+                ks.RemoveWhere(k => k.StartsWith("sp."));
+            }
+            if (ks.Any(k => k.StartsWith("sp.")))
+            {
+                var sp = Kid(pPr, "spacing"); if (sp != null) pPr.RemoveChild(sp);
+                sp = NewW(d, "spacing");
+                if (want["sp.bl"] != "0" || r.PPInherited["sp.bl"] != "0") SetA(sp, "beforeLines", want["sp.bl"]);
+                SetA(sp, "before", want["sp.b"]); if (want["sp.ba"] != "0" || r.PPInherited["sp.ba"] != "0") SetA(sp, "beforeAutospacing", want["sp.ba"]);
+                if (want["sp.al"] != "0" || r.PPInherited["sp.al"] != "0") SetA(sp, "afterLines", want["sp.al"]);
+                SetA(sp, "after", want["sp.a"]); if (want["sp.aa"] != "0" || r.PPInherited["sp.aa"] != "0") SetA(sp, "afterAutospacing", want["sp.aa"]);
+                SetA(sp, "line", want["sp.l"]); SetA(sp, "lineRule", want["sp.lr"]);
+                Insert(pPr, sp, PPrOrder);
+            }
+            foreach (var k in ks)
+            {
+                if (POnOff.Contains(k)) { var e = Ensure(pPr, k, PPrOrder); e.RemoveAllAttributes(); SetA(e, "val", want[k] == "1" ? "1" : "0"); }
+                else if (k == "jc") { var e = Ensure(pPr, "jc", PPrOrder); e.RemoveAllAttributes(); SetA(e, "val", want[k]); }
+                else if (k == "textAlignment" || k == "textDirection" || k == "textboxTightWrap") { var e = Ensure(pPr, k, PPrOrder); e.RemoveAllAttributes(); SetA(e, "val", want[k]); }
+                else if (k == "framePr" || k == "shd")
+                {
+                    var e = Kid(pPr, k); if (e != null) pPr.RemoveChild(e);
+                    XmlElement src; if (rawO.TryGetValue(k, out src) && want[k] != "") { var c = (XmlElement)d.ImportNode(src, true); Insert(pPr, c, PPrOrder); }
+                    else if (k == "shd") { var c = NewW(d, "shd"); SetA(c, "val", "clear"); SetA(c, "color", "auto"); SetA(c, "fill", "auto"); Insert(pPr, c, PPrOrder); }
+                }
+                else if (k.StartsWith("pBdr."))
+                {
+                    var side = k.Substring(5);
+                    var b = Ensure(pPr, "pBdr", PPrOrder);
+                    var old = Kid(b, side); if (old != null) b.RemoveChild(old);
+                    XmlElement src; XmlElement ne;
+                    if (rawO.TryGetValue(k, out src) && want[k] != "") ne = (XmlElement)d.ImportNode(src, true);
+                    else { ne = NewW(d, side); SetA(ne, "val", "nil"); }
+                    Insert(b, ne, new[] { "top", "left", "start", "bottom", "right", "end", "between", "bar" });
+                }
+                else if (k == "tabs")
+                {
+                    var e = Kid(pPr, "tabs"); if (e != null) pPr.RemoveChild(e);
+                    var target = ParseTabs(want["tabs"]); var inh = r.TabsInherited;
+                    var t = NewW(d, "tabs"); int n = 0;
+                    var all = new SortedSet<int>(target.Keys.Concat(inh.Keys));
+                    foreach (var pos in all)
+                    {
+                        string tv, iv; bool inT = target.TryGetValue(pos, out tv), inI = inh.TryGetValue(pos, out iv);
+                        if (inT && inI && tv == iv) continue;
+                        var te = NewW(d, "tab");
+                        if (inT) { var parts = tv.Split(':'); SetA(te, "val", parts[0]); if (parts.Length > 1 && parts[1] != "none") SetA(te, "leader", parts[1]); }
+                        else SetA(te, "val", "clear");
+                        SetA(te, "pos", pos.ToString()); t.AppendChild(te); n++;
+                    }
+                    if (n > 0) Insert(pPr, t, PPrOrder);
+                }
+            }
+        }
+        static SortedDictionary<int, string> ParseTabs(string s)
+        {
+            var t = new SortedDictionary<int, string>();
+            if (string.IsNullOrEmpty(s)) return t;
+            foreach (var part in s.Split(';')) { var a = part.Split(new[] { ':' }, 2); if (a.Length == 2) t[Int(a[0])] = a[1]; }
+            return t;
+        }
+        // writes run look keys on an rPr so they win over the styles
+        static void WriteR(XmlElement rPr, Dictionary<string, string> want, IEnumerable<string> keys)
+        {
+            var d = rPr.OwnerDocument;
+            foreach (var k in keys) if (k.StartsWith("x:")) throw new Exception("text effect");
+            foreach (var k in keys)
+            {
+                if (k.StartsWith("f."))
+                {
+                    var e = Ensure(rPr, "rFonts", RPrOrder);
+                    string[] a = k == "f.a" ? new[] { "ascii", "asciiTheme" } : k == "f.h" ? new[] { "hAnsi", "hAnsiTheme" } : k == "f.e" ? new[] { "eastAsia", "eastAsiaTheme" } : new[] { "cs", "cstheme" };
+                    var v = want[k];
+                    e.RemoveAttribute(a[0], W); e.RemoveAttribute(a[1], W);
+                    if (v.StartsWith("t:")) SetA(e, a[1], v.Substring(2)); else if (v != "") SetA(e, a[0], v);
+                }
+                else if (ToggleSet.Contains(k) || k == "rtl" || k == "cs" || k == "specVanish") { var e = Ensure(rPr, k, RPrOrder); e.RemoveAllAttributes(); SetA(e, "val", want[k] == "1" ? "1" : "0"); }
+                else if (k == "color")
+                {
+                    var e = Ensure(rPr, "color", RPrOrder); e.RemoveAllAttributes(); var p = (want[k] + "|||").Split('|');
+                    SetA(e, "val", p[0]); if (p[1] != "") SetA(e, "themeColor", p[1]); if (p[2] != "") SetA(e, "themeTint", p[2]); if (p[3] != "") SetA(e, "themeShade", p[3]);
+                }
+                else if (k == "u")
+                {
+                    var e = Ensure(rPr, "u", RPrOrder); e.RemoveAllAttributes(); var p = (want[k] + "||").Split('|');
+                    SetA(e, "val", p[0]); if (p[1] != "") SetA(e, "color", p[1]); if (p[2] != "") SetA(e, "themeColor", p[2]);
+                }
+                else if (k == "sz" || k == "szCs" || k == "spacing" || k == "w" || k == "kern" || k == "position" || k == "highlight" || k == "effect" || k == "vertAlign" || k == "em")
+                { var e = Ensure(rPr, k, RPrOrder); e.RemoveAllAttributes(); SetA(e, "val", want[k]); }
+                else if (k == "shd" || k == "bdr" || k == "fitText")
+                {
+                    var old = Kid(rPr, k); if (old != null) rPr.RemoveChild(old);
+                    var e = NewW(d, k);
+                    if (want[k] == "") { if (k == "shd") { SetA(e, "val", "clear"); SetA(e, "color", "auto"); SetA(e, "fill", "auto"); } else if (k == "bdr") SetA(e, "val", "nil"); else continue; }
+                    else
+                    {   // Canon form: name[a=v,...]
+                        var inner = want[k]; int s = inner.IndexOf('['), en = inner.IndexOf(']');
+                        if (s >= 0 && en > s) foreach (var kv in inner.Substring(s + 1, en - s - 1).Split(',')) { var q = kv.Split(new[] { '=' }, 2); if (q.Length == 2 && q[0] != "") SetA(e, q[0], q[1]); }
+                    }
+                    Insert(rPr, e, RPrOrder);
+                }
+            }
+        }
+
+        // ---------------------------------------------------------- the check
+        public static Result Run(string origPath, string remPath, string[] allowedLabelTexts, int maxRounds, bool fix)
+        {
+            var t0 = DateTime.Now;
+            var res = new Result();
+            try
+            {
+                var O = Pkg.Load(origPath); var R = Pkg.Load(remPath);
+                var allowed = new HashSet<string>((allowedLabelTexts ?? new string[0]).Select(t => Key(t)));
+                var origAbs = new HashSet<string>(O.Abs.Keys);
+                var parts = O.Order.Where(n => System.Text.RegularExpressions.Regex.IsMatch(n, @"^word/(document|header\d*|footer\d*|footnotes|endnotes)\.xml$") && R.Raw.ContainsKey(n)).ToList();
+                parts.Sort((a, b) => (a == "word/document.xml" ? 0 : 1).CompareTo(b == "word/document.xml" ? 0 : 1));
+                // the original, read once
+                var oParas = new Dictionary<string, List<PInfo>>();
+                foreach (var n in parts) { var l = ReadPart(O, O.Get(n)); Fill(O, l); oParas[n] = l; }
+                List<Diff> last = new List<Diff>();
+                bool changed = false;
+                for (int round = 1; round <= maxRounds; round++)
+                {
+                    R.Reindex();
+                    var found = new List<KeyValuePair<Diff, Problem>>();
+                    foreach (var n in parts)
+                    {
+                        var rl = ReadPart(R, R.Get(n)); Fill(R, rl);
+                        var ol = oParas[n];
+                        var pairs = Pair(ol, rl);
+                        if (round == 1 && n == "word/document.xml")
+                        {
+                            res.ParasO = ol.Count; res.ParasR = rl.Count;
+                            foreach (var pr in pairs)
+                            {
+                                if (pr[0] < 0 || pr[1] < 0) continue;
+                                var o = ol[pr[0]]; var r = rl[pr[1]];
+                                if (o.Style != r.Style && r.Style != null && R.StyleById.ContainsKey(r.Style))
+                                {
+                                    var nm = Kid(R.StyleById[r.Style], "name"); var sn = nm != null ? (A(nm, "val") ?? "") : "";
+                                    if (System.Text.RegularExpressions.Regex.IsMatch(sn, "^(?i)(heading [1-9]|title)$")) res.Headings++;
+                                }
+                                if (r.NumId != null && (o.NumId == null || o.Ilvl != r.Ilvl || O.AbsId(o.NumId) != R.AbsId(r.NumId))) res.ListItems++;
+                                if (r.NumId != null && o.NumId == null) res.Labels++;
+                            }
+                        }
+                        foreach (var pr in pairs)
+                        {
+                            if (pr[0] < 0)
+                            {
+                                var r = rl[pr[1]];
+                                found.Add(new KeyValuePair<Diff, Problem>(new Diff { Part = n, OIndex = -1, RIndex = pr[1], Kind = "Extra paragraph", Orig = "", Rem = Short(r.Vis) }, null));
+                                continue;
+                            }
+                            if (pr[1] < 0)
+                            {
+                                var o = ol[pr[0]];
+                                found.Add(new KeyValuePair<Diff, Problem>(new Diff { Part = n, OIndex = pr[0], RIndex = -1, OMain = n == "word/document.xml" ? o.Main : -1, Kind = "Missing paragraph", Orig = Short(o.Vis), Rem = "", Where = Short(o.Vis) }, null));
+                                continue;
+                            }
+                            foreach (var pb in Compare(O, R, ol[pr[0]], rl[pr[1]], allowed.Contains(Key(rl[pr[1]].Text)), origAbs, rl, ol))
+                                found.Add(new KeyValuePair<Diff, Problem>(new Diff { Part = n, OIndex = pr[0], RIndex = pr[1], OMain = n == "word/document.xml" ? ol[pr[0]].Main : -1, Kind = pb.Kind, Orig = pb.Orig, Rem = pb.Rem, Where = Short(ol[pr[0]].Vis) }, pb));
+                        }
+                        if (n == "word/document.xml")
+                        {
+                            res.Map.Clear();
+                            foreach (var pr in pairs)
+                            {
+                                if (pr[0] < 0 || pr[1] < 0) continue;
+                                var o = ol[pr[0]]; var r = rl[pr[1]];
+                                if (o.Main < 0 || r.Main < 0) continue;
+                                // where the text starts: after the typed number in the original, after the leading spaces / tabs in the fixed file
+                                int oskip = 0, rskip = 0;
+                                if (r.NumId != null && o.NumId == null && r.Label.Length > 0)
+                                {
+                                    int a = AlignStart(o, r);
+                                    if (a >= 0) oskip = a;
+                                    else { oskip = Math.Min(o.Text.Length, r.Label.Length); while (oskip < o.Text.Length && (o.Text[oskip] == ' ' || o.Text[oskip] == '\t')) oskip++; while (rskip < r.Text.Length && (r.Text[rskip] == ' ' || r.Text[rskip] == '\t')) rskip++; }
+                                    while (oskip < o.Text.Length && (o.Text[oskip] == ' ' || o.Text[oskip] == '\t')) oskip++;
+                                    while (rskip < r.Text.Length && (r.Text[rskip] == ' ' || r.Text[rskip] == '\t')) rskip++;
+                                }
+                                res.Map.Add(new ParaMap { OMain = o.Main, RMain = r.Main, OSkip = oskip, RSkip = rskip, Text = Short(r.Text), OKey = WKey(o.Text), RKey = WKey(r.Text) });
+                            }
+                        }
+                    }
+                    var info = new RoundInfo { Found = found.Count };
+                    int fixedN = 0; Touched.Clear();
+                    foreach (var kv in found)
+                    {
+                        var d = kv.Key; d.Round = round;
+                        bool ok = false;
+                        if (fix && kv.Value != null && kv.Value.Fix != null)
+                        {
+                            try { kv.Value.Fix(); ok = true; } catch (DeferException) { ok = true; } catch { ok = false; }
+                        }
+                        d.Status = ok ? "Put back" : "Still different";
+                        if (ok) { fixedN++; changed = true; R.Dirty.Add(d.Part); }
+                        res.Log.Add(d);
+                    }
+                    info.Fixed = fixedN;
+                    res.Rounds.Add(info);
+                    last = found.Select(k => k.Key).ToList();
+                    if (found.Count == 0 || fixedN == 0 || !fix) break;
+                    if (R.Numbering != null) R.Dirty.Add("word/numbering.xml");
+                }
+                // whatever is still different after the last round
+                if (res.Rounds.Count > 0 && res.Rounds[res.Rounds.Count - 1].Found > 0)
+                {
+                    var lastRound = res.Rounds.Count;
+                    if (res.Rounds[lastRound - 1].Fixed > 0)
+                    {
+                        // the last round fixed things: check once more without fixing, to know what is really left
+                        R.Reindex();
+                        foreach (var n in parts)
+                        {
+                            var rl = ReadPart(R, R.Get(n)); Fill(R, rl);
+                            var ol = oParas[n];
+                            foreach (var pr in Pair(ol, rl))
+                            {
+                                if (pr[0] < 0) { res.Left.Add(new Diff { Part = n, OIndex = -1, RIndex = pr[1], Kind = "Extra paragraph", Rem = Short(rl[pr[1]].Vis), Status = "Still different" }); continue; }
+                                if (pr[1] < 0) { res.Left.Add(new Diff { Part = n, OIndex = pr[0], RIndex = -1, Kind = "Missing paragraph", Orig = Short(ol[pr[0]].Vis), Status = "Still different" }); continue; }
+                                foreach (var pb in Compare(O, R, ol[pr[0]], rl[pr[1]], allowed.Contains(Key(rl[pr[1]].Text)), origAbs, rl, ol))
+                                    res.Left.Add(new Diff { Part = n, OIndex = pr[0], RIndex = pr[1], OMain = n == "word/document.xml" ? ol[pr[0]].Main : -1, Kind = pb.Kind, Orig = pb.Orig, Rem = pb.Rem, Where = Short(ol[pr[0]].Vis), Status = "Still different" });
+                            }
+                        }
+                        res.Rounds.Add(new RoundInfo { Found = res.Left.Count, Fixed = 0 });
+                    }
+                    else res.Left = last.Where(d => d.Status != "Put back").ToList();
+                }
+                if (changed) { foreach (var n in parts) R.Dirty.Add(n); R.Save(remPath); res.Saved = true; }
+            }
+            catch (Exception ex) { res.Error = ex.GetType().Name + ": " + ex.Message; }
+            res.Seconds = (DateTime.Now - t0).TotalSeconds;
+            return res;
+        }
+
+        // all differences of one paragraph pair, each with the way to put it back
+        static List<Problem> Compare(Pkg O, Pkg R, PInfo o, PInfo r, bool labelAllowed, HashSet<string> origAbs, List<PInfo> rAll, List<PInfo> oAll)
+        {
+            var list = new List<Problem>();
+            // ---- section breaks (page size, margins, columns) travel with the paragraph
+            if (o.SectXml != r.SectXml)
+            {
+                var oo = o; var rr = r;
+                list.Add(new Problem { Kind = "Page setup", Orig = "section settings", Rem = "changed", Fix = () => {
+                    var src = Kid(Kid(oo.P, "pPr"), "sectPr"); var pPr = PPrOf(rr.P); var old = Kid(pPr, "sectPr"); if (old != null) pPr.RemoveChild(old);
+                    if (src != null) Insert(pPr, (XmlElement)rr.P.OwnerDocument.ImportNode(src, true), PPrOrder);
+                } });
+            }
+            // ---- what the reader sees (number + text)
+            bool textSame = o.Vis == r.Vis;
+            if (!textSame)
+            {
+                var pb = TextProblem(O, R, o, r, labelAllowed, origAbs, rAll);
+                if (pb != null) list.Add(pb);
+            }
+            // ---- paragraph settings
+            var bad = new List<string>();
+            foreach (var k in PKeys) if (k != "sp.b" && k != "sp.a" && k != "contextualSpacing" && k != "sp.ba" && k != "sp.aa" && k != "sp.bl" && k != "sp.al" && o.PP[k] != r.PP[k]) bad.Add(k);
+            if (o.PP["eff.b"] != r.PP["eff.b"] || o.PP["eff.a"] != r.PP["eff.a"]) bad.Add("eff");
+            // ind: when the list number moved to Word numbering, the numbers' own indent is replaced by the paragraph's: write it on the paragraph always
+            if (bad.Count > 0)
+            {
+                var oo = o; var rr = r; var want = o.PP; var keys = bad.ToList();
+                var rawO = new Dictionary<string, XmlElement>();
+                ResolveP(O, new PInfo { P = o.P, Style = o.Style, NumId = o.NumId, Ilvl = o.Ilvl, NumFromStyle = o.NumFromStyle }, rawO);
+                var groups = keys.Select(PName).Distinct().ToList();
+                list.Add(new Problem { Kind = string.Join(", ", groups.ToArray()), Orig = string.Join("; ", keys.Select(k => k == "eff" ? "space before " + SpaceText(want["eff.b"]) + ", after " + SpaceText(want["eff.a"]) : Human(k, G(want, k))).ToArray()), Rem = string.Join("; ", keys.Select(k => k == "eff" ? "space before " + SpaceText(rr.PP["eff.b"]) + ", after " + SpaceText(rr.PP["eff.a"]) : Human(k, G(rr.PP, k))).ToArray()), Fix = () => WriteP(rr, want, keys, rawO) });
+            }
+            // ---- the look of the text, character by character (only when the text itself matches)
+            if (o.Text.Length > 0)
+            {
+                int rStart;
+                int oStart = AlignStart(o, r, out rStart);
+                if (oStart >= 0)
+                {
+                    var runs = new HashSet<XmlElement>();
+                    for (int i = 0; i < r.Text.Length - rStart; i++)
+                    {
+                        var oc = o.Chars[oStart + i]; var rc = r.Chars[rStart + i];
+                        if (oc.Sig != rc.Sig) runs.Add(rc.Run);
+                    }
+                    if (runs.Count > 0)
+                    {
+                        var oo = o; var rr = r; int os = oStart, rs = rStart;
+                        int firstI = 0; for (int i = 0; i < r.Text.Length - rs; i++) if (o.Chars[os + i].Sig != r.Chars[rs + i].Sig) { firstI = i; break; }
+                        var od = ResolveR(O, o.Style, Kid(o.Chars[os + firstI].Run, "rPr"), null);
+                        var rd = ResolveR(R, r.Style, Kid(r.Chars[rs + firstI].Run, "rPr"), null);
+                        var dk = DiffKeys(od, rd, r.Text.Substring(rs + firstI, 1));
+                        list.Add(new Problem { Kind = dk.Count > 0 ? string.Join(", ", dk.Select(RName).Distinct().ToArray()) : "Text look", Orig = string.Join("; ", dk.Select(k => Human(k, G(od, k))).ToArray()), Rem = string.Join("; ", dk.Select(k => Human(k, G(rd, k))).ToArray()),
+                            Fix = () => FixRuns(O, R, oo, rr, os, rs) });
+                    }
+                }
+            }
+            // ---- the look of the list number
+            if (r.NumId != null && r.Label.Length > 0)
+            {
+                Dictionary<string, string> wantR = null; XmlElement src = null; bool srcIsMark = false;
+                if (o.NumId != null && o.Label.Length > 0) { wantR = o.LabelR; src = Kid(Kid(o.P, "pPr"), "rPr"); srcIsMark = true; }
+                else if (o.NumId == null && o.Chars.Count > 0)
+                {
+                    // the number was typed: its look is the look of the typed characters
+                    var lead = LabelRx.Match(o.Text);
+                    if (lead.Success && lead.Length > 0) { src = Kid(o.Chars[0].Run, "rPr"); wantR = ResolveR(O, o.Style, src, null); }
+                }
+                if (wantR != null)
+                {
+                    var oo = o; var rr = r; var w = wantR; var dk = DiffKeys(w, rr.LabelR, rr.Label); var sr = src; var sm = srcIsMark;
+                    if (dk.Count > 0)
+                        list.Add(new Problem { Kind = "List number look", Orig = string.Join("; ", dk.Select(k => Human(k, G(w, k))).ToArray()), Rem = string.Join("; ", dk.Select(k => Human(k, G(rr.LabelR, k))).ToArray()), Fix = MakeLabelLookFix(O, R, oo, rr, w, sr, sm, origAbs, rAll) });
+                }
+            }
+            // ---- the paragraph mark: its size counts in the height of the (last) line, and a hidden mark joins the paragraph to the next one
+            {
+                bool numbered = r.NumId != null && r.Label.Length > 0;
+                var dk = DiffKeys(o.MarkR, r.MarkR, "a").Where(k => k == "vanish" || k == "specVanish" || (!numbered && (k == "sz" || k == "szCs" || k.StartsWith("f.") || k == "position"))).ToList();
+                if (dk.Count > 0)
+                {
+                    var rr = r; var w = o.MarkR;
+                    list.Add(new Problem { Kind = o.Text.Length == 0 ? "Empty line height" : "Paragraph mark", Orig = string.Join("; ", dk.Select(k => Human(k, G(w, k))).ToArray()), Rem = string.Join("; ", dk.Select(k => Human(k, G(rr.MarkR, k))).ToArray()), Fix = () => { var pPr = PPrOf(rr.P); var m = Ensure(pPr, "rPr", PPrOrder); WriteR(m, w, dk); } });
+                }
+            }
+            return list;
+        }
+        static string Show(string v) { return string.IsNullOrEmpty(v) ? "(none)" : v; }
+        // a setting in words, for the report ("left indent 0.5 in", "size 11 pt", "bold")
+        static string In(int tw) { return Math.Round(tw / 1440.0, 2).ToString(System.Globalization.CultureInfo.InvariantCulture) + " in"; }
+        static string Pt(int tw) { return Math.Round(tw / 20.0, 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + " pt"; }
+        static string Human(string k, string v)
+        {
+            if (v == null) v = "";
+            switch (k)
+            {
+                case "f.a": case "f.h": case "f.e": case "f.c": return "font " + (v == "" ? "(default)" : v.StartsWith("t:") ? (v.Contains("major") ? "theme heading font" : "theme body font") : v);
+                case "sz": case "szCs": return "size " + Math.Round(Int(v) / 2.0, 1).ToString(System.Globalization.CultureInfo.InvariantCulture) + " pt";
+                case "b": case "bCs": return v == "1" ? "bold" : "not bold";
+                case "i": case "iCs": return v == "1" ? "italic" : "not italic";
+                case "caps": return v == "1" ? "all capitals" : "no all capitals";
+                case "smallCaps": return v == "1" ? "small capitals" : "no small capitals";
+                case "strike": case "dstrike": return v == "1" ? "strikethrough" : "no strikethrough";
+                case "vanish": return v == "1" ? "hidden" : "not hidden";
+                case "color": return "colour " + v.Split('|')[0];
+                case "u": return v.StartsWith("none") ? "no underline" : "underline " + v.Split('|')[0];
+                case "highlight": return v == "none" ? "no highlight" : "highlight " + v;
+                case "vertAlign": return v == "baseline" ? "normal position" : v;
+                case "spacing": return "character spacing " + Pt(Int(v));
+                case "position": return "raised / lowered " + Math.Round(Int(v) / 2.0, 1) + " pt";
+                case "shd": return v == "" ? "no shading" : "shading";
+                case "bdr": return v == "" ? "no border" : "border";
+                case "ind.l": return "left indent " + In(Int(v));
+                case "ind.r": return "right indent " + In(Int(v));
+                case "ind.fl": { int x = Int(v); return x < 0 ? "hanging " + In(-x) : x > 0 ? "first line " + In(x) : "no first line / hanging indent"; }
+                case "sp.l": return "line spacing " + v;
+                case "sp.lr": return "line rule " + v;
+                case "jc": return "aligned " + (v == "both" ? "justified" : v);
+                case "keepNext": return v == "1" ? "keep with next" : "no keep with next";
+                case "keepLines": return v == "1" ? "keep lines together" : "lines may split";
+                case "pageBreakBefore": return v == "1" ? "page break before" : "no page break before";
+                case "widowControl": return v == "1" ? "widow control on" : "widow control off";
+                case "tabs": return v == "" ? "no tab stops" : "tab stops at " + string.Join(", ", v.Split(';').Select(t => In(Int(t.Split(':')[0]))).ToArray());
+            }
+            if (k.StartsWith("pBdr.")) return v == "" ? "no " + k.Substring(5) + " border" : k.Substring(5) + " border";
+            if (k.StartsWith("x:")) return v == "" ? "no " + k.Substring(2) + " effect" : k.Substring(2) + " effect";
+            return k + " " + Show(v);
+        }
+        static string SpaceText(string v) { return v == "auto" ? "auto" : v.StartsWith("L") ? (Int(v.Substring(1)) / 100.0) + " lines" : Pt(Int(v)); }
+        static string G(Dictionary<string, string> d, string k) { string v; return d.TryGetValue(k, out v) ? v : ""; }
+
+        // index in o.Text where the text that r.Text holds begins (after a typed number + its tab / space that became a Word number);
+        // -1 when the rest of the text is not exactly the same
+        static int AlignStart(PInfo o, PInfo r) { int rs; return AlignStart(o, r, out rs); }
+        static int AlignStart(PInfo o, PInfo r, out int rStart)
+        {
+            int st = 0; rStart = 0;
+            if (o.NumId == null && r.NumId != null && r.Label.Length > 0)
+            {
+                if (o.Text.StartsWith(r.Label)) st = r.Label.Length;
+                else { var ln = LeadNumber(o.Text); if (ln == null) return -1; st = ln.Length; }   // a number made continuous on purpose
+                if (r.Suff != '\0') { if (st < o.Text.Length && o.Text[st] == r.Suff) st++; else return -1; }
+            }
+            else if (o.NumId != null && o.Label.Length > 0 && r.NumId != null && r.Label.Length > 0 && o.Suff != r.Suff)
+            {
+                // the number's own tab / space written as text in the fixed file
+                if (r.Suff == '\0' && o.Suff != '\0' && r.Text.Length > 0 && r.Text[0] == o.Suff) rStart = 1; else return -1;
+            }
+            else if (o.NumId != null && o.Label.Length > 0 && (r.NumId == null || r.Label.Length == 0)) return -1;
+            if (o.Text.Length - st != r.Text.Length - rStart) return -1;
+            if (string.CompareOrdinal(o.Text, st, r.Text, rStart, r.Text.Length - rStart) != 0) return -1;
+            return st;
+        }
+
+        // ---- the text the reader sees differs
+        static Problem TextProblem(Pkg O, Pkg R, PInfo o, PInfo r, bool labelAllowed, HashSet<string> origAbs, List<PInfo> rAll)
+        {
+            // number and text both as a string, with the list number's tab / space
+            string ov = o.Vis, rv = r.Vis;
+            if (Key(ov) == Key(rv))
+            {
+                // only spaces / tabs differ
+                if (r.NumId != null && o.NumId == null && r.Label.Length > 0 && o.Text.StartsWith(r.Label) && o.Text.Substring(r.Label.Length) .TrimStart(' ', '\t') == r.Text.TrimStart(' ', '\t'))
+                {
+                    // the spaces / tabs right after a typed number: make the fixed file show exactly the same ones
+                    var oo = o; var rr = r;
+                    string want = TakeWs(o.Text.Substring(r.Label.Length));
+                    string have = (r.Suff == '\0' ? "" : r.Suff.ToString()) + TakeWs(r.Text);
+                    return new Problem { Kind = "Spacing after the list number", Orig = Short(o.Text.Substring(0, Math.Min(o.Text.Length, r.Label.Length + want.Length + 12))), Rem = Short(rv.Substring(0, Math.Min(rv.Length, r.Label.Length + have.Length + 12))), Fix = MakeWsFix(R, oo, rr, want, origAbs, rAll) };
+                }
+                if (o.NumId != null && r.NumId != null && o.Label == r.Label && o.Label.Length > 0)
+                {
+                    // a number Word made: the tab / space after it, written the same way
+                    var oo = o; var rr = r;
+                    string want = (o.Suff == '\0' ? "" : o.Suff.ToString()) + TakeWs(o.Text);
+                    return new Problem { Kind = "Spacing after the list number", Orig = Short(ov), Rem = Short(rv), Fix = MakeWsFix(R, oo, rr, want, origAbs, rAll) };
+                }
+                return new Problem { Kind = "Spaces / tabs", Orig = Short(ov), Rem = Short(rv), Fix = null };
+            }
+            // the list number differs
+            string oNum = o.NumId != null ? o.Label : LeadNumber(o.Text);
+            if (r.NumId != null && oNum != null && Key(oNum) != Key(r.Label) && Key(ov).EndsWith(Key(r.Text)) && Key(ov.Substring(0, Math.Min(ov.Length, oNum.Length))) == Key(oNum))
+            {
+                if (labelAllowed)
+                {
+                    // numbering made continuous on purpose (a number that jumped ahead): the new number stays, the spaces / tabs after it must match
+                    if (o.NumId != null) return null;
+                    string want = TakeWs(o.Text.Substring(oNum.Length));
+                    string have = (r.Suff == '\0' ? "" : r.Suff.ToString()) + TakeWs(r.Text);
+                    if (want == have) return null;
+                    var oo2 = o; var rr2 = r;
+                    return new Problem { Kind = "Spacing after the list number", Orig = Short(o.Text.Substring(0, Math.Min(o.Text.Length, oNum.Length + want.Length + 12))), Rem = Short(rv.Substring(0, Math.Min(rv.Length, r.Label.Length + have.Length + 12))), Fix = MakeWsFix(R, oo2, rr2, want, origAbs, rAll) };
+                }
+                var rr = r; var wantLabel = oNum;
+                return new Problem { Kind = "List number", Orig = oNum, Rem = r.Label, Fix = MakeNumberFix(R, rr, wantLabel, rAll) };
+            }
+            return new Problem { Kind = HasPunct(ov, rv) ? "Punctuation" : "Text", Orig = Short(ov), Rem = Short(rv), Fix = null };
+        }
+        static string TakeWs(string s) { int i = 0; while (i < s.Length && (s[i] == ' ' || s[i] == '\t')) i++; return s.Substring(0, i); }
+        static string LeadNumber(string s) { var m = System.Text.RegularExpressions.Regex.Match(s, @"^\(?(?:[IVXLCDM]+|[ivxlcdm]+|[A-Za-z]{1,2}|\d{1,3})[.)]"); return m.Success ? m.Value : null; }
+        static bool HasPunct(string a, string b)
+        {
+            Func<string, string> np = s => new string(s.Where(ch => char.IsLetterOrDigit(ch)).ToArray());
+            return np(a) == np(b);
+        }
+
+        // ---- spaces / tabs after a typed number. The list level's own tab / space (suff) is kept when it matches;
+        //      otherwise the level shows nothing after the number and the spaces / tabs are kept in the text, exactly as typed.
+        static Action MakeWsFix(Pkg R, PInfo o, PInfo r, string want, HashSet<string> origAbs, List<PInfo> rAll)
+        {
+            return () =>
+            {
+                Claim(r.P);
+                // the look of the typed spaces / tabs in the original (the first one after the typed number)
+                XmlElement srcRPr = null;
+                if (o.NumId == null) { int at = o.Text.StartsWith(r.Label) ? r.Label.Length : (LeadNumber(o.Text) ?? r.Label).Length; if (at < o.Chars.Count) srcRPr = Kid(o.Chars[at].Run, "rPr"); }
+                else srcRPr = Kid(Kid(o.P, "pPr"), "rPr");
+                var lvl = R.Lvl(r.NumId, r.Ilvl); if (lvl == null) throw new Exception("no level");
+                var sfe = Kid(lvl, "suff"); var sv = sfe != null ? (A(sfe, "val") ?? "tab") : "tab";
+                char suff = sv == "space" ? ' ' : sv == "nothing" ? '\0' : '\t';
+                string rest;
+                if (suff != '\0' && want.Length > 0 && want[0] == suff) rest = want.Substring(1);
+                else if (suff == '\0') rest = want;
+                else
+                {
+                    // the level's tab / space does not fit: the level shows nothing after the number and the spaces / tabs are kept
+                    // in the text (the other paragraphs on this level get theirs written in the next round)
+                    if (!CanChangeLevel(R, r, origAbs, rAll)) { Isolate(R, r); lvl = R.Lvl(r.NumId, r.Ilvl); }
+                    var sf = Ensure(lvl, "suff", LvlOrder); sf.RemoveAllAttributes(); SetA(sf, "val", "nothing");
+                    rest = want;
+                }
+                SetLeadingWs(R, r, rest, srcRPr);
+            };
+        }
+        // a list level may be changed when every paragraph that uses it is a converted typed number, or when the level was made by the tool
+        static bool CanChangeLevel(Pkg R, PInfo r, HashSet<string> origAbs, List<PInfo> rAll)
+        {
+            var ab = R.AbsId(r.NumId); if (ab == null) return false;
+            return !origAbs.Contains(ab);
+        }
+        static void SetLeadingWs(Pkg pk, PInfo r, string ws, XmlElement srcRPr)
+        {
+            // read the paragraph again (an earlier fix in this round may have changed it)
+            r.Chars.Clear(); ReadRuns(pk, r);
+            // remove the leading spaces / tabs of the text, then put `ws` in front of the first character, in a run of its own
+            int n = 0; while (n < r.Chars.Count && (r.Chars[n].C == ' ' || r.Chars[n].C == '\t')) n++;
+            XmlElement firstRun = n < r.Chars.Count ? r.Chars[n].Run : (r.Chars.Count > 0 ? r.Chars[0].Run : null);
+            XmlElement lookRPr = srcRPr ?? (n > 0 ? Kid(r.Chars[0].Run, "rPr") : (firstRun != null ? Kid(firstRun, "rPr") : null));
+            for (int i = n - 1; i >= 0; i--)
+            {
+                var c = r.Chars[i];
+                if (c.Src.LocalName == "t") { var t = (XmlElement)c.Src; var s = t.InnerText; t.InnerText = s.Remove(c.Off, 1); }
+                else if (c.Src.ParentNode != null) c.Src.ParentNode.RemoveChild(c.Src);
+            }
+            if (ws.Length == 0) return;
+            var d = r.P.OwnerDocument;
+            var run = NewW(d, "r");
+            if (lookRPr != null) run.AppendChild(d.ImportNode(lookRPr, true));
+            var sb = new StringBuilder();
+            Action flush = () => { if (sb.Length > 0) { var t = NewW(d, "t"); t.SetAttribute("xml:space", "preserve"); t.InnerText = sb.ToString(); run.AppendChild(t); sb.Clear(); } };
+            foreach (var ch in ws) { if (ch == '\t') { flush(); run.AppendChild(NewW(d, "tab")); } else sb.Append(ch); }
+            flush();
+            if (firstRun != null && firstRun.ParentNode != null) firstRun.ParentNode.InsertBefore(run, firstRun);
+            else r.P.AppendChild(run);
+        }
+        static XmlNode FirstContent(XmlElement run) { foreach (var k in Kids(run)) if (k.LocalName != "rPr") return k; return null; }
+
+        // this paragraph gets a copy of its list (same look, same number) that only it uses, so its level can be changed
+        // without touching the other paragraphs of the original list
+        static void AppendNum(XmlDocument nd, XmlElement nn)
+        {
+            var cl = Kids(nd.DocumentElement).FirstOrDefault(q => q.LocalName == "numIdMacAtCleanup");
+            if (cl != null) nd.DocumentElement.InsertBefore(nn, cl); else nd.DocumentElement.AppendChild(nn);
+        }
+        static void Isolate(Pkg R, PInfo r)
+        {
+            var ab = R.AbsOf(r.NumId); if (ab == null) throw new Exception("no list");
+            var lvl = R.Lvl(r.NumId, r.Ilvl); if (lvl == null) throw new Exception("no level");
+            var tx = Kid(lvl, "lvlText"); var t = tx != null ? (A(tx, "val") ?? "") : "";
+            var fe = Kid(lvl, "numFmt"); var fmt = fe != null ? (A(fe, "val") ?? "decimal") : "decimal";
+            string own = "%" + (r.Ilvl + 1);
+            if (System.Text.RegularExpressions.Regex.Replace(t, System.Text.RegularExpressions.Regex.Escape(own), "").Contains("%")) throw new Exception("number uses other levels");
+            int value = 1;
+            if (t.Contains(own)) { value = -1; for (int v = 1; v <= 400; v++) if (t.Replace(own, Fmt(fmt, v)) == r.Label) { value = v; break; } if (value < 0) throw new Exception("number not found"); }
+            var nd = R.Numbering;
+            var copy = (XmlElement)ab.CloneNode(true);
+            int newAbs = R.Abs.Keys.Select(k => Int(k)).DefaultIfEmpty(0).Max() + 1;
+            SetA(copy, "abstractNumId", newAbs.ToString());
+            foreach (var k in Kids(copy).Where(q => q.LocalName == "numStyleLink" || q.LocalName == "styleLink" || q.LocalName == "nsid" || q.LocalName == "tmpl").ToList()) copy.RemoveChild(k);
+            var ns = NewW(nd, "nsid"); SetA(ns, "val", (0x5C400000 + newAbs).ToString("X8")); copy.PrependChild(ns);
+            // a lvlOverride/lvl of the num wins over the abstract's level: copy it in
+            foreach (var o in Kids(R.Nums[r.NumId]).Where(q => q.LocalName == "lvlOverride"))
+            {
+                var ol = Kid(o, "lvl"); if (ol == null) continue;
+                foreach (var l in Kids(copy).Where(q => q.LocalName == "lvl" && A(q, "ilvl") == A(o, "ilvl")).ToList()) { var nl = (XmlElement)nd.ImportNode(ol, true); SetA(nl, "ilvl", A(o, "ilvl")); copy.ReplaceChild(nl, l); }
+            }
+            // abstractNum elements come before the num elements
+            var firstNum = Kids(nd.DocumentElement).FirstOrDefault(q => q.LocalName == "num");
+            if (firstNum != null) nd.DocumentElement.InsertBefore(copy, firstNum); else nd.DocumentElement.AppendChild(copy);
+            int newNum = R.Nums.Keys.Select(k => Int(k)).DefaultIfEmpty(0).Max() + 1;
+            var nn = NewW(nd, "num"); SetA(nn, "numId", newNum.ToString());
+            var an = NewW(nd, "abstractNumId"); SetA(an, "val", newAbs.ToString()); nn.AppendChild(an);
+            var lo = NewW(nd, "lvlOverride"); SetA(lo, "ilvl", r.Ilvl.ToString());
+            var so = NewW(nd, "startOverride"); SetA(so, "val", value.ToString()); lo.AppendChild(so); nn.AppendChild(lo);
+            AppendNum(nd, nn);
+            R.Abs[newAbs.ToString()] = copy; R.Nums[newNum.ToString()] = nn;
+            var pPr = PPrOf(r.P); var np = Kid(pPr, "numPr");
+            if (np == null) { np = NewW(r.P.OwnerDocument, "numPr"); Insert(pPr, np, PPrOrder); }
+            np.RemoveAll();
+            var il = NewW(r.P.OwnerDocument, "ilvl"); SetA(il, "val", r.Ilvl.ToString()); np.AppendChild(il);
+            var ni = NewW(r.P.OwnerDocument, "numId"); SetA(ni, "val", newNum.ToString()); np.AppendChild(ni);
+            r.NumId = newNum.ToString(); r.NumFromStyle = false;
+        }
+
+        static Action MakeSuffFix(Pkg R, PInfo r, char want, List<PInfo> rAll)
+        {
+            return () =>
+            {
+                // only when every paragraph on this list level wants the same
+                var lvl = R.Lvl(r.NumId, r.Ilvl); if (lvl == null) throw new Exception("no level");
+                var sf = Ensure(lvl, "suff", LvlOrder); sf.RemoveAllAttributes(); SetA(sf, "val", want == '\t' ? "tab" : want == ' ' ? "space" : "nothing");
+            };
+        }
+        static Action MakeNumberFix(Pkg R, PInfo r, string wantLabel, List<PInfo> rAll)
+        {
+            return () =>
+            {
+                // start a new copy of the list here with the number the reader saw (lvlOverride / startOverride)
+                var lvl = R.Lvl(r.NumId, r.Ilvl); if (lvl == null) throw new Exception("no level");
+                var fe = Kid(lvl, "numFmt"); var fmt = fe != null ? (A(fe, "val") ?? "decimal") : "decimal";
+                var tx = Kid(lvl, "lvlText"); var t = tx != null ? (A(tx, "val") ?? "") : "";
+                int want = -1;
+                for (int v = 1; v <= 400; v++) if (Key(t.Replace("%" + (r.Ilvl + 1), Fmt(fmt, v))) == Key(wantLabel)) { want = v; break; }
+                if (want < 0 || t.Replace("%" + (r.Ilvl + 1), "").Contains("%")) throw new Exception("cannot set");
+                var num = R.Nums[r.NumId]; var absId = A(Kid(num, "abstractNumId"), "val");
+                int max = R.Nums.Keys.Select(k => Int(k)).DefaultIfEmpty(0).Max() + 1;
+                var nn = NewW(R.Numbering, "num"); SetA(nn, "numId", max.ToString());
+                var an = NewW(R.Numbering, "abstractNumId"); SetA(an, "val", absId); nn.AppendChild(an);
+                var lo = NewW(R.Numbering, "lvlOverride"); SetA(lo, "ilvl", r.Ilvl.ToString());
+                var so = NewW(R.Numbering, "startOverride"); SetA(so, "val", want.ToString()); lo.AppendChild(so); nn.AppendChild(lo);
+                AppendNum(R.Numbering, nn);
+                R.Nums[max.ToString()] = nn;
+                // this paragraph and the ones after it on the same list
+                string old = r.NumId; bool on = false;
+                foreach (var q in rAll)
+                {
+                    if (q == r) on = true;
+                    if (!on || q.NumId != old) continue;
+                    var np = Kid(Kid(q.P, "pPr"), "numPr"); if (np == null) continue;
+                    var ni = Kid(np, "numId"); if (ni == null) continue;
+                    SetA(ni, "val", max.ToString());
+                }
+            };
+        }
+        static Action MakeLabelLookFix(Pkg O, Pkg R, PInfo o, PInfo r, Dictionary<string, string> want, XmlElement src, bool srcIsMark, HashSet<string> origAbs, List<PInfo> rAll)
+        {
+            return () =>
+            {
+                var lvl = R.Lvl(r.NumId, r.Ilvl);
+                var lrPr = Kid(lvl, "rPr");
+                // the number takes the look of the paragraph mark, with the list level's own look on top:
+                // the mark gets the original's formatting, and the level's settings that disagree are taken off (levels the tool made)
+                var pPr = PPrOf(r.P);
+                var old = Kid(pPr, "rPr");
+                var keep = new List<XmlElement>();
+                if (old != null) { foreach (var k in Kids(old)) if (k.LocalName == "ins" || k.LocalName == "del" || k.LocalName == "moveFrom" || k.LocalName == "moveTo" || k.LocalName == "rPrChange") keep.Add(k); pPr.RemoveChild(old); }
+                var m = src != null ? (XmlElement)r.P.OwnerDocument.ImportNode(src, true) : NewW(r.P.OwnerDocument, "rPr");
+                var ch = Kid(m, "rPrChange"); if (ch != null) m.RemoveChild(ch);
+                foreach (var k in keep) { var ex = Kid(m, k.LocalName); if (ex != null) m.RemoveChild(ex); Insert(m, k, RPrOrder); }
+                Insert(pPr, m, PPrOrder);
+                var have = ResolveR(R, r.Style, m, lrPr);
+                var dk = DiffKeys(want, have, r.Label);
+                if (dk.Count == 0) return;
+                var levelKeys = new List<string>();
+                if (lrPr != null)
+                {
+                    var lv = new Dictionary<string, string>(); ApplyRPr(lv, lrPr, null, false);
+                    foreach (var k in dk) if (lv.ContainsKey(k)) levelKeys.Add(k);
+                }
+                if (levelKeys.Count > 0)
+                {
+                    if (!CanChangeLevel(R, r, origAbs, rAll)) { Isolate(R, r); lvl = R.Lvl(r.NumId, r.Ilvl); lrPr = Kid(lvl, "rPr"); }
+                    foreach (var k in levelKeys) RemoveRKey(lrPr, k);
+                }
+                have = ResolveR(R, r.Style, m, lrPr);
+                dk = DiffKeys(want, have, r.Label);
+                if (dk.Count > 0) WriteR(m, want, dk);
+            };
+        }
+        static void RemoveRKey(XmlElement rPr, string k)
+        {
+            if (k.StartsWith("x:")) { foreach (var e in Kids(rPr).Where(q => q.NamespaceURI != W && q.LocalName == k.Substring(2)).ToList()) rPr.RemoveChild(e); return; }
+            if (k.StartsWith("f."))
+            {
+                var e = Kid(rPr, "rFonts"); if (e == null) return;
+                string[] a = k == "f.a" ? new[] { "ascii", "asciiTheme" } : k == "f.h" ? new[] { "hAnsi", "hAnsiTheme" } : k == "f.e" ? new[] { "eastAsia", "eastAsiaTheme" } : new[] { "cs", "cstheme" };
+                e.RemoveAttribute(a[0], W); e.RemoveAttribute(a[1], W);
+                if (e.Attributes.Count == 0) rPr.RemoveChild(e);
+                return;
+            }
+            var x = Kid(rPr, k); if (x != null) rPr.RemoveChild(x);
+        }
+
+        // the run gets the original run's own formatting (character style included), then whatever still differs because the
+        // paragraph style changed (a heading) is written on top
+        static void CopyLook(Pkg O, Pkg R, PInfo o, PInfo r, XmlElement oRPr, XmlElement run)
+        {
+            var want = ResolveR(O, o.Style, oRPr, null);
+            var old = Kid(run, "rPr");
+            var keep = new List<XmlElement>();
+            if (old != null) { foreach (var k in Kids(old)) if (k.LocalName == "ins" || k.LocalName == "del" || k.LocalName == "rPrChange" || k.LocalName == "lang" || k.LocalName == "noProof") keep.Add(k); run.RemoveChild(old); }
+            var nr = oRPr != null ? (XmlElement)run.OwnerDocument.ImportNode(oRPr, true) : NewW(run.OwnerDocument, "rPr");
+            foreach (var k in keep) { var ex = Kid(nr, k.LocalName); if (ex != null) nr.RemoveChild(ex); Insert(nr, k, RPrOrder); }
+            run.PrependChild(nr);
+            var have = ResolveR(R, r.Style, nr, null);
+            var dk = RKeys.Where(k => want[k] != have[k]).ToList();
+            if (dk.Count > 0) WriteR(nr, want, dk);
+            if (nr.ChildNodes.Count == 0) run.RemoveChild(nr);
+        }
+
+        // ---- the look of the text: every run gets the look of the same characters in the original (runs are split where needed)
+        static void FixRuns(Pkg O, Pkg R, PInfo o, PInfo r, int os, int rs)
+        {
+            Claim(r.P);
+            int n = r.Text.Length - rs;
+            // group the fixed file's characters by run, in order
+            var byRun = new List<KeyValuePair<XmlElement, List<int>>>();
+            for (int i = 0; i < n; i++)
+            {
+                var rc = r.Chars[rs + i];
+                if (byRun.Count == 0 || byRun[byRun.Count - 1].Key != rc.Run) byRun.Add(new KeyValuePair<XmlElement, List<int>>(rc.Run, new List<int>()));
+                byRun[byRun.Count - 1].Value.Add(i);
+            }
+            foreach (var kv in byRun)
+            {
+                var run = kv.Key; var idx = kv.Value;
+                // pieces of this run with one wanted look each
+                var segs = new List<List<int>>();
+                foreach (var i in idx)
+                {
+                    if (segs.Count == 0 || o.Chars[os + segs[segs.Count - 1][0]].Sig != o.Chars[os + i].Sig) segs.Add(new List<int>());
+                    segs[segs.Count - 1].Add(i);
+                }
+                bool allOk = idx.All(i => o.Chars[os + i].Sig == r.Chars[rs + i].Sig);
+                if (allOk) continue;
+                if (segs.Count == 1)
+                {
+                    CopyLook(O, R, o, r, Kid(o.Chars[os + segs[0][0]].Run, "rPr"), run);
+                    continue;
+                }
+                // split: only runs made of plain text / tabs / breaks
+                if (Kids(run).Any(k => k.LocalName != "rPr" && k.LocalName != "t" && k.LocalName != "tab" && k.LocalName != "br" && k.LocalName != "lastRenderedPageBreak" && k.LocalName != "noBreakHyphen" && k.LocalName != "softHyphen")) throw new Exception("complex run");
+                // the run may hold characters outside idx (before rs): keep those in the first piece
+                var parent = run.ParentNode; var d = run.OwnerDocument;
+                var allChars = r.Chars.Where(c => c.Run == run).ToList();
+                var rPr0 = Kid(run, "rPr");
+                var newRuns = new List<XmlElement>();
+                var pieceOf = new Dictionary<VChar, int>();
+                int ri = 0;
+                foreach (var c in allChars)
+                {
+                    int pos = r.Chars.IndexOf(c) - rs;
+                    int sg = 0; for (int s = 0; s < segs.Count; s++) if (segs[s].Contains(pos)) { sg = s; break; }
+                    pieceOf[c] = sg; ri++;
+                }
+                for (int s = 0; s < segs.Count; s++)
+                {
+                    var nr = NewW(d, "r");
+                    foreach (XmlAttribute at in run.Attributes) nr.SetAttribute(at.Name, at.NamespaceURI, at.Value);
+                    if (rPr0 != null) nr.AppendChild(rPr0.CloneNode(true));
+                    var sb = new StringBuilder();
+                    Action flush = () => { if (sb.Length > 0) { var t = NewW(d, "t"); t.SetAttribute("xml:space", "preserve"); t.InnerText = sb.ToString(); nr.AppendChild(t); sb.Clear(); } };
+                    foreach (var c in allChars)
+                    {
+                        if (pieceOf[c] != s) continue;
+                        if (c.Src.LocalName == "t") sb.Append(c.C);
+                        else { flush(); nr.AppendChild(c.Src.CloneNode(true)); }
+                    }
+                    flush();
+                    CopyLook(O, R, o, r, Kid(o.Chars[os + segs[s][0]].Run, "rPr"), nr);
+                    newRuns.Add(nr);
+                }
+                foreach (var nr in newRuns) parent.InsertBefore(nr, run);
+                parent.RemoveChild(run);
+            }
+        }
+    }
+}
+
+'@
 
 # ----------------------------------------------------------------- main
 Write-Host ('Word Fixer - running version ' + $WF_VERSION) -ForegroundColor Cyan
@@ -2272,10 +3942,14 @@ try {
     foreach ($f in $files) {
         $f = [IO.Path]::GetFullPath($f)
         Write-Host ('Fixing: ' + [IO.Path]::GetFileName($f))
+        Write-Host 'Step: 1/6'
         try {
             $out = [IO.Path]::Combine([IO.Path]::GetDirectoryName($f), [IO.Path]::GetFileNameWithoutExtension($f) + $(if ($env:S4C_AUTO -eq '1') { ' Remediated.docx' } else { ' Fixed.docx' }))
             $rep = Repair-Docx $f $out
             foreach ($l in $rep) { if ($l.StartsWith('CHECK')) { Write-Host ('  ' + $l) -ForegroundColor Yellow } else { Write-Host ('  ' + $l) } }
+            # the remediated file must look exactly like the original (only headings and list levels differ): compare, put back, check again
+            Write-Host 'Step: 5/6'
+            Invoke-LookCheck $f $out
             Write-Host ('  Saved: ' + $out) -ForegroundColor Green
             Add-WorkLog 'Word Fixer' $f $out
         } catch {

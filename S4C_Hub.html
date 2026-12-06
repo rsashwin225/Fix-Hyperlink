@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>S4C Tools</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="s4c-hub-version" content="3.5">
+<meta name="s4c-hub-version" content="3.7">
 <style>
 :root{--sans:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
 --bg:#f4f6fb;--bg2:#ffffff;--card:#ffffff;--card2:#eef1f8;--line:#dfe4ee;--fg:#152033;--fg2:#44506a;--fg3:#77839b;
@@ -211,6 +211,19 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 .fmt .fl li:first-child{border-top:0}
 .fmt .fl .tg{font-weight:700;font-size:11.5px;background:color-mix(in srgb,var(--a) 14%,transparent);color:var(--a);padding:2px 8px;border-radius:999px}
 .fmt .fl .tg.no{background:#eef0f4;color:#667}
+.look{margin:14px 0 4px;padding:16px 18px;border-radius:16px}
+.lkTop{display:flex;align-items:center;gap:12px}.lkTop b{display:block;font-size:15.5px}.lkTop span{color:var(--fg2);font-size:13.5px}
+.lkIc{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-weight:800;background:var(--okbg);color:var(--ok);border:1.5px solid var(--ok);flex:none}
+.look.warn .lkIc{background:var(--wabg);color:var(--wa);border-color:var(--wa)}
+.lkGrid{display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:18px;margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
+.lkGrid h5{margin:0 0 8px;font-size:12.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--fg3)}
+.lkR{margin:0;padding:0;list-style:none}.lkR li{display:flex;gap:8px;align-items:baseline;font-size:13.5px;padding:3px 0}
+.lkR li i{font-style:normal;min-width:62px;color:var(--fg3);font-weight:600}.lkR li.z b{color:var(--ok)}
+.lkPages{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px;max-height:150px;overflow:auto}.lkPages span{width:26px;height:32px;border-radius:5px;display:grid;place-items:center;font-size:11.5px;font-weight:700;background:var(--okbg);color:var(--ok);border:1px solid var(--ok)}
+.lkPages span.d{background:var(--wabg);color:var(--wa);border-color:var(--wa)}
+.lkGrid small{color:var(--fg2);font-size:12.5px}
+.lkA{margin:0;padding-left:18px;font-size:13.5px}.lkA li{padding:2px 0}
+@media(max-width:900px){.lkGrid{grid-template-columns:1fr}}
 </style></head>
 <body>
 <div class="wrap">
@@ -257,6 +270,13 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
   <div class="stat glass y"><div class="n" id="n2">0</div><small id="n2l">Needs review</small></div>
   <div class="stat glass"><div class="n" id="n3">0</div><small id="n3l">Slides checked</small></div>
   <div class="stat glass"><div class="n" id="n4">0</div><small>Text changes</small></div></div>
+ <div class="look glass hide" id="lookCard" role="region" aria-label="Look check">
+  <div class="lkTop"><div class="lkIc" id="lkIc">&#10003;</div><div><b id="lkT">Looks just like the original</b><span id="lkS"></span></div><div class="sp"></div><button class="btn sm" id="lkBtn" onclick="openLook()">Open look check report</button></div>
+  <div class="lkGrid">
+   <div><h5>Fix rounds</h5><ol class="lkR" id="lkR"></ol></div>
+   <div><h5>Page check in Word</h5><div class="lkPages" id="lkP"></div><small id="lkPs"></small></div>
+   <div><h5>Changes we meant to make</h5><ul class="lkA" id="lkA"></ul></div>
+  </div></div>
  <div class="tabs2 hide" id="btabs"><button id="tbF" class="on" onclick="bView(0)">Needs attention</button><button id="tbA" onclick="bView(1)">All files</button></div>
  <div class="tabs2 hide" id="rtabs"><button id="rfR" onclick="rFilter('r')">Needs review</button><button id="rfP" class="hide" onclick="rFilter('p')">False positive</button><button id="rfF" onclick="rFilter('f')">Fixed</button><button id="rfA" onclick="rFilter('a')">All</button></div>
  <div class="list glass" id="rows"></div>
@@ -270,13 +290,13 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 /* ========== S4C Hub v2.0 — wired to real backend ========== */
 var TOKEN='__S4C_TOKEN__';
 var $=function(i){return document.getElementById(i)};
-var PAGE_VER='3.5';
+var PAGE_VER='3.7';
 
 /* ---- tool metadata ---- */
 var TOOLS=[
  {n:'Word Tool',file:'Word_Fixer.ps1',k:'word',acc:'.docx',d:'Fixes list levels, headings, empty paragraphs and table header rows in Word files.',unit:'Pages checked',
-  steps:['Reading the document','Fixing list levels','Fixing headings and empty paragraphs','Setting table header rows','Running the integrity check'],
-  after:['Open the Excel report and review the items marked Needs review','Check the list numbering in Word','Update the table of contents if one is present']},
+  steps:['Reading the document','Fixing list levels','Fixing headings and empty paragraphs','Setting table header rows','Look check: comparing with the original','Page check in Word','Running the integrity check'],
+  after:['Open the Excel report and review the items marked Needs review','Look at any page the look check marks as different','Update the table of contents if one is present']},
  {n:'SLID Tool',file:'SLID_Macro.ps1',k:'ppt',acc:'.pptx',d:'Sets the reading order, names shapes and fixes the title slide order in slide decks.',unit:'Slides checked',
   steps:['Reading the slides','Fixing the title slide order','Setting the reading order','Naming shapes (Title, Subtitle, Picture)','Running the integrity check'],
   after:['Open the Excel report and review the items marked Needs review','Check slide 1 in PowerPoint (title and reading order)','Add alt text where the report lists it','Run the PowerPoint Accessibility Checker once']},
@@ -521,7 +541,7 @@ function showResults(d){var t=TOOLS[cur],p=d.progress||{};if(PCREEP){clearInterv
  else{var results=p.results||[];var fx=results.filter(function(r){return r.status&&r.status.match(/fixed|set|added|moved/i)}).length;var rv=results.filter(function(r){return r.status&&r.status.match(/review|needs|check/i)}).length;var checked=t.file==='Issue_Fixer.ps1'?results.length:(p.units||p.done||p.total||0);$('n1l').textContent='Fixed';$('n2l').textContent='Needs review';animN('n1',fx);animN('n2',rv);animN('n3',checked);$('n3l').textContent=t.unit;animN('n4',flagged)}
  if(isBatch){$('btabs').classList.remove('hide');BVIEW=0;bView(0);$('retryBtn').classList.toggle('hide',!failed)}
  else{$('btabs').classList.add('hide');$('retryBtn').classList.add('hide');RGROUPS=groupResults(p.results||[]);var nr=RGROUPS.filter(function(g){return g.chip==='r'}).length;RFILT=nr?'r':'a';rRows()}
- var ck=(t.k==='word'||isSD)?t.after.map(function(x){return[x,0]}):PPT_CL.map(function(c){return[c[0],0,c[1]]});window.CK=ck;$('ck').classList.remove('open');$('ckTab').setAttribute('aria-expanded','false');drawCK();loadState()}
+ var ck=(t.k==='word'||isSD)?t.after.map(function(x){return[x,0]}):PPT_CL.map(function(c){return[c[0],0,c[1]]});window.CK=ck;$('ck').classList.remove('open');$('ckTab').setAttribute('aria-expanded','false');drawCK();drawLook(t.k==='word'&&!isBatch?p.look:null);loadState()}
 var RGROUPS=[],RFILT='a';
 function rngs(n){n=n.slice().sort(function(a,b){return a-b});var o=[],s=null,q=null;n.forEach(function(x){if(s===null){s=q=x}else if(x===q+1)q=x;else if(x!==q){o.push(s===q?''+s:s+'–'+q);s=q=x}});if(s!==null)o.push(s===q?''+s:s+'–'+q);return o.join(', ')}
 function groupResults(res){var g={},order=[];res.forEach(function(r){var m=/^(?:slides?\s+)?(\d+)$/i.exec(String(r.slide||'').trim()),chip=(r.status||'').match(/false/i)?'p':(r.status||'').match(/not\s+fixed|needs|review|manual|fail/i)?'r':(r.status||'').match(/fixed|set|added|moved/i)?'f':'r';var k=(m?'S':'D:'+r.slide)+'|'+r.issue+'|'+chip+'|'+(r.why||'');if(!g[k]){g[k]={slide:r.slide,issue:r.issue,why:r.why,chip:chip,nums:[],per:!!m};order.push(k)}if(m)g[k].nums.push(+m[1])});
@@ -612,17 +632,31 @@ function undoFile(f){api('/api/undoupdate?file='+encodeURIComponent(f)).then(fun
 /* ---- report windows: the Issue report and the Excel (integrity) report are shown inside the page, Excel is not opened ---- */
 var RV={sheets:[],cur:0,all:false,opener:null,kind:'',path:''};
 function enc(s){return encodeURIComponent(s)}
+
+/* ---- look check (the remediated file compared with the original) ---- */
+function drawLook(L){var c=$('lookCard');if(!L||!L.rounds){c.classList.add('hide');return}c.classList.remove('hide');
+ var left=(L.left||[]).length,P=L.pages||{},R=L.rounds||[];c.classList.toggle('warn',!!left||!P.ran);$('lkIc').innerHTML=left||!P.ran?'!':'&#10003;';
+ $('lkT').textContent=left?'Looks like the original except '+left+' place'+(left>1?'s':''):'Looks just like the original';
+ $('lkS').textContent=' Only headings and list levels differ'+(left?'; check the place'+(left>1?'s':'')+' marked Needs review by hand':'')+'. Took '+(L.secs||0)+' seconds.';
+ var work=R.filter(function(r){return r.found>0});
+ $('lkR').innerHTML=(work.length?work.map(function(r,i){return '<li><i>Round '+(i+1)+'</i><span><b>'+r.found+'</b> difference'+(r.found>1?'s':'')+' found, <b>'+r.fixed+'</b> put back</span></li>'}).join(''):'<li class="z"><i>Round 1</i><span><b>No differences</b> found</span></li>')+(left?'<li><i>Left</i><span>'+left+' could not be put back automatically (kept as is)</span></li>':(work.length?'<li class="z"><i>Round '+(work.length+1)+'</i><span><b>No differences</b> left</span></li>':''));
+ if(P.ran){var h='',D=P.diff||[];for(var i=1;i<=P.orig;i++)h+='<span class="'+(D.indexOf(i)>=0?'d':'')+'" title="Page '+i+(D.indexOf(i)>=0?': different':': same as the original')+'">'+i+'</span>';$('lkP').innerHTML=h;
+  $('lkPs').textContent=(P.orig-D.length)+' of '+P.orig+' pages match the original'+(D.length?'; page'+(D.length>1?'s ':' ')+D.join(', ')+' differ'+(D.length>1?'':'s'):'')+(P.total===P.orig?'':' (the remediated file has '+P.total+' pages)')}
+ else{$('lkP').innerHTML='';$('lkPs').textContent='Could not run: '+(P.why||'unknown reason')+'. Compare the pages by eye.'}
+ $('lkA').innerHTML=(L.allowed||[]).map(function(a){return '<li>'+esc(a)+'</li>'}).join('')||'<li>None</li>';
+ $('lkBtn').style.display=JP&&JP.integrityReport?'':'none'}
+function openLook(){repOpen('integrity','Look check')}
 function openIssue(){repOpen('issue')}
 function openReport(){repOpen('integrity')}
-function repOpen(kind){var path=kind==='issue'?(JP&&JP.issueReport):(JP&&JP.integrityReport);if(!path)return;
+function repOpen(kind,want){var path=kind==='issue'?(JP&&JP.issueReport):(JP&&JP.integrityReport);if(!path)return;
  RV.opener=document.activeElement;RV.sheets=[];RV.cur=0;RV.all=false;RV.kind=kind;RV.path=path;
  $('rvT').textContent=kind==='issue'?'Issue report':'Excel report (integrity check)';$('rvS').textContent=path.split(/[\\/]/).pop();$('rvTabs').innerHTML='';$('rvTools').innerHTML='';
  $('rvD').classList.toggle('hide',kind==='issue');
  $('rvBody').innerHTML='<p style="padding:14px 0;color:var(--fg2)">Loading the report...</p>';
  $('rvBack').classList.add('open');$('rvX').focus();
- api('/api/reportview?path='+enc(path),{quiet:true}).then(function(d){RV.sheets=(d&&d.sheets)||[];var fi=RV.sheets.findIndex(function(s){return /finding/i.test(s.name)});RV.cur=fi>=0?fi:0;repDraw()}).catch(function(){$('rvBody').innerHTML='<p style="padding:14px 0;color:#b42318">The report could not be read. Close this window and try again.</p>'})}
+ api('/api/reportview?path='+enc(path),{quiet:true}).then(function(d){RV.sheets=(d&&d.sheets)||[];var fi=RV.sheets.findIndex(function(s){return want?s.name===want:/finding/i.test(s.name)});if(want&&fi<0)fi=RV.sheets.findIndex(function(s){return /finding/i.test(s.name)});RV.cur=fi>=0?fi:0;repDraw()}).catch(function(){$('rvBody').innerHTML='<p style="padding:14px 0;color:#b42318">The report could not be read. Close this window and try again.</p>'})}
 function closeRep(){$('rvBack').classList.remove('open');if(RV.opener&&RV.opener.focus)RV.opener.focus()}
-function repKind(s){return /false/i.test(s)?'p':/not\s+fixed|needs|review|manual|flag|fail|changed/i.test(s)?'r':/fixed|set|added|moved|pass|ok|none/i.test(s)?'f':'r'}
+function repKind(s){return /false/i.test(s)?'p':/not\s+fixed|needs|review|manual|flag|fail|changed|still different/i.test(s)?'r':/fixed|set|added|moved|pass|ok|none|put back|allowed|same as/i.test(s)?'f':'r'}
 function repChip(s){var c=repKind(s);return '<span class="chipx '+c+'">'+esc(s||'')+'</span>'}
 function repDraw(){var S=RV.sheets;$('rvTabs').innerHTML=S.length>1?S.map(function(s,i){return '<button class="'+(i===RV.cur?'on':'')+'" onclick="RV.cur='+i+';repDraw()">'+esc(s.name)+'</button>'}).join(''):'';
  var s=S[RV.cur];if(!s||!s.rows||!s.rows.length){$('rvBody').innerHTML='<p style="padding:14px 0;color:var(--fg2)">This sheet is empty.</p>';$('rvTools').innerHTML='';return}

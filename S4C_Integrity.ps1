@@ -1,5 +1,5 @@
 # S4C INTEGRITY SCRIPT - compares the text of a file before and after a tool ran and writes an Excel report next to the fixed file.
-# S4C-FILE-VERSION: 5.1
+# S4C-FILE-VERSION: 5.2
 # Nothing in the original or the fixed file is changed here: both are only read.
 # Every paragraph is compared exactly (spaces and punctuation included). A change a tool is allowed to make (for example the slide counter,
 # a typed list label that became a real list, hyperlink text) is marked "Expected". Anything else is marked FLAG for a person to check.
@@ -108,11 +108,11 @@ function IG-ReadDocx([string]$path) {
             $list = New-Object System.Collections.Generic.List[object]; $k = 0
             foreach ($p in $d.GetElementsByTagName('p', $script:IG_NsW)) {
                 $k++; $sb = New-Object Text.StringBuilder
-                foreach ($x in $p.SelectNodes('.//w:t | .//w:tab | .//w:br', $nsm)) {
+                foreach ($x in $p.SelectNodes('.//w:t | .//w:r/w:tab | .//w:br', $nsm)) {   # (w:tabs/w:tab are tab stops, not text)
                     if ($x.LocalName -eq 't') { [void]$sb.Append($x.InnerText) } elseif ($x.LocalName -eq 'tab') { [void]$sb.Append("`t") } else { [void]$sb.Append("`n") }
                 }
                 $txt = $sb.ToString()
-                if ($txt.Trim().Length -gt 0) { $list.Add([pscustomobject]@{ Idx = $k; Text = $txt; Link = [bool]$p.SelectSingleNode(".//w:hyperlink | .//w:fldSimple | .//w:instrText[contains(., 'HYPERLINK')]", $nsm) }) }
+                if ($txt.Trim().Length -gt 0) { $list.Add([pscustomobject]@{ Idx = $k; Text = $txt; Link = [bool]$p.SelectSingleNode(".//w:hyperlink | .//w:fldSimple | .//w:instrText[contains(., 'HYPERLINK')]", $nsm); Num = [bool]$p.SelectSingleNode("w:pPr/w:numPr/w:numId[@w:val!='0']", $nsm) }) }
             }
             $label = switch -regex ($nm) { 'document' { 'Paragraph' } 'header' { 'Header' } 'footer' { 'Footer' } 'footnotes' { 'Footnote' } default { 'Endnote' } }
             $out.Add([pscustomobject]@{ Key = $nm; Label = $label; Paras = $list })
@@ -187,6 +187,10 @@ function IG-Classify([string]$tool, $r, $a, [string]$loc) {
     if ($tool -eq 'Word Fixer' -and $noLab.Length -lt $r.Text.Length -and ($noLab -ceq $a.Text -or $noLab -ceq $a.Text.TrimStart())) {
         $seg = 'Removed the typed label "' + (IG-Show ($r.Text.Substring(0, $r.Text.Length - $noLab.Length))) + '" from the start'
         return (IG-Row 'Expected' 'Typed list label' $loc $seg $r.Text $a.Text 'A typed list label (I. / A. / 1. / bullet) was removed because the paragraph is now a real list.')
+    }
+    # Word Tool: the tab / space after a list number written as text in front of the paragraph (the line looks exactly as before)
+    if ($tool -eq 'Word Fixer' -and $a.Num -and $a.Text.Length -gt $r.Text.Length -and ($a.Text.TrimStart(' ', "`t") -ceq $r.Text.TrimStart(' ', "`t")) -and ($a.Text.Substring(0, $a.Text.Length - $r.Text.TrimStart(' ', "`t").Length).Trim().Length -eq 0)) {
+        return (IG-Row 'Expected' 'Space after list number' $loc $seg $r.Text $a.Text 'The tab / space after the list number is kept as text in front of the line, so the line looks exactly as before.')
     }
     $kind = 'Text'
     $both = ($del + $ins)
@@ -489,6 +493,27 @@ function Test-Integrity([string]$tool, [string]$orig, [string]$fixed, [string]$r
         @{ Name = 'Changes'; Rows = $ch; Widths = @(5, 16, 10, 18, 40, 55, 55, 55) },
         @{ Name = 'Counts'; Rows = $ct; Widths = @(18, 20, 20, 12, 70) }
     )
+    # Word Tool: the look check's list (what was compared with the original and put back), written by the tool for this file
+    try {
+        $lb = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [IO.Path]::GetTempPath() }
+        $sha = [Security.Cryptography.SHA1]::Create()
+        $lh = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(([IO.Path]::GetFullPath($fixed)).ToLowerInvariant()))).Replace('-', '')
+        $lp = Join-Path (Join-Path (Join-Path $lb 'S4C_Tools') 'LookCheck') ($lh + '.tsv')
+        if ($ext -eq '.docx' -and (Test-Path -LiteralPath $lp)) {
+            $lk = New-Object System.Collections.Generic.List[object]; $lsum = $null; $first = $true
+            foreach ($ln in [IO.File]::ReadAllLines($lp, [Text.Encoding]::UTF8)) {
+                $c = $ln.Split("`t")
+                if ($c[0] -eq '#summary') { $lsum = $c; continue }
+                if ($first) { $lk.Add($c); $first = $false; continue }
+                $st = if ($c.Count -gt 6 -and $c[6] -match 'Still') { 2 } else { 3 }
+                $lk.Add(@($c | ForEach-Object { @{ v = $_; s = $st } }))
+            }
+            if ($lk.Count -le 1) { $lk.Add(@('', '', 'None', '', '', '', 'Same as the original', '')) }
+            if ($lsum) { for ($i = 1; $i -lt $lsum.Count; $i++) { $sum.Add(@($(if ($i -eq 1) { 'Look check' } else { '' }), $lsum[$i])) } }
+            $sheets = @($sheets[0], @{ Name = 'Look check'; Rows = $lk; Widths = @(6, 12, 26, 50, 50, 7, 26, 60) }) + @($sheets[1..($sheets.Count - 1)])
+            Remove-Item -LiteralPath $lp -Force -ErrorAction SilentlyContinue
+        }
+    } catch { }
     IG-WriteXlsx $reportPath $sheets
     return [pscustomobject]@{ Flagged = $flag; TextFlagged = $textFlag; CountFlagged = $cflag; CountNote = $cnote; Expected = $exp; Info = $info; Verdict = $verdict; Report = $reportPath }
 }
