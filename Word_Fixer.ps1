@@ -21,7 +21,7 @@
 # sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow, list numbers and their look) and puts
 # back anything that changed, again and again until nothing is left (up to 5 rounds). Only the heading styles and the list levels
 # differ from the original. Then a page check in Word compares where every paragraph sits on every page. Paragraphs are never joined.
-$WF_VERSION = '3.8'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '3.9'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -2281,9 +2281,27 @@ function Get-LookSidecar([string]$fixedPath) {
     return @{ Dir = $dir; Path = (Join-Path $dir ($h + '.tsv')) }
 }
 
-# Word itself lays out both files: where every paragraph starts and ends on the page is compared
+# Word itself lays out both files: where every paragraph starts and ends on the page is compared, and the pages that differ
+# are saved as pictures (original and remediated) so S4C Tools can show them side by side with the differences marked
+function Save-PagePicture($doc, [int]$page, [string]$path, [double]$scale) {
+    $pg = $doc.ActiveWindow.ActivePane.Pages.Item($page)
+    $bits = [byte[]]$pg.EnhMetaFileBits
+    $ms = New-Object IO.MemoryStream(, $bits)
+    $mf = New-Object Drawing.Imaging.Metafile($ms)
+    $pw = 0; $ph = 0
+    try { $at = $doc.Range(0, 0).GoTo(1, 1, $page); $pw = [double]$at.PageSetup.PageWidth; $ph = [double]$at.PageSetup.PageHeight } catch { }   # (GoTo page n: wdGoToPage, wdGoToAbsolute)
+    if ($pw -le 0 -or $ph -le 0 -or $pw -gt 5000) { $pw = [double]$doc.PageSetup.PageWidth; $ph = [double]$doc.PageSetup.PageHeight }
+    $bmp = New-Object Drawing.Bitmap([int]($pw * $scale), [int]($ph * $scale))
+    $g = [Drawing.Graphics]::FromImage($bmp)
+    try {
+        $g.Clear([Drawing.Color]::White); $g.SmoothingMode = 'HighQuality'; $g.InterpolationMode = 'HighQualityBicubic'; $g.TextRenderingHint = 'AntiAliasGridFit'
+        $g.DrawImage($mf, 0, 0, $bmp.Width, $bmp.Height)
+        $bmp.Save($path, [Drawing.Imaging.ImageFormat]::Png)
+    } finally { $g.Dispose(); $bmp.Dispose(); $mf.Dispose(); $ms.Dispose() }
+    return @($pw, $ph)
+}
 function Invoke-PageCheck([string]$orig, [string]$fixed, $map) {
-    $res = [ordered]@{ ran = $false; why = ''; pagesO = 0; pagesR = 0; diff = @(); bad = @(); pageOf = @{}; secs = 0 }
+    $res = [ordered]@{ ran = $false; why = ''; pagesO = 0; pagesR = 0; diff = @(); bad = @(); pageOf = @{}; secs = 0; view = $null }
     if ($env:WF_PAGECHECK -eq '0') { $res.why = 'switched off'; return $res }
     if ($env:OS -ne 'Windows_NT') { $res.why = 'Word is only available on Windows'; return $res }
     $t0 = Get-Date
@@ -2312,12 +2330,19 @@ function Invoke-PageCheck([string]$orig, [string]$fixed, $map) {
             $info += , @{ Doc = $d; Paras = $list; Pages = [int]$d.ComputeStatistics(2) }
         }
         $res.pagesO = $info[0].Pages; $res.pagesR = $info[1].Pages
-        # line the paragraphs up with the look check's pairs (by their letters and digits)
         $pos = @(0, 0)
         $where = {
             param($d, [int]$at)
             $r = $d.Range($at, $at)
             return @([int]$r.Information(3), [double]$r.Information(6), [double]$r.Information(5))   # page, from the top, from the left
+        }
+        # the box around a paragraph on its page (in points): from the left margin to the right margin, first line to last line
+        $boxOf = {
+            param($d, $para, $start, $end)
+            $r = $d.Range($para.Start, $para.Start); $ps = $r.PageSetup
+            $fs = [double]$d.Range($para.Start, [math]::Max($para.Start, $para.End - 1)).Font.Size; if ($fs -le 0 -or $fs -gt 200) { $fs = 12 }
+            $y1 = if ($end[0] -eq $start[0]) { $end[1] + $fs * 1.3 } else { [double]$ps.PageHeight - [double]$ps.BottomMargin }
+            return @([math]::Round([double]$ps.LeftMargin - 8, 1), [math]::Round($start[1] - 3, 1), [math]::Round([double]$ps.PageWidth - [double]$ps.RightMargin + 8, 1), [math]::Round($y1 + 3, 1))
         }
         foreach ($m in $map) {
             if (-not $m.OKey -or -not $m.RKey) { continue }
@@ -2338,13 +2363,40 @@ function Invoke-PageCheck([string]$orig, [string]$fixed, $map) {
             $why = @()
             if ($a[0] -ne $b[0]) { $why += ('starts on page ' + $b[0] + ' instead of page ' + $a[0]) }
             elseif ([math]::Abs($a[1] - $b[1]) -gt 1) { $why += ('starts ' + [math]::Round([math]::Abs($a[1] - $b[1]), 1) + ' pt ' + $(if ($b[1] -gt $a[1]) { 'lower' } else { 'higher' })) }
-            if ([math]::Abs($a[2] - $b[2]) -gt 1) { $why += ('text starts ' + [math]::Round([math]::Abs($a[2] - $b[2]), 1) + ' pt more to the ' + $(if ($b[2] -gt $a[2]) { 'right' } else { 'left' })) }
-            if (-not $why.Count -and ($ae[0] -ne $be[0] -or [math]::Abs($ae[1] - $be[1]) -gt 1)) { $why += 'its last line sits in a different place (the lines break differently)' }
-            if ($why.Count) { $res.bad += , [pscustomobject]@{ OMain = [int]$m.OMain; Page = $a[0]; Why = ($why -join '; '); Text = [string]$m.Text } }
+            # a number made continuous on purpose (XV. became VIII.) is narrower or wider: the text beside it may move sideways, that is expected
+            if (-not $m.Allowed -and [math]::Abs($a[2] - $b[2]) -gt 1) { $why += ('text starts ' + [math]::Round([math]::Abs($a[2] - $b[2]), 1) + ' pt more to the ' + $(if ($b[2] -gt $a[2]) { 'right' } else { 'left' })) }
+            if (-not $why.Count -and -not $m.Allowed -and ($ae[0] -ne $be[0] -or [math]::Abs($ae[1] - $be[1]) -gt 1)) { $why += 'its last line sits in a different place (the lines break differently)' }
+            if ($why.Count) {
+                $ob = & $boxOf $info[0].Doc $po $a $ae; $rb = & $boxOf $info[1].Doc $pr $b $be
+                $res.bad += , [pscustomobject]@{ OMain = [int]$m.OMain; Page = $a[0]; RPage = $b[0]; Why = ($why -join '; '); Text = [string]$m.Text; OBox = $ob; RBox = $rb }
+            }
             if (((Get-Date) - $t0).TotalSeconds -gt 300) { throw 'the page check took too long' }
         }
         $res.diff = @($res.bad | ForEach-Object { $_.Page } | Sort-Object -Unique)
         $res.ran = $true
+        # ---- pictures of the pages that differ (original page n beside remediated page n), for the page view
+        try {
+            Add-Type -AssemblyName System.Drawing -ErrorAction Stop
+            $base = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [IO.Path]::GetTempPath() }
+            $pvRoot = Join-Path (Join-Path $base 'S4C_Tools') 'PageView'
+            if (-not (Test-Path -LiteralPath $pvRoot)) { [void](New-Item -ItemType Directory -Path $pvRoot -Force) }
+            # pictures older than 7 days are cleared
+            foreach ($old in @(Get-ChildItem -LiteralPath $pvRoot -Directory -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-7) })) { try { Remove-Item -LiteralPath $old.FullName -Recurse -Force -ErrorAction SilentlyContinue } catch { } }
+            $key = [guid]::NewGuid().ToString('N')
+            $dir = Join-Path $pvRoot $key; [void](New-Item -ItemType Directory -Path $dir -Force)
+            $pages = @()
+            foreach ($n in @($res.diff | Select-Object -First 25)) {
+                $pg = [ordered]@{ n = [int]$n; w = 612; h = 792; o = ''; r = ''; issues = @() }
+                try { $wh = Save-PagePicture $info[0].Doc $n (Join-Path $dir ('o-' + $n + '.png')) 2; $pg.o = 'o-' + $n + '.png'; $pg.w = $wh[0]; $pg.h = $wh[1] } catch { }
+                if ($n -le $info[1].Pages) { try { [void](Save-PagePicture $info[1].Doc $n (Join-Path $dir ('r-' + $n + '.png')) 2); $pg.r = 'r-' + $n + '.png' } catch { } }
+                foreach ($b in @($res.bad | Where-Object { $_.Page -eq $n })) {
+                    $pg.issues += , [ordered]@{ box = @($b.OBox); rbox = $(if ($b.RPage -eq $n) { @($b.RBox) } else { $null }); what = ($b.Why.Substring(0, 1).ToUpper() + $b.Why.Substring(1)); text = $b.Text }
+                }
+                $pages += , $pg
+                if (((Get-Date) - $t0).TotalSeconds -gt 360) { break }
+            }
+            if (@($pages | Where-Object { $_.o }).Count) { $res.view = [ordered]@{ key = $key; pages = $pages } } else { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+        } catch { }
     } catch { $res.why = [string]$_.Exception.Message; $res.ran = $false }
     finally {
         foreach ($d in $docs) { try { $d.Close(0) } catch { } ; try { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($d) } catch { } }
@@ -2407,11 +2459,11 @@ function Invoke-LookCheck([string]$orig, [string]$fixed, [switch]$NoPageCheck) {
     $look = [ordered]@{
         secs = [math]::Round(((Get-Date) - $t0).TotalSeconds, 0)
         rounds = @($rounds | ForEach-Object { [ordered]@{ found = $_.Found; fixed = $_.Fixed } })
-        pages = $(if ($pc -and $pc.ran) { [ordered]@{ ran = $true; total = $pc.pagesR; orig = $pc.pagesO; diff = @($pc.diff) } } else { [ordered]@{ ran = $false; why = $(if ($pc) { $pc.why } else { 'not run' }) } })
+        pages = $(if ($pc -and $pc.ran) { [ordered]@{ ran = $true; total = $pc.pagesR; orig = $pc.pagesO; diff = @($pc.diff); view = $pc.view } } else { [ordered]@{ ran = $false; why = $(if ($pc) { $pc.why } else { 'not run' }) } })
         left = @($left | Select-Object -First 60 | ForEach-Object { [ordered]@{ where = $_.Where; what = $_.What } })
         allowed = $allowed
     }
-    Write-Host ('Look: ' + (ConvertTo-Json -InputObject $look -Depth 5 -Compress))
+    Write-Host ('Look: ' + (ConvertTo-Json -InputObject $look -Depth 9 -Compress))
     # ---- rows for the "Look check" sheet of the Excel report (read by the integrity check, then deleted)
     try {
         $sc = Get-LookSidecar $fixed
@@ -2450,7 +2502,7 @@ namespace S4CLook
         public string Part; public int OIndex; public int RIndex; public int OMain = -1; public string Where; public string Kind; public string Orig; public string Rem; public string Status; public int Round;
     }
     public class RoundInfo { public int Found; public int Fixed; }
-    public class ParaMap { public int OMain; public int RMain; public int OSkip; public int RSkip; public string Text; public string OKey; public string RKey; }
+    public class ParaMap { public int OMain; public int RMain; public int OSkip; public int RSkip; public string Text; public string OKey; public string RKey; public bool Allowed; }
     public class Result
     {
         public List<RoundInfo> Rounds = new List<RoundInfo>();
@@ -3346,16 +3398,17 @@ namespace S4CLook
                                 var o = ol[pr[0]]; var r = rl[pr[1]];
                                 if (o.Main < 0 || r.Main < 0) continue;
                                 // where the text starts: after the typed number in the original, after the leading spaces / tabs in the fixed file
+                                // where the text starts: after a typed number in the original, and after any spaces / tabs on both sides
+                                // (a tab written as text after the number must not be measured as the start of the text)
                                 int oskip = 0, rskip = 0;
                                 if (r.NumId != null && o.NumId == null && r.Label.Length > 0)
                                 {
-                                    int a = AlignStart(o, r);
-                                    if (a >= 0) oskip = a;
-                                    else { oskip = Math.Min(o.Text.Length, r.Label.Length); while (oskip < o.Text.Length && (o.Text[oskip] == ' ' || o.Text[oskip] == '\t')) oskip++; while (rskip < r.Text.Length && (r.Text[rskip] == ' ' || r.Text[rskip] == '\t')) rskip++; }
-                                    while (oskip < o.Text.Length && (o.Text[oskip] == ' ' || o.Text[oskip] == '\t')) oskip++;
-                                    while (rskip < r.Text.Length && (r.Text[rskip] == ' ' || r.Text[rskip] == '\t')) rskip++;
+                                    if (o.Text.StartsWith(r.Label)) oskip = r.Label.Length;
+                                    else { var ln = LeadNumber(o.Text); if (ln != null) oskip = ln.Length; }
                                 }
-                                res.Map.Add(new ParaMap { OMain = o.Main, RMain = r.Main, OSkip = oskip, RSkip = rskip, Text = Short(r.Text), OKey = WKey(o.Text), RKey = WKey(r.Text) });
+                                while (oskip < o.Text.Length && (o.Text[oskip] == ' ' || o.Text[oskip] == '\t')) oskip++;
+                                while (rskip < r.Text.Length && (r.Text[rskip] == ' ' || r.Text[rskip] == '\t')) rskip++;
+                                res.Map.Add(new ParaMap { OMain = o.Main, RMain = r.Main, OSkip = oskip, RSkip = rskip, Text = Short(r.Text.TrimStart(' ', '\t')), OKey = WKey(o.Text), RKey = WKey(r.Text), Allowed = allowed.Contains(Key(r.Text)) && r.NumId != null });
                             }
                         }
                     }

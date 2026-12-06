@@ -1,5 +1,5 @@
 # S4C HUB SCRIPT - the S4C Tools window. Runs a small page on this PC only (http://localhost) and opens it
-# S4C-FILE-VERSION: 5.2
+# S4C-FILE-VERSION: 5.4
 # in the browser. From the page you pick a tool, it checks GitHub for that one tool, then opens the tool
 # in its own window exactly as before. Close this window to close S4C Tools.
 $ErrorActionPreference = 'Stop'
@@ -659,7 +659,7 @@ function Send($res, [int]$code, [string]$ctype, $body, [string]$fileName) {
     $res.ContentLength64 = $bytes.Length
     $res.OutputStream.Write($bytes, 0, $bytes.Length); $res.OutputStream.Close()
 }
-function ToJson($o) { return ($o | ConvertTo-Json -Depth 6 -Compress) }
+function ToJson($o) { return ($o | ConvertTo-Json -Depth 12 -Compress) }
 
 function Write-HubLog([string]$m) { try { $lb = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [IO.Path]::GetTempPath() }; $ld = Join-Path $lb 'S4C_Tools'; if (-not (Test-Path -LiteralPath $ld)) { [void](New-Item -ItemType Directory -Path $ld -Force) }; $lf = Join-Path $ld 'hub.log'; if ((Test-Path -LiteralPath $lf) -and (Get-Item -LiteralPath $lf).Length -gt 200000) { Remove-Item -LiteralPath $lf -Force }; [IO.File]::AppendAllText($lf, ((Get-Date).ToString('yyyy-MM-dd HH:mm:ss') + '  ' + $m + [Environment]::NewLine)) } catch {} }
 try { $rd = Split-Path -Parent $resumeFile; if (-not (Test-Path -LiteralPath $rd)) { [void](New-Item -ItemType Directory -Path $rd -Force) }; [IO.File]::WriteAllText($resumeFile, ([string]$port + '|' + $token)) } catch {}
@@ -822,6 +822,24 @@ while ($listener.IsListening -and -not $quit) {
                     if ($full -match '(?i) Integrity Report\.xlsx$' -and (Test-Path -LiteralPath $full -PathType Leaf)) { Send $res 200 'application/json; charset=utf-8' (ToJson (Read-XlsxRows $full)) $null; $okk = $true }
                 } catch {}
                 if (-not $okk) { Send $res 404 'text/plain' 'not found' $null }
+            }
+            '/api/pageclear' {
+                # the page pictures of one run, deleted when the person leaves its results
+                $k = [string]$q['k']; $gone = $false
+                if ($k -match '^[0-9a-f]{32}$') {
+                    $dp = Join-Path (Join-Path (Get-StateDir) 'PageView') $k
+                    if (Test-Path -LiteralPath $dp -PathType Container) { try { Remove-Item -LiteralPath $dp -Recurse -Force -ErrorAction Stop; $gone = $true } catch { } }
+                }
+                Send $res 200 'application/json; charset=utf-8' (ToJson ([ordered]@{ ok = $gone })) $null
+            }
+            '/api/pageimg' {
+                # a page picture saved by the Word Tool's page check (only files inside the S4C_Tools\PageView folder)
+                $k = [string]$q['k']; $f = [string]$q['f']; $ok = $false
+                if ($k -match '^[0-9a-f]{32}$' -and $f -match '^[or]-\d{1,4}\.png$') {
+                    $fp = Join-Path (Join-Path (Join-Path (Get-StateDir) 'PageView') $k) $f
+                    if (Test-Path -LiteralPath $fp -PathType Leaf) { try { Send $res 200 'image/png' ([IO.File]::ReadAllBytes($fp)) $null; $ok = $true } catch { } }
+                }
+                if (-not $ok) { Send $res 404 'text/plain' 'not found' $null }
             }
             '/api/getfile' {
                 # sends back a finished file from the S4C Output folder, so the page can save it into the folder the person chose in the browser

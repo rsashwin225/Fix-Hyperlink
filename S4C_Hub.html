@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>S4C Tools</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="s4c-hub-version" content="3.7">
+<meta name="s4c-hub-version" content="3.9">
 <style>
 :root{--sans:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
 --bg:#f4f6fb;--bg2:#ffffff;--card:#ffffff;--card2:#eef1f8;--line:#dfe4ee;--fg:#152033;--fg2:#44506a;--fg3:#77839b;
@@ -80,7 +80,7 @@ h1 em{font-style:normal}
 .stat{padding:16px 18px;animation:pop .5s both}.stat .n{font-size:42px;line-height:1;font-weight:800;letter-spacing:-.03em}
 .stat small{color:var(--fg2);font-weight:600}.stat.g .n{color:var(--ok)}.stat.y .n{color:var(--wa)}
 .list{padding:4px 0;overflow:hidden}
-.row{display:grid;grid-template-columns:96px 1fr auto;gap:12px;padding:12px 20px;border-top:1.5px solid var(--line);align-items:center;animation:pop .45s both}
+.row{display:grid;grid-template-columns:96px 1fr auto auto;gap:12px;padding:12px 20px;border-top:1.5px solid var(--line);align-items:center;animation:pop .45s both}
 .row:first-child{border-top:0}
 .chipx{font-size:12px;font-weight:700;padding:3px 12px;border-radius:999px}
 .chipx.f{background:var(--okbg);color:var(--ok)}.chipx.r{background:var(--wabg);color:var(--wa)}
@@ -224,6 +224,48 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 .lkGrid small{color:var(--fg2);font-size:12.5px}
 .lkA{margin:0;padding-left:18px;font-size:13.5px}.lkA li{padding:2px 0}
 @media(max-width:900px){.lkGrid{grid-template-columns:1fr}}
+.pv-back{position:fixed;inset:0;background:rgba(15,23,42,.55);display:none;align-items:center;justify-content:center;z-index:85;padding:18px}
+.pv-back.open{display:flex}
+.pv{background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:16px;box-shadow:0 20px 60px rgba(0,0,0,.3);width:min(1380px,100%);height:calc(100vh - 36px);display:flex;flex-direction:column;overflow:hidden}
+.pv-h{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.pv-h h3{margin:0;font-size:17px}.pv-h small{color:var(--fg2);font-size:12.5px;display:block}
+.pv-h .sp{flex:1}
+.seg{display:inline-flex;border:1.5px solid var(--line);border-radius:999px;overflow:hidden}.seg button{border:0;background:transparent;color:var(--fg2);font:600 12.5px inherit;padding:6px 12px;cursor:pointer}.seg button.on{background:var(--acc,#3b5bdb);color:#fff}
+.pv-main{flex:1;display:grid;grid-template-columns:1fr 340px;min-height:0}
+.pv-panes{display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:14px;overflow:auto;background:var(--bg2,rgba(127,127,127,.08))}
+.pv-panes.flip{grid-template-columns:1fr}
+.pv-col h4{margin:0 0 8px;font-size:13px;display:flex;align-items:center;gap:8px}.pv-col h4 i{font-style:normal;font-weight:600;color:var(--fg3);font-size:12px}
+.pv-page{position:relative;background:#fff;box-shadow:0 2px 14px rgba(0,0,0,.18);margin:0 auto;transform-origin:top center}
+.pv-page img{display:block;width:100%;height:auto;user-select:none}
+.hl{position:absolute;border:1.5px solid #f08c00;background:rgba(255,169,64,.10);border-radius:3px;cursor:pointer;transition:box-shadow .2s}
+.hl b{position:absolute;right:calc(100% + 4px);top:50%;transform:translateY(-50%);min-width:12px;height:12px;padding:0 3px;border-radius:3px;background:#f08c00;color:#fff;font:700 9px/12px system-ui;text-align:center;box-sizing:border-box}
+.hl b:after{content:'';position:absolute;left:100%;top:50%;width:4px;border-top:1px solid #f08c00}
+.hl.right b{right:auto;left:calc(100% + 4px)}.hl.right b:after{left:auto;right:100%}
+.hl{transition:opacity .15s,box-shadow .15s,background .15s}
+.hl.hov{box-shadow:0 0 0 3px rgba(240,140,0,.45);background:rgba(255,169,64,.30);border-width:2px}
+.hl.dim{opacity:.18}
+.pv-it.hov{border-color:#f08c00;background:rgba(255,169,64,.08)}
+.pv-cu{border:1.5px solid var(--line);border-radius:12px;padding:10px;margin-bottom:14px}
+.pv-cu small{display:block;font-size:11.5px;font-weight:700;color:var(--fg3);margin:6px 0 4px}
+.pv-cu small:first-child{margin-top:0}
+.pv-cu .cu{background-repeat:no-repeat;background-color:#fff;border-radius:6px;box-shadow:inset 0 0 0 1px var(--line);width:100%}
+.pv-cu p{margin:6px 0 0;font-size:12px;color:var(--fg2)}
+.pv-panes.nomarks .hl{display:none}
+.hl.on{box-shadow:0 0 0 4px rgba(240,140,0,.45);background:rgba(255,169,64,.32)}
+.hl.pulse{animation:hlp 1s ease 2}
+@keyframes hlp{50%{box-shadow:0 0 0 8px rgba(240,140,0,.35)}}
+.pv-side{border-left:1px solid var(--line);overflow:auto;padding:14px}
+.pv-side h5{margin:0 0 8px;font-size:12.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--fg3)}
+.pv-it{display:flex;gap:10px;padding:10px;border:1.5px solid var(--line);border-radius:12px;margin-bottom:8px;cursor:pointer;font-size:13px;line-height:1.4;background:transparent;color:inherit;text-align:left;width:100%}
+.pv-it:hover,.pv-it.on{border-color:#f08c00}
+.pv-it b.n{flex:none;width:22px;height:22px;border-radius:50%;background:#f08c00;color:#fff;font:700 12px/22px system-ui;text-align:center}
+.pv-it small{display:block;color:var(--fg3);margin-top:3px}
+.pv-pages{display:flex;flex-wrap:wrap;gap:5px;margin:4px 0 14px}.pv-pages button{width:28px;height:34px;border-radius:6px;border:1px solid var(--ok);background:var(--okbg);color:var(--ok);font:700 11.5px system-ui;cursor:pointer}
+.pv-pages button.d{border-color:var(--wa);background:var(--wabg);color:var(--wa)}.pv-pages button.cur{outline:3px solid var(--acc,#3b5bdb);outline-offset:1px}
+.pv-note{font-size:12px;color:var(--fg3);line-height:1.45}
+.row .vp{margin-left:10px}
+.flipTag{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:700;background:var(--wabg);color:var(--wa)}
+@media(max-width:1000px){.pv-main{grid-template-columns:1fr}.pv-side{border-left:0;border-top:1px solid var(--line)}}
 </style></head>
 <body>
 <div class="wrap">
@@ -290,7 +332,7 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 /* ========== S4C Hub v2.0 — wired to real backend ========== */
 var TOKEN='__S4C_TOKEN__';
 var $=function(i){return document.getElementById(i)};
-var PAGE_VER='3.7';
+var PAGE_VER='3.9';
 
 /* ---- tool metadata ---- */
 var TOOLS=[
@@ -475,7 +517,7 @@ function outHint(){var h=$('outHint');if(h)h.innerHTML='Fixed copies go to: <b>'
 function refresh(){tupd();tiles();if(!anyNew())$('updBtn').textContent='Check for updates';if(!$('updPop').classList.contains('hide'))$('updPop').innerHTML=updHtml()}
 
 /* ---- run tool ---- */
-function runTool(){var t=TOOLS[cur];resolveFiles(function(mainFiles,extraFiles){
+function runTool(){pvClear();var t=TOOLS[cur];resolveFiles(function(mainFiles,extraFiles){
  var body={tool:t.file,files:mainFiles};
  if(t.file==='Word_Fixer.ps1')body.format=WSEL;
  if(t.file==='AltText_Tool.ps1'&&extraFiles.length){body.files=mainFiles;body.chapter=''}
@@ -554,7 +596,7 @@ function rRows(){var G=RGROUPS,cr=0,cf=0,cp=0;G.forEach(function(g){if(g.chip===
  var L=G.filter(function(g){return RFILT==='a'||g.chip===RFILT});
  $('rows').classList.toggle('scroll',L.length>8);
  $('rows').innerHTML=L.map(function(g,i){var n=gCount(g),lab=g.per?(n>1?n+' slides':'Slide '+g.nums[0]):g.slide,where=g.per&&n>1?'<small>Slides '+rngs(g.nums)+'</small>':'';
-  return '<div class="row" style="animation-delay:'+Math.min(600,150+i*60)+'ms"><b>'+esc(lab)+'</b><span>'+esc(g.issue+(g.why?' — '+g.why:''))+where+'</span><span class="chipx '+g.chip+'">'+(g.chip==='f'?'Fixed':g.chip==='p'?'Likely false positive':'Needs review')+'</span></div>'}).join('')||'<div class="row"><span style="grid-column:1/-1;color:var(--fg3)">'+(G.length?'Nothing in this list.':'No detailed results for this run.')+'</span></div>';
+  return '<div class="row" style="animation-delay:'+Math.min(600,150+i*60)+'ms"><b>'+esc(lab)+'</b><span>'+esc(g.issue+(g.why?' — '+g.why:''))+where+'</span><span class="chipx '+g.chip+'">'+(g.chip==='f'?'Fixed':g.chip==='p'?'Likely false positive':'Needs review')+'</span>'+(/^Page \d+$/.test(g.slide||'')&&TOOLS[cur]&&TOOLS[cur].k==='word'&&pvHas(+String(g.slide).replace(/\D/g,''))?'<button class="btn sm vp" onclick="pvOpen('+(+String(g.slide).replace(/\D/g,''))+')">View page</button>':'')+'</div>'}).join('')||'<div class="row"><span style="grid-column:1/-1;color:var(--fg3)">'+(G.length?'Nothing in this list.':'No detailed results for this run.')+'</span></div>';
  $('rows').scrollTop=0}
 function bView(v){BVIEW=v;$('rtabs').classList.add('hide');$('rows').classList.remove('scroll');$('tbF').className=v?'':'on';$('tbA').className=v?'on':'';bRows()}
 function bRows(){var p=JP||{},fl=p.failed||[],saved=p.saved||0,total=p.total||0;$('tbF').textContent='Needs attention ('+fl.length+')';$('tbA').textContent='All files ('+total+')';
@@ -569,8 +611,10 @@ function resetCK(){if(window.CK)window.CK.forEach(function(c){c[1]=0});drawCK()}
 function toggleCK(){var o=$('ck').classList.toggle('open');$('ckTab').setAttribute('aria-expanded',o)}
 
 /* ---- navigation ---- */
-function backToPanel(){$('res').classList.add('hide');$('home').classList.remove('hide');choose(cur)}
-function goHome(){$('res').classList.add('hide');$('work').classList.add('hide');$('home').classList.remove('hide');cur=null;$('panel').classList.add('hide');tiles();stepper(1)}
+/* the page pictures of a run are deleted as soon as you leave its results */
+function pvClear(){var V=JP&&JP.look&&JP.look.pages&&JP.look.pages.view;if(!V||!V.key||V.cleared)return;V.cleared=true;$('pvBack').classList.remove('open');api('/api/pageclear?k='+encodeURIComponent(V.key),{quiet:true}).catch(function(){})}
+function backToPanel(){pvClear();$('res').classList.add('hide');$('home').classList.remove('hide');choose(cur)}
+function goHome(){pvClear();$('res').classList.add('hide');$('work').classList.add('hide');$('home').classList.remove('hide');cur=null;$('panel').classList.add('hide');tiles();stepper(1)}
 
 /* ---- GitHub pill ---- */
 var GH_MAP={ok:['✓','Connected to GitHub','Checked just now',''],off:['!','Not connected','Using the version on this PC','off'],err:['×','GitHub file has errors','Using your copy','err'],chk:['…','Checking GitHub','Please wait','chk']};
@@ -640,12 +684,59 @@ function drawLook(L){var c=$('lookCard');if(!L||!L.rounds){c.classList.add('hide
  $('lkS').textContent=' Only headings and list levels differ'+(left?'; check the place'+(left>1?'s':'')+' marked Needs review by hand':'')+'. Took '+(L.secs||0)+' seconds.';
  var work=R.filter(function(r){return r.found>0});
  $('lkR').innerHTML=(work.length?work.map(function(r,i){return '<li><i>Round '+(i+1)+'</i><span><b>'+r.found+'</b> difference'+(r.found>1?'s':'')+' found, <b>'+r.fixed+'</b> put back</span></li>'}).join(''):'<li class="z"><i>Round 1</i><span><b>No differences</b> found</span></li>')+(left?'<li><i>Left</i><span>'+left+' could not be put back automatically (kept as is)</span></li>':(work.length?'<li class="z"><i>Round '+(work.length+1)+'</i><span><b>No differences</b> left</span></li>':''));
- if(P.ran){var h='',D=P.diff||[];for(var i=1;i<=P.orig;i++)h+='<span class="'+(D.indexOf(i)>=0?'d':'')+'" title="Page '+i+(D.indexOf(i)>=0?': different':': same as the original')+'">'+i+'</span>';$('lkP').innerHTML=h;
+ if(P.ran){var h='',D=P.diff||[];for(var i=1;i<=P.orig;i++)h+='<span role="button" tabindex="0" style="cursor:pointer" onclick="pvTry('+i+')" class="'+(D.indexOf(i)>=0?'d':'')+'" title="Page '+i+(D.indexOf(i)>=0?': different - click to see it':': same as the original - click to see it')+'">'+i+'</span>';$('lkP').innerHTML=h;
   $('lkPs').textContent=(P.orig-D.length)+' of '+P.orig+' pages match the original'+(D.length?'; page'+(D.length>1?'s ':' ')+D.join(', ')+' differ'+(D.length>1?'':'s'):'')+(P.total===P.orig?'':' (the remediated file has '+P.total+' pages)')}
  else{$('lkP').innerHTML='';$('lkPs').textContent='Could not run: '+(P.why||'unknown reason')+'. Compare the pages by eye.'}
  $('lkA').innerHTML=(L.allowed||[]).map(function(a){return '<li>'+esc(a)+'</li>'}).join('')||'<li>None</li>';
  $('lkBtn').style.display=JP&&JP.integrityReport?'':'none'}
 function openLook(){repOpen('integrity','Look check')}
+
+/* ---- page view: the original and the remediated page side by side, differences marked ---- */
+var PV={page:0,mode:'side',zoom:0,flipR:false,sel:-1,marks:true};
+function pvUrl(k,f){return '/api/pageimg?k='+encodeURIComponent(k)+'&f='+encodeURIComponent(f)+'&t='+encodeURIComponent(TOKEN)}
+/* the pages the Word Tool's page check saved as pictures (original and remediated), with the boxes of the differences */
+function pvData(){var V=JP&&JP.look&&JP.look.pages&&JP.look.pages.view,o={};if(!V||!V.pages||V.cleared)return o;
+ V.pages.forEach(function(p){o[p.n]={o:p.o?pvUrl(V.key,p.o):'',r:p.r?pvUrl(V.key,p.r):'',w:p.w||612,h:p.h||792,issues:(p.issues||[]).map(function(s){return{box:s.box,rbox:s.rbox&&s.rbox.length===4?s.rbox:null,what:s.what||'',text:s.text||''}})}});return o}
+function pvHas(n){return !!pvData()[n]}
+function pvTry(n){if(pvHas(n))pvOpen(n);else toast('Page '+n+' matches the original (no picture is saved for pages that match)')}
+function pvDiffPages(){var L=JP&&JP.look&&JP.look.pages;return (L&&L.diff)||[]}
+function pvOpen(n){PV.page=n;PV.sel=-1;PV.flipR=false;PV.opener=document.activeElement;$('pvBack').classList.add('open');pvDraw();$('pvX').focus()}
+function pvClose(){$('pvBack').classList.remove('open');if(PV.opener&&PV.opener.focus)PV.opener.focus()}
+function pvStep(d){var D=pvDiffPages(),i=D.indexOf(PV.page);if(i<0){i=d>0?-1:D.length}var j=i+d;if(j>=0&&j<D.length){PV.page=D[j];PV.sel=-1;pvDraw()}}
+function pvMode(m){PV.mode=m;PV.flipR=false;pvDraw()}
+function pvZoom(d){PV.zoom=d===0?0:Math.max(-2,Math.min(3,PV.zoom+d));pvDraw()}
+function pvSel(i){PV.sel=i;pvCloseUp(i);document.querySelectorAll('.hl[data-i="'+i+'"]').forEach(function(x){x.classList.remove('pulse');void x.offsetWidth;x.classList.add('pulse');x.scrollIntoView({block:'center',behavior:'smooth'})})}
+function pvHover(i){document.querySelectorAll('#pvPanes .hl').forEach(function(x){var on=i>=0&&+x.getAttribute('data-i')===i;x.classList.toggle('hov',on);x.classList.toggle('dim',i>=0&&!on)});
+ document.querySelectorAll('#pvList .pv-it').forEach(function(x){x.classList.toggle('hov',i>=0&&+x.getAttribute('data-i')===i)});
+ pvCloseUp(i>=0?i:PV.sel)}
+/* close-up: the same spot of both pages, enlarged */
+function pvCloseUp(i){var P=pvData()[PV.page]||{},iss=P.issues||[],el=$('pvCu');if(!el)return;if(i<0||i>=iss.length)i=0;if(!iss.length||!P.o){el.innerHTML='';el.style.display='none';return}el.style.display='';
+ var W=el.clientWidth-22||260,f=function(side){var b=(side==='o'?iss[i].box:iss[i].rbox)||iss[i].box,bo=iss[i].box,pad=8,x0=Math.max(0,Math.min(b[0],bo[0])-pad),y0=Math.max(0,b[1]-pad),x1=Math.min(P.w,x0+Math.min(170,Math.max(b[2],bo[2])-x0+pad)),y1=Math.min(P.h,b[3]+pad),sc=W/(x1-x0);
+  return '<div class="cu" role="img" aria-label="'+(side==='o'?'Original':'Remediated')+' close-up" style="height:'+Math.round((y1-y0)*sc)+'px;background-image:url('+(side==='o'?P.o:P.r)+');background-size:'+Math.round(P.w*sc)+'px auto;background-position:'+Math.round(-x0*sc)+'px '+Math.round(-y0*sc)+'px"></div>'};
+ el.innerHTML='<small>'+(i+1)+'. Original (start of the line, enlarged)</small>'+f('o')+'<small>Remediated</small>'+f('r')+'<p>'+esc(iss[i].what)+'</p>'}
+function pvPage(side,P){var iss=P.issues||[];
+ var boxes=iss.map(function(s,i){var b=side==='o'?s.box:s.rbox;if(!b)return '';return '<div class="hl'+(b[0]<30?' right':'')+'" data-i="'+i+'" onclick="pvSel('+i+')" onmouseenter="pvHover('+i+')" onmouseleave="pvHover(-1)" title="'+esc((i+1)+'. '+s.what)+'" style="left:'+(b[0]/P.w*100)+'%;top:'+(b[1]/P.h*100)+'%;width:'+((b[2]-b[0])/P.w*100)+'%;height:'+((b[3]-b[1])/P.h*100)+'%"><b>'+(i+1)+'</b></div>'}).join('');
+ var w=PV.zoom===0?'100%':(100*(1+PV.zoom*0.5))+'%';
+ if(!(side==='o'?P.o:P.r))return '<div class="pv-page" style="width:'+w+';padding:40px 16px;text-align:center;color:#555">The remediated file has no page '+PV.page+'.</div>';
+ return '<div class="pv-page" style="width:'+w+'"><img alt="'+(side==='o'?'Original':'Remediated')+' page '+PV.page+'" src="'+(side==='o'?P.o:P.r)+'">'+boxes+'</div>'}
+function pvDraw(){var P=pvData()[PV.page]||{issues:[]},D=pvDiffPages(),tot=(JP&&JP.look&&JP.look.pages&&JP.look.pages.orig)||0,iss=P.issues||[];
+ $('pvT').textContent='Page '+PV.page+' - original and remediated';
+ $('pvS').textContent=(JP&&JP.current?JP.current+' - ':'')+(iss.length?iss.length+' difference'+(iss.length>1?'s':'')+' on this page':'this page matches the original');
+ var i=D.indexOf(PV.page);$('pvPrev').disabled=!(i>0||(i<0&&D.some(function(x){return x<PV.page})));$('pvNext').disabled=!(i>=0?i<D.length-1:D.some(function(x){return x>PV.page}));
+ $('pvSide').className=PV.mode==='side'?'on':'';$('pvFlip').className=PV.mode==='flip'?'on':'';$('pvZ').textContent=PV.zoom===0?'Fit':Math.round((1+PV.zoom*0.5)*100)+'%';
+ var pn=$('pvPanes');pn.classList.toggle('flip',PV.mode==='flip');pn.classList.toggle('nomarks',!PV.marks);$('pvMk').className=PV.marks?'on':'';$('pvMk').textContent=PV.marks?'Marks on':'Marks off';$('pvMk').setAttribute('aria-pressed',PV.marks?'true':'false');
+ if(!P.o){pn.innerHTML='<p style="padding:20px;color:var(--fg2)">The picture of this page is not available.</p>'}
+ else if(PV.mode==='side')pn.innerHTML='<div class="pv-col"><h4>Original <i>as the file was given</i></h4>'+pvPage('o',P)+'</div><div class="pv-col"><h4>Remediated <i>after the Word Tool</i></h4>'+pvPage('r',P)+'</div>';
+ else pn.innerHTML='<div class="pv-col"><h4>'+(PV.flipR?'Remediated':'Original')+' <span class="flipTag">'+(PV.flipR?'after the Word Tool':'as the file was given')+'</span> <i>press the space bar to switch</i></h4>'+pvPage(PV.flipR?'r':'o',P)+'</div>';
+ $('pvList').innerHTML=iss.map(function(s,k){return '<button class="pv-it" data-i="'+k+'" onclick="pvSel('+k+')" onmouseenter="pvHover('+k+')" onmouseleave="pvHover(-1)" onfocus="pvHover('+k+')" onblur="pvHover(-1)"><b class="n">'+(k+1)+'</b><span>'+esc(s.what)+'<small>'+esc(s.text)+'</small></span></button>'}).join('')||'<p class="pv-note">No differences on this page.</p>';
+ var h='';for(var p=1;p<=tot;p++)h+='<button class="'+(D.indexOf(p)>=0?'d ':'')+(p===PV.page?'cur':'')+'" onclick="pvTry('+p+')" title="Page '+p+(D.indexOf(p)>=0?': different':': same as the original')+'">'+p+'</button>';$('pvPg').innerHTML=h;PV.sel=-1;pvCloseUp(0);
+ // the two panes scroll together
+ var cols=pn.querySelectorAll('.pv-col');}
+document.addEventListener('keydown',function(e){if(!$('pvBack').classList.contains('open'))return;
+ if(e.key==='Escape'){pvClose();e.stopPropagation();e.preventDefault()}
+ else if((e.key===' '||e.code==='Space')&&PV.mode==='flip'&&e.target.tagName!=='BUTTON'){PV.flipR=!PV.flipR;pvDraw();e.preventDefault()}
+ else if(e.key===' '&&PV.mode==='flip'){PV.flipR=!PV.flipR;pvDraw();e.preventDefault()}
+ else if(e.key==='ArrowRight'&&e.altKey){pvStep(1)}else if(e.key==='ArrowLeft'&&e.altKey){pvStep(-1)}},true);
 function openIssue(){repOpen('issue')}
 function openReport(){repOpen('integrity')}
 function repOpen(kind,want){var path=kind==='issue'?(JP&&JP.issueReport):(JP&&JP.integrityReport);if(!path)return;
@@ -722,4 +813,16 @@ function loadWorkLog(){api('/api/state'+(DAY&&DAY!==TODAY?'?day='+encodeURICompo
 (function(){try{$('verPill').textContent='Hub v'+PAGE_VER}catch(e){}loadPrefs();loadState();setInterval(function(){if(JOB_POLL||window._updState)return;api('/api/hub',{quiet:true}).then(function(d){if(!d||!d.done)return;var newer=(d.version&&d.version!==PAGE_VER)||d.htmlChanged;if(!newer&&!d.restart)return;$('verPill').textContent='Hub v'+(d.version||PAGE_VER);
  if(d.restart&&!d.canRestart){if(!window._toldReopen){window._toldReopen=1;toast('A new version of S4C Tools is ready. Close it and open it again.')}return}
  applyHubUpdate({restart:d.restart,canRestart:d.canRestart,version:d.version})}).catch(function(){})},20000)})();
-</script><div class="rv-back" id="rvBack" onclick="if(event.target===this)closeRep()"><div class="rv" role="dialog" aria-modal="true" aria-labelledby="rvT"><div class="rv-h"><div><h3 id="rvT">Issue report</h3><small id="rvS"></small></div><div class="sp"></div><button class="btn sm hide" id="rvD" onclick="downloadRep()"><span aria-hidden="true">&#8681;</span> Download Excel</button><button class="btn sm" id="rvX" onclick="closeRep()">Close</button></div><div class="rv-tabs" id="rvTabs"></div><div class="rv-tools" id="rvTools"></div><div class="rv-body" id="rvBody" tabindex="0"></div></div></div></body></html>
+</script><div class="pv-back" id="pvBack" onclick="if(event.target===this)pvClose()"><div class="pv" role="dialog" aria-modal="true" aria-labelledby="pvT">
+ <div class="pv-h"><div><h3 id="pvT">Page 2</h3><small id="pvS"></small></div><div class="sp"></div>
+  <button class="btn sm" id="pvPrev" onclick="pvStep(-1)">&#8249; Previous different page</button><button class="btn sm" id="pvNext" onclick="pvStep(1)">Next different page &#8250;</button>
+  <span class="seg" role="group" aria-label="View"><button id="pvSide" class="on" onclick="pvMode('side')">Side by side</button><button id="pvFlip" onclick="pvMode('flip')">Flip (space bar)</button></span>
+  <span class="seg" role="group" aria-label="Marks"><button id="pvMk" class="on" onclick="PV.marks=!PV.marks;pvDraw()" aria-pressed="true">Marks on</button></span>
+  <span class="seg" role="group" aria-label="Zoom"><button onclick="pvZoom(-1)" aria-label="Zoom out">&minus;</button><button id="pvZ" onclick="pvZoom(0)">Fit</button><button onclick="pvZoom(1)" aria-label="Zoom in">+</button></span>
+  <button class="btn sm" id="pvX" onclick="pvClose()">Close</button></div>
+ <div class="pv-main"><div class="pv-panes" id="pvPanes"></div>
+  <aside class="pv-side"><h5>Differences on this page</h5><div id="pvList"></div>
+   <h5 style="margin-top:14px">Close-up</h5><div class="pv-cu" id="pvCu"></div>
+   <h5 style="margin-top:16px">Pages</h5><div class="pv-pages" id="pvPg"></div>
+   <p class="pv-note">Pictures of the pages are made by Word during the page check and are deleted when you leave these results. Orange boxes mark what differs; the number sits in the page margin beside each box. Marks on / off hides the boxes to see the page clean. Point at a difference to light it up on both pages (the others fade); click it to jump there. The close-up shows the same spot of both pages, enlarged. In Flip, press the space bar to switch between the original and the remediated page in the same place; anything that moves is a difference.</p></aside></div>
+</div></div><div class="rv-back" id="rvBack" onclick="if(event.target===this)closeRep()"><div class="rv" role="dialog" aria-modal="true" aria-labelledby="rvT"><div class="rv-h"><div><h3 id="rvT">Issue report</h3><small id="rvS"></small></div><div class="sp"></div><button class="btn sm hide" id="rvD" onclick="downloadRep()"><span aria-hidden="true">&#8681;</span> Download Excel</button><button class="btn sm" id="rvX" onclick="closeRep()">Close</button></div><div class="rv-tabs" id="rvTabs"></div><div class="rv-tools" id="rvTools"></div><div class="rv-body" id="rvBody" tabindex="0"></div></div></div></body></html>
