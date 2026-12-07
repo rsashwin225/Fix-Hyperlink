@@ -3,7 +3,7 @@
 # Status / Owner / Comment columns. The text and objects of the deck are NEVER changed or added to.
 # Quick entry: instead of an issue sheet, the slide numbers and issue types can be typed in the hub page (env IF_LINES = a json file), and a new report is written.
 # S4C ISSUE FIXER SCRIPT
-$IF_VERSION = '2.6'   # shown at the start of the window; the updater compares this number with GitHub
+$IF_VERSION = '2.7'   # shown at the start of the window; the updater compares this number with GitHub
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -979,6 +979,7 @@ function Invoke-ListLevelFix([string]$src, [int[]]$pages) {
             else { Add-Type -TypeDefinition $cs -ReferencedAssemblies @('System.Xml', 'System.Core', 'System.IO.Compression') -IgnoreWarnings -ErrorAction Stop }
         } catch { $r.Why = 'The list check could not start on this PC (' + $_.Exception.Message + ').'; return $r }
     }
+    if (-not ([S4CLook.Engine].GetMethod('MergeLists'))) { $r.Why = 'The list fix is not in the Word Tool on this PC yet.'; return $r }
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ('S4C_lists_' + [guid]::NewGuid().ToString('N')); [void](New-Item -ItemType Directory -Path $tmp -Force); $r.Tmp = $tmp
     $copy = Join-Path $tmp ([IO.Path]::GetFileName($src)); Copy-Item -LiteralPath $src -Destination $copy -Force
     try { Set-ItemProperty -LiteralPath $copy -Name IsReadOnly -Value $false } catch { }
