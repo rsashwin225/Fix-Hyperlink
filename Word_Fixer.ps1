@@ -21,7 +21,7 @@
 # sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow, list numbers and their look) and puts
 # back anything that changed, again and again until nothing is left (up to 5 rounds). Only the heading styles and the list levels
 # differ from the original. Then a page check in Word compares where every paragraph sits on every page. Paragraphs are never joined.
-$WF_VERSION = '5.0'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '5.1'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -899,7 +899,7 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
             # 3a3. a paragraph that sits in a list only on a HIDDEN level (number format "none", no text) shows no number or bullet at all:
             #      it is not a list item. Taking it out lets the real list below it start at level 1 (the look is put back by the look check).
             $hiddenOut = 0
-            foreach ($p in $(if ($script:Format -eq 'LOUT') { $paras } else { @() })) {
+            foreach ($p in $(if (@('LOUT', 'LPLN') -contains $script:Format) { $paras } else { @() })) {
                 $e = $eff[$p]
                 if (-not $e.numId -or $e.numId -eq '0' -or $e.heading -or -not $numToAbs.ContainsKey($e.numId) -or -not $absNode.ContainsKey($numToAbs[$e.numId])) { continue }
                 $lvN = $absNode[$numToAbs[$e.numId]].SelectSingleNode('w:lvl[@w:ilvl="' + $e.ilvl + '"]', $nnsm)
@@ -1627,12 +1627,12 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
             $report.Add("Lists: " + $run.Count + " line(s) under '" + $ht + "' made a real list (no marker is added, so the lines look the same)")
         }
 
-        # ---- 3f. LOUT lecture outline: every outline line sits on the SAME fixed list level, in ONE real multilevel list,
+        # ---- 3f. LOUT / LPLN / LPxx lecture outline: every outline line sits on the SAME fixed list level, in ONE real multilevel list,
         #      even when the original has no list there (typed "I." / "II." lines, or separate lists that start at "A."):
         #      I = level 1, A = level 2, 1 = level 3, a = level 4, i = level 5, (a) = level 6, (i) = level 7.
         #      The numbers and indents the reader sees stay the same.
         $fixedOut = 0; $fixedTyped = 0
-        if ($script:Format -eq 'LOUT' -and $num) {
+        if (@('LOUT', 'LPLN', 'LPxx') -contains $script:Format -and $num) {
             $ladderKinds = @('upperRoman', 'upperLetter', 'decimal', 'lowerLetter', 'lowerRoman', 'pLowerLetter', 'pLowerRoman', 'pDecimal')
             $n2a = @{}; foreach ($n in $num.SelectNodes('/w:numbering/w:num', $nnsm)) { $n2a[(WAttr $n 'numId')] = $n }
             $a2n = @{}; foreach ($a in $num.SelectNodes('/w:numbering/w:abstractNum', $nnsm)) { $a2n[(WAttr $a 'abstractNumId')] = $a }
@@ -1651,12 +1651,14 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                 $l = WAttr $d 'left'; if (-not $l) { $l = WAttr $d 'start' }
                 return ([string][int]$l + '|' + [string][int](WAttr $d 'hanging') + '|' + [string][int](WAttr $d 'firstLine'))
             }
-            $regions = New-Object System.Collections.Generic.List[object]; $cur = $null; $lastRoman = 0
+            $regions = New-Object System.Collections.Generic.List[object]; $cur = $null; $lastRoman = 0; $broken = $false
             foreach ($p in $paras) {
                 if (-not $p.ParentNode) { continue }
                 if (& $inBox $p) { continue }
                 $t = Get-ParaText $p $nsm
-                if (& $isHeadPara $p) { if ($t.Trim()) { $cur = $null; $lastRoman = 0 }; continue }
+                # a heading interrupts the outline: the lists under it stay as they are until the next Roman line (I. / II. ...);
+                # a Roman line that carries on the numbers (II. after I.) carries on the same outline, I. starts a new one
+                if (& $isHeadPara $p) { if ($t.Trim()) { $broken = $true }; continue }
                 if (-not $t.Trim()) { continue }
                 $pn = $p.SelectSingleNode('w:pPr/w:numPr', $nsm)
                 $sn = Get-StyleChainValue $info (& $pStyleOf $p) 'numPr'
@@ -1675,7 +1677,7 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                     $m = [regex]::Match($t, '^\s*([IVXLC]+)[\.\)](?:\s+|(?=[A-Za-z]))(?=\S)')
                     if ($m.Success -and $m.Groups[1].Value -cmatch '^[IVXLC]+$') {
                         $rv = ConvertFrom-Roman $m.Groups[1].Value
-                        if ($rv -eq $lastRoman + 1) { $mem = @{ p = $p; kind = 'upperRoman'; lv = 0; real = $false; len = $m.Length; value = $rv } }
+                        if ($rv -eq $lastRoman + 1 -or $rv -eq 1) { $mem = @{ p = $p; kind = 'upperRoman'; lv = 0; real = $false; len = $m.Length; value = $rv } }
                     }
                 }
                 if ($mem) {
@@ -1684,15 +1686,32 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                     if (-not $en) { $sp1 = Get-ChainProps $info $snsm (& $pStyleOf $p) 'pPr'; if ($sp1.ContainsKey('ind')) { $en = $sp1['ind'] } }
                     $mem.effNode = if ($en) { $en.CloneNode($true) } else { $null }
                     $mem.eff = & $indOfNode $en
-                    if ($mem.kind -eq 'upperRoman') { $lastRoman = if ($mem.real) { $lastRoman + 1 } else { $mem.value } }
+                    if ($mem.kind -eq 'upperRoman') {
+                        # the number the reader sees: typed, or the list number shown in the original
+                        $rv2 = if ($mem.real) { $null } else { $mem.value }
+                        if ($null -eq $rv2) {
+                            $lb = ([string]$labelsBefore[$p]).Trim(); if (-not $lb -and $script:TypedRemoved.ContainsKey($p)) { $lb = ([string]$script:TypedRemoved[$p]).Trim() }
+                            $mr = [regex]::Match($lb, '^([IVXLC]+)[\.\)]?$'); $rv2 = if ($mr.Success) { ConvertFrom-Roman $mr.Groups[1].Value } else { $lastRoman + 1 }
+                        }
+                        if ($null -eq $cur -or $rv2 -ne $lastRoman + 1) { $cur = $null }
+                        $lastRoman = $rv2; $broken = $false
+                    }
+                    elseif ($broken) { continue }
+                    # the outline starts at its first Roman line (I.); lists before it are not part of it
+                    if ($null -eq $cur -and $mem.kind -ne 'upperRoman') { continue }
                     if ($null -eq $cur) { $cur = New-Object System.Collections.Generic.List[object]; $regions.Add($cur) }
                     $cur.Add($mem)
                 }
             }
+            # an outline with one Roman line only (for example "I. Case Study" under Pre-lecture) is a list too, when its
+            # line has the same style as the Roman lines of the full outlines in this document
+            $romStyles = @{}
+            foreach ($rg in $regions) { $nR0 = @($rg | Where-Object { $_.kind -eq 'upperRoman' }).Count; if ($nR0 -ge 2 -and $rg.Count -gt $nR0) { foreach ($x in @($rg | Where-Object { $_.kind -eq 'upperRoman' })) { $romStyles[[string](& $pStyleOf $x.p)] = $true } } }
             foreach ($rg in $regions) {
                 $nRom = @($rg | Where-Object { $_.kind -eq 'upperRoman' }).Count
                 $nTyped = @($rg | Where-Object { -not $_.real }).Count
-                if ($nRom -lt 2 -or $rg.Count -le $nRom) { continue }
+                $lone = ($nRom -eq 1 -and $romStyles.ContainsKey([string](& $pStyleOf $rg[0].p)))
+                if (-not $lone -and ($nRom -lt 2 -or $rg.Count -le $nRom)) { continue }
                 $needs = @($rg | Where-Object { -not $_.real -or [int](WAttr (SSN $_.p 'w:pPr/w:numPr/w:ilvl' $nsm) 'val') -ne $_.lv }).Count
                 if ($needs -eq 0) { continue }
                 $uAbs = 1 + (@($num.SelectNodes('/w:numbering/w:abstractNum', $nnsm) | ForEach-Object { [int](WAttr $_ 'abstractNumId') }) + 0 | Measure-Object -Maximum).Maximum
