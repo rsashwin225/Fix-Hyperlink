@@ -21,7 +21,7 @@
 # sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow, list numbers and their look) and puts
 # back anything that changed, again and again until nothing is left (up to 5 rounds). Only the heading styles and the list levels
 # differ from the original. Then a page check in Word compares where every paragraph sits on every page. Paragraphs are never joined.
-$WF_VERSION = '5.1'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '5.2'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -1631,7 +1631,7 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
         #      even when the original has no list there (typed "I." / "II." lines, or separate lists that start at "A."):
         #      I = level 1, A = level 2, 1 = level 3, a = level 4, i = level 5, (a) = level 6, (i) = level 7.
         #      The numbers and indents the reader sees stay the same.
-        $fixedOut = 0; $fixedTyped = 0
+        $fixedOut = 0; $fixedTyped = 0; $outMember = @{}
         if (@('LOUT', 'LPLN', 'LPxx') -contains $script:Format -and $num) {
             $ladderKinds = @('upperRoman', 'upperLetter', 'decimal', 'lowerLetter', 'lowerRoman', 'pLowerLetter', 'pLowerRoman', 'pDecimal')
             $n2a = @{}; foreach ($n in $num.SelectNodes('/w:numbering/w:num', $nnsm)) { $n2a[(WAttr $n 'numId')] = $n }
@@ -1712,6 +1712,21 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                 $nTyped = @($rg | Where-Object { -not $_.real }).Count
                 $lone = ($nRom -eq 1 -and $romStyles.ContainsKey([string](& $pStyleOf $rg[0].p)))
                 if (-not $lone -and ($nRom -lt 2 -or $rg.Count -le $nRom)) { continue }
+                # lines deeper than i. follow their parent line (the nearest line above that starts further left):
+                # a) / 1) / (i) ... under a level-5 line go one level deeper each time, with no gap (a) = 6, the line under it = 7, ...)
+                $stk = New-Object System.Collections.Generic.List[object]
+                foreach ($mem in $rg) {
+                    $lf = 0; $pr0 = ([string]$mem.eff).Split('|'); if ($pr0.Count -ge 1 -and $pr0[0] -match '^-?\d+$') { $lf = [int]$pr0[0] }
+                    while ($stk.Count -gt 0 -and $stk[$stk.Count - 1].left -ge $lf) { $stk.RemoveAt($stk.Count - 1) }
+                    $par = if ($stk.Count -gt 0) { $stk[$stk.Count - 1] } else { $null }
+                    $base = [int]$mem.lv
+                    if ($par -and $par.kind -eq $mem.kind) { $base = $par.lv }   # the same kind of number does not sit under itself: a line of the same list
+                    elseif ($mem.kind -eq 'pDecimal') { $base = if ($par) { $par.lv + 1 } else { 7 } }
+                    elseif ($par -and ($base -ge 5 -or $par.lv -ge 5) -and $base -le $par.lv) { $base = $par.lv + 1 }
+                    if ($base -gt 8) { $base = 8 }
+                    $mem.lv = $base
+                    $stk.Add(@{ left = $lf; lv = $base; kind = $mem.kind })
+                }
                 $needs = @($rg | Where-Object { -not $_.real -or [int](WAttr (SSN $_.p 'w:pPr/w:numPr/w:ilvl' $nsm) 'val') -ne $_.lv }).Count
                 if ($needs -eq 0) { continue }
                 $uAbs = 1 + (@($num.SelectNodes('/w:numbering/w:abstractNum', $nnsm) | ForEach-Object { [int](WAttr $_ 'abstractNumId') }) + 0 | Measure-Object -Maximum).Maximum
@@ -1729,6 +1744,7 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                     $txt = if ($kd -like 'p*') { '(%' + ($d + 1) + ')' } else { '%' + ($d + 1) + '.' }
                     $indL = 720 * ($d + 1) / 2; $hang = 360; $indNode = $null; $rPrSrc = $null
                     if ($tpl) {
+                        if ($tpl.fmt) { $fmtName = [string]$tpl.fmt }   # the number format the lines of this level show
                         if ($tpl.text -match '^\(') { $txt = '(%' + ($d + 1) + ')' } elseif ($tpl.text -match '\)$') { $txt = '%' + ($d + 1) + ')' } else { $txt = '%' + ($d + 1) + '.' }
                         $indNode = SSN $tpl.node 'w:pPr/w:ind' $nnsm; $rPrSrc = SSN $tpl.node 'w:rPr' $nnsm
                     } elseif ($mine.Count -gt 0) {
@@ -1778,10 +1794,119 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                     # a direct indent that equals the level's indent is not needed; a different one stays (the page looks the same)
                     if ($di -and $di.ParentNode) { [void]$pPr.RemoveChild($di) }
                     if ($mem.eff -ne $levelInd[$mem.lv] -and $mem.effNode) { [void]$pPr.AppendChild($doc.ImportNode($mem.effNode, $true)); Sort-Kids $pPr $PPR_ORDER }
-                    $fixedOut++
+                    $fixedOut++; $outMember[$p] = $true
                 }
             }
             if ($fixedOut) { $report.Add("Lists: $fixedOut lecture outline line(s) put on the fixed list levels in one real list (I = level 1, A = level 2, 1 = level 3, a = level 4, i = level 5, (a) = level 6, (i) = level 7, (1) = level 8)" + $(if ($fixedTyped) { " - $fixedTyped typed Roman line(s) (I. / II. ...) made real list items" } else { '' }) + " - same numbers shown") }
+        }
+
+        # ---- 3g. question-and-answer lists under a sub-heading (Review Question Answers, Discussion Question Answers ...):
+        #      the numbered items are list level 1 and the bullets right under a numbered item are level 2 (LOUT / LPLN / LPxx).
+        #      Only the level changes: every number and bullet looks the same.
+        $qaNum = 0; $qaBul = 0
+        if (@('LOUT', 'LPLN', 'LPxx') -contains $script:Format -and $num) {
+            $q2n = @{}; foreach ($n in $num.SelectNodes('/w:numbering/w:num', $nnsm)) { $q2n[(WAttr $n 'numId')] = $n }
+            $q2a = @{}; foreach ($a in $num.SelectNodes('/w:numbering/w:abstractNum', $nnsm)) { $q2a[(WAttr $a 'abstractNumId')] = $a }
+            $qNumOf = {
+                param($p)
+                $pn = $p.SelectSingleNode('w:pPr/w:numPr', $nsm); $sn = Get-StyleChainValue $info (& $pStyleOf $p) 'numPr'
+                $nid = WAttr (SSN $pn 'w:numId' $nsm) 'val'; $il = WAttr (SSN $pn 'w:ilvl' $nsm) 'val'
+                if (-not $nid -and $sn) { $nid = WAttr (SSN $sn 'w:numId' $snsm) 'val'; if (-not $il) { $il = WAttr (SSN $sn 'w:ilvl' $snsm) 'val' } }
+                if (-not $il) { $il = '0' }
+                if (-not $nid -or $nid -eq '0' -or -not $q2n.ContainsKey($nid)) { return $null }
+                $ab = WAttr (SSN $q2n[$nid] 'w:abstractNumId' $nnsm) 'val'
+                $lvN = $q2n[$nid].SelectSingleNode('w:lvlOverride[@w:ilvl="' + $il + '"]/w:lvl', $nnsm)
+                if (-not $lvN -and $q2a.ContainsKey($ab)) { $lvN = $q2a[$ab].SelectSingleNode('w:lvl[@w:ilvl="' + $il + '"]', $nnsm) }
+                $fm = if ($lvN) { [string](WAttr (SSN $lvN 'w:numFmt' $nnsm) 'val') } else { '' }
+                return @{ nid = $nid; il = [int]$il; bullet = ($fm -eq 'bullet'); none = ($fm -eq 'none' -or $fm -eq ''); ab = $ab }
+            }
+            # every paragraph of the document that uses a list
+            $useOf = @{}
+            foreach ($p in $paras) { if (-not $p.ParentNode) { continue }; $q = & $qNumOf $p; if ($q) { if (-not $useOf.ContainsKey($q.nid)) { $useOf[$q.nid] = New-Object System.Collections.Generic.List[object] }; $useOf[$q.nid].Add(@{ p = $p; q = $q }) } }
+            # the sections: paragraphs between two headings, outside the lecture outline and outside tables / text boxes
+            # only sections whose heading is about questions / answers (Review Question Answers, Discussion Questions, Quiz ...)
+            $qaRx = '(?i)\b(questions?|answers?|quiz|q\s*&\s*a)\b'
+            $sections = New-Object System.Collections.Generic.List[object]; $sec = New-Object System.Collections.Generic.List[object]; $secOn = $false
+            foreach ($p in $paras) {
+                if (-not $p.ParentNode) { continue }
+                if (& $isHeadPara $p) { $ht0 = (Get-ParaText $p $nsm).Trim(); if (-not $ht0) { continue }; if ($sec.Count) { $sections.Add($sec) }; $sec = New-Object System.Collections.Generic.List[object]; $secOn = ($ht0 -match $qaRx -and $ht0.Length -le 80); continue }
+                if (-not $secOn) { continue }
+                if (& $inBox $p) { continue }
+                if ($outMember.ContainsKey($p)) { if ($sec.Count) { $sections.Add($sec) }; $sec = New-Object System.Collections.Generic.List[object]; $secOn = $false; continue }
+                $q = & $qNumOf $p; if (-not $q -or $q.none) { continue }
+                $sec.Add(@{ p = $p; q = $q })
+            }
+            if ($sec.Count) { $sections.Add($sec) }
+            $shiftWant = @{}   # numId -> how many levels it moves (negative = up)
+            $badNid = @{}
+            foreach ($sc in $sections) {
+                $nums = @($sc | Where-Object { -not $_.q.bullet }); if ($nums.Count -eq 0) { continue }
+                # numbered items: the outermost numbered level of each list in this section becomes level 1
+                $minOf = @{}; foreach ($x in $nums) { if (-not $minOf.ContainsKey($x.q.nid) -or $x.q.il -lt $minOf[$x.q.nid]) { $minOf[$x.q.nid] = $x.q.il } }
+                foreach ($k in $minOf.Keys) { $d0 = - $minOf[$k]; if ($shiftWant.ContainsKey($k) -and $shiftWant[$k] -ne $d0) { $badNid[$k] = $true } else { $shiftWant[$k] = $d0 } }
+                # bullets right under a numbered item: one level deeper than that item
+                $lastNumLv = $null
+                foreach ($x in $sc) {
+                    if (-not $x.q.bullet) { $lastNumLv = $x.q.il + [int]$shiftWant[$x.q.nid]; continue }
+                    if ($null -eq $lastNumLv) { continue }
+                    if ($minOf.ContainsKey($x.q.nid)) { continue }   # a bullet level of a numbered list moves with that list
+                    $now = $x.q.il; $want = $lastNumLv + 1
+                    if ($now -ge $want) { continue }
+                    $d1 = $want - $now
+                    if ($shiftWant.ContainsKey($x.q.nid) -and $shiftWant[$x.q.nid] -ne $d1) { $badNid[$x.q.nid] = $true } else { $shiftWant[$x.q.nid] = $d1 }
+                }
+            }
+            foreach ($nid in @($shiftWant.Keys)) {
+                $k = [int]$shiftWant[$nid]
+                if ($k -eq 0 -or $badNid.ContainsKey($nid) -or -not $useOf.ContainsKey($nid)) { continue }
+                # only when every line of that list moves the same way and stays between level 1 and 9
+                $okAll = $true
+                foreach ($u in $useOf[$nid]) { $ni = $u.q.il + $k; if ($ni -lt 0 -or $ni -gt 8 -or $outMember.ContainsKey($u.p) -or (& $inBox $u.p)) { $okAll = $false; break } }
+                if (-not $okAll) { continue }
+                # a copy of the list's definition with every level moved by k (so the numbers and bullets look the same)
+                $ab = WAttr (SSN $q2n[$nid] 'w:abstractNumId' $nnsm) 'val'; if (-not $q2a.ContainsKey($ab)) { continue }
+                $cl = $q2a[$ab].CloneNode($true)
+                $newAb = 1 + (@($num.SelectNodes('/w:numbering/w:abstractNum', $nnsm) | ForEach-Object { [int](WAttr $_ 'abstractNumId') }) + 0 | Measure-Object -Maximum).Maximum
+                Set-WAttr $cl 'abstractNumId' ([string]$newAb)
+                $ns0 = SSN $cl 'w:nsid' $nnsm; if ($ns0) { Set-WAttr $ns0 'val' ('{0:X8}' -f (Get-Random -Minimum 268435456 -Maximum 2147483647)) }
+                foreach ($nm0 in @($cl.SelectNodes('w:numStyleLink|w:styleLink', $nnsm))) { [void]$cl.RemoveChild($nm0) }
+                $lvls = @($cl.SelectNodes('w:lvl', $nnsm))
+                foreach ($lv in $lvls) {
+                    $oi = [int](WAttr $lv 'ilvl'); $ni = $oi + $k
+                    if ($ni -lt 0 -or $ni -gt 8) { [void]$cl.RemoveChild($lv); continue }
+                    Set-WAttr $lv 'ilvl' ([string]$ni)
+                    $lt = SSN $lv 'w:lvlText' $nnsm
+                    if ($lt) { $v = [string](WAttr $lt 'val'); $v = [regex]::Replace($v, '%(\d)', { param($mm) $j = [int]$mm.Groups[1].Value + $k; if ($j -lt 1 -or $j -gt 9) { '' } else { '%' + $j } }); Set-WAttr $lt 'val' $v }
+                }
+                # the levels that are now empty get a copy of the nearest level
+                $have = @{}; foreach ($lv in @($cl.SelectNodes('w:lvl', $nnsm))) { $have[[int](WAttr $lv 'ilvl')] = $lv }
+                for ($d = 0; $d -le 8; $d++) {
+                    if ($have.ContainsKey($d)) { continue }
+                    $src = $null; for ($e = 0; $e -le 8 -and -not $src; $e++) { foreach ($c in @(($d + $e), ($d - $e))) { if ($have.ContainsKey($c)) { $src = $have[$c]; break } } }
+                    if (-not $src) { continue }
+                    $cp = $src.CloneNode($true); Set-WAttr $cp 'ilvl' ([string]$d)
+                    $lt = SSN $cp 'w:lvlText' $nnsm; if ($lt -and (WAttr $lt 'val') -match '%\d') { Set-WAttr $lt 'val' ([regex]::Replace([string](WAttr $lt 'val'), '%\d', ('%' + ($d + 1)))) }
+                    $have[$d] = $cp
+                }
+                foreach ($lv in @($cl.SelectNodes('w:lvl', $nnsm))) { [void]$cl.RemoveChild($lv) }
+                for ($d = 0; $d -le 8; $d++) { if ($have.ContainsKey($d)) { [void]$cl.AppendChild($have[$d]) } }
+                $firstNum = $num.SelectSingleNode('/w:numbering/w:num', $nnsm)
+                if ($firstNum) { [void]$num.DocumentElement.InsertBefore($cl, $firstNum) } else { [void]$num.DocumentElement.AppendChild($cl) }
+                $q2a[[string]$newAb] = $cl
+                Set-WAttr (SSN $q2n[$nid] 'w:abstractNumId' $nnsm) 'val' ([string]$newAb)
+                foreach ($ov in @($q2n[$nid].SelectNodes('w:lvlOverride', $nnsm))) { $ni = [int](WAttr $ov 'ilvl') + $k; if ($ni -lt 0 -or $ni -gt 8) { [void]$q2n[$nid].RemoveChild($ov) } else { Set-WAttr $ov 'ilvl' ([string]$ni) } }
+                foreach ($u in $useOf[$nid]) {
+                    $p = $u.p
+                    $pPr = $p.SelectSingleNode('w:pPr', $nsm); if (-not $pPr) { $pPr = New-W $doc 'pPr'; [void]$p.PrependChild($pPr) }
+                    foreach ($x in @($pPr.SelectNodes('w:numPr', $nsm))) { [void]$pPr.RemoveChild($x) }
+                    $pn = New-W $doc 'numPr'
+                    $il = New-W $doc 'ilvl'; Set-WAttr $il 'val' ([string]($u.q.il + $k)); [void]$pn.AppendChild($il)
+                    $ni2 = New-W $doc 'numId'; Set-WAttr $ni2 'val' $nid; [void]$pn.AppendChild($ni2)
+                    [void]$pPr.AppendChild($pn); Sort-Kids $pPr $PPR_ORDER
+                    if ($u.q.bullet) { $qaBul++ } else { $qaNum++ }
+                }
+            }
+            if ($qaNum + $qaBul) { $report.Add("Lists: question / answer lists under sub-headings - $qaNum numbered item(s) put on list level 1 and $qaBul bullet(s) under them one level deeper (numbers and bullets look the same)") }
         }
 
         # ---- checks the tool reports but does not change
