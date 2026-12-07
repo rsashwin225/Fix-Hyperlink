@@ -21,7 +21,7 @@
 # sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow, list numbers and their look) and puts
 # back anything that changed, again and again until nothing is left (up to 5 rounds). Only the heading styles and the list levels
 # differ from the original. Then a page check in Word compares where every paragraph sits on every page. Paragraphs are never joined.
-$WF_VERSION = '4.8'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '4.9'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -1679,6 +1679,11 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                     }
                 }
                 if ($mem) {
+                    $en = SSN $p 'w:pPr/w:ind' $nsm
+                    if (-not $en -and $mem.real) { $en = SSN $mem.node 'w:pPr/w:ind' $nnsm }
+                    if (-not $en) { $sp1 = Get-ChainProps $info $snsm (& $pStyleOf $p) 'pPr'; if ($sp1.ContainsKey('ind')) { $en = $sp1['ind'] } }
+                    $mem.effNode = if ($en) { $en.CloneNode($true) } else { $null }
+                    $mem.eff = & $indOfNode $en
                     if ($mem.kind -eq 'upperRoman') { $lastRoman = if ($mem.real) { $lastRoman + 1 } else { $mem.value } }
                     if ($null -eq $cur) { $cur = New-Object System.Collections.Generic.List[object]; $regions.Add($cur) }
                     $cur.Add($mem)
@@ -1687,7 +1692,9 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
             foreach ($rg in $regions) {
                 $nRom = @($rg | Where-Object { $_.kind -eq 'upperRoman' }).Count
                 $nTyped = @($rg | Where-Object { -not $_.real }).Count
-                if ($nRom -lt 2 -or $nTyped -lt 1 -or $rg.Count -le $nRom) { continue }
+                if ($nRom -lt 2 -or $rg.Count -le $nRom) { continue }
+                $needs = @($rg | Where-Object { -not $_.real -or [int](WAttr (SSN $_.p 'w:pPr/w:numPr/w:ilvl' $nsm) 'val') -ne $_.lv }).Count
+                if ($needs -eq 0) { continue }
                 $uAbs = 1 + (@($num.SelectNodes('/w:numbering/w:abstractNum', $nnsm) | ForEach-Object { [int](WAttr $_ 'abstractNumId') }) + 0 | Measure-Object -Maximum).Maximum
                 $uNum = 1 + (@($num.SelectNodes('/w:numbering/w:num', $nnsm) | ForEach-Object { [int](WAttr $_ 'numId') }) + 0 | Measure-Object -Maximum).Maximum
                 $an = $num.CreateElement('w', 'abstractNum', $NS_W); Set-WAttr $an 'abstractNumId' ([string]$uAbs)
@@ -1720,8 +1727,10 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                         else { $tt = Get-ParaText $x.p $nsm; $ch = if ($x.len -gt 0 -and $x.len -le $tt.Length) { $tt[$x.len - 1] } else { ' ' }; if ($ch -eq [char]9) { $nTab++ } else { $nSp++ } }
                     }
                     $sfx = if ($nSp -gt $nTab) { 'space' } elseif ($nTab -gt 0) { 'tab' } elseif ($hang -gt 0) { 'tab' } else { 'space' }
-                    foreach ($pair in @(@('start', '1'), @('numFmt', $fmtName), @('suff', $sfx), @('lvlText', $txt), @('lvlJc', 'left'))) { $x = New-W $num $pair[0]; Set-WAttr $x 'val' $pair[1]; [void]$lv0.AppendChild($x) }
-                    $lp = New-W $num 'pPr'; $ind = New-W $num 'ind'; Set-WAttr $ind 'left' ([string][int]$indL); if ($hang -gt 0) { Set-WAttr $ind 'hanging' ([string]$hang) } else { Set-WAttr $ind 'firstLine' '0' }; [void]$lp.AppendChild($ind); [void]$lv0.AppendChild($lp)
+                    $jc = 'left'; if ($tpl) { $jv = WAttr (SSN $tpl.node 'w:lvlJc' $nnsm) 'val'; if ($jv) { $jc = $jv } }
+                    foreach ($pair in @(@('start', '1'), @('numFmt', $fmtName), @('suff', $sfx), @('lvlText', $txt), @('lvlJc', $jc))) { $x = New-W $num $pair[0]; Set-WAttr $x 'val' $pair[1]; [void]$lv0.AppendChild($x) }
+                    $lp = New-W $num 'pPr'
+                    $ind = New-W $num 'ind'; Set-WAttr $ind 'left' ([string][int]$indL); if ($hang -gt 0) { Set-WAttr $ind 'hanging' ([string]$hang) } else { Set-WAttr $ind 'firstLine' '0' }; [void]$lp.AppendChild($ind); [void]$lv0.AppendChild($lp)
                     if ($rPrSrc) { [void]$lv0.AppendChild($num.ImportNode($rPrSrc, $true)) }
                     [void]$an.AppendChild($lv0)
                     $levelInd[$d] = ([string][int]$indL + '|' + [string][int]$hang + '|0')
@@ -1748,7 +1757,8 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                     $ni = New-W $doc 'numId'; Set-WAttr $ni 'val' ([string]$uNum); [void]$pn.AppendChild($ni)
                     [void]$pPr.AppendChild($pn); Sort-Kids $pPr $PPR_ORDER
                     # a direct indent that equals the level's indent is not needed; a different one stays (the page looks the same)
-                    if ($di -and $di.ParentNode -and (& $indOfNode $di) -eq $levelInd[$mem.lv]) { [void]$pPr.RemoveChild($di) }
+                    if ($di -and $di.ParentNode) { [void]$pPr.RemoveChild($di) }
+                    if ($mem.eff -ne $levelInd[$mem.lv] -and $mem.effNode) { [void]$pPr.AppendChild($doc.ImportNode($mem.effNode, $true)); Sort-Kids $pPr $PPR_ORDER }
                     $fixedOut++
                 }
             }
