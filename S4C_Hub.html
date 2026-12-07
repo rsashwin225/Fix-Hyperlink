@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>S4C Tools</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="s4c-hub-version" content="4.0">
+<meta name="s4c-hub-version" content="4.1">
 <style>
 :root{--sans:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
 --bg:#f4f6fb;--bg2:#ffffff;--card:#ffffff;--card2:#eef1f8;--line:#dfe4ee;--fg:#152033;--fg2:#44506a;--fg3:#77839b;
@@ -260,6 +260,15 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 .pv-it:hover,.pv-it.on{border-color:#f08c00}
 .pv-it b.n{flex:none;width:22px;height:22px;border-radius:50%;background:#f08c00;color:#fff;font:700 12px/22px system-ui;text-align:center}
 .pv-it small{display:block;color:var(--fg3);margin-top:3px}
+.pv-w{margin-bottom:8px}.pv-w .pv-it{margin-bottom:0}.pv-w.done .pv-it{border-color:#6cc79a;background:rgba(26,127,75,.06)}.pv-w.done .pv-it b.n{background:#1a7f4b}
+.pv-fx{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 10px 2px 42px;font-size:12px;color:var(--fg2)}
+.pv-fx select{border:1px solid var(--line);border-radius:8px;padding:5px 7px;font:inherit;font-size:12px;background:var(--card,#fff);color:inherit}
+.pv-fx button{border:0;border-radius:9px;padding:6px 12px;font:600 12px system-ui;background:#1a7f4b;color:#fff;cursor:pointer}.pv-fx button:disabled{opacity:.5;cursor:default}
+.pv-fx.ok{color:#1a7f4b;font-weight:600}.pv-fx .hint{flex-basis:100%;color:var(--fg3);font-size:11px}
+.pv-fixbar{display:flex;gap:8px;align-items:center;padding:9px 10px;margin-bottom:10px;border-radius:12px;background:rgba(51,85,221,.07);font-size:13px}.pv-fixbar b{flex:1}
+.pv-fixbar button{border:0;border-radius:9px;padding:7px 12px;font:600 12px system-ui;background:#1a7f4b;color:#fff;cursor:pointer}.pv-fixbar button:disabled{opacity:.5;cursor:default}
+.pv-saved{margin-top:10px;padding:10px 12px;border-radius:12px;background:rgba(26,127,75,.10);border:1px solid rgba(26,127,75,.35);font-size:12px;line-height:1.45}
+.hl.fx{border-color:#1a7f4b;background:rgba(26,127,75,.12)}.hl.fx b{background:#1a7f4b}
 .pv-pages{display:flex;flex-wrap:wrap;gap:5px;margin:4px 0 14px}.pv-pages button{width:28px;height:34px;border-radius:6px;border:1px solid var(--ok);background:var(--okbg);color:var(--ok);font:700 11.5px system-ui;cursor:pointer}
 .pv-pages button.d{border-color:var(--wa);background:var(--wabg);color:var(--wa)}.pv-pages button.cur{outline:3px solid var(--acc,#3b5bdb);outline-offset:1px}
 .pv-note{font-size:12px;color:var(--fg3);line-height:1.45}
@@ -332,7 +341,7 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 /* ========== S4C Hub v2.0 — wired to real backend ========== */
 var TOKEN='__S4C_TOKEN__';
 var $=function(i){return document.getElementById(i)};
-var PAGE_VER='4.0';
+var PAGE_VER='4.1';
 
 /* ---- tool metadata ---- */
 var TOOLS=[
@@ -694,14 +703,27 @@ function openLook(){repOpen('integrity','Look check')}
 
 /* ---- page view: the original and the remediated page side by side, differences marked ---- */
 var PV={page:0,mode:'side',zoom:0,flipR:false,sel:-1,marks:true};
+var PVF={key:'',done:{},pick:{},file:'',busy:false};
+/* Fix: set the list level of paragraphs the page check found out of place; the hub saves a NEW file (Remediated 2) and never changes the first one */
+function pvCurFile(){return PVF.file||(JP&&JP.look&&JP.look.file)||''}
+function pvFixKey(s){return 'p'+PV.page+'m'+s.rmain}
+function pvPick(k,v){var P=pvData()[PV.page]||{issues:[]},s=P.issues[k];if(s)PVF.pick[pvFixKey(s)]=+v}
+function pvFix(k){pvRunFix([k])}
+function pvFixAll(){var P=pvData()[PV.page]||{issues:[]},ks=[];P.issues.forEach(function(s,i){if(s.list&&!s.done)ks.push(i)});if(ks.length)pvRunFix(ks)}
+function pvRunFix(ks){if(PVF.busy)return;var P=pvData()[PV.page]||{issues:[]},f=pvCurFile();if(!f){toast('The remediated file is not known for this run.');return}
+ var its=ks.map(function(k){var s=P.issues[k];return{rmain:s.rmain,level:PVF.pick[pvFixKey(s)]||s.olvl,key:pvFixKey(s)}});
+ PVF.busy=true;pvDraw();
+ api('/api/listfix',{body:{file:f,items:its.map(function(x){return{rmain:x.rmain,level:x.level}})},quiet:true}).then(function(d){PVF.busy=false;
+  if(d&&d.ok){its.forEach(function(x){PVF.done[x.key]=x.level});PVF.file=d.file;PVF.lastName=String(d.file).split(/[\\/]/).pop();PVF.count=(PVF.count||0)+d.changed;toast('Saved a new file: '+PVF.lastName)}
+  else toast((d&&d.error)||'The list levels could not be changed.');pvDraw()}).catch(function(){PVF.busy=false;toast('The list levels could not be changed.');pvDraw()})}
 function pvUrl(k,f){return '/api/pageimg?k='+encodeURIComponent(k)+'&f='+encodeURIComponent(f)+'&t='+encodeURIComponent(TOKEN)}
 /* the pages the Word Tool's page check saved as pictures (original and remediated), with the boxes of the differences */
 function pvData(){var V=JP&&JP.look&&JP.look.pages&&JP.look.pages.view,o={};if(!V||!V.pages||V.cleared)return o;
- V.pages.forEach(function(p){o[p.n]={o:p.o?pvUrl(V.key,p.o):'',r:p.r?pvUrl(V.key,p.r):'',w:p.w||612,h:p.h||792,issues:(p.issues||[]).map(function(s){return{box:s.box,rbox:s.rbox&&s.rbox.length===4?s.rbox:null,what:s.what||'',text:s.text||''}})}});return o}
+ V.pages.forEach(function(p){o[p.n]={o:p.o?pvUrl(V.key,p.o):'',r:p.r?pvUrl(V.key,p.r):'',w:p.w||612,h:p.h||792,issues:(p.issues||[]).map(function(s){return{box:s.box,rbox:s.rbox&&s.rbox.length===4?s.rbox:null,what:s.what||'',text:s.text||'',list:!!s.list,rmain:s.rmain,lvl:s.lvl||1,olvl:s.olvl||1,olabel:s.olabel||'',rlabel:s.rlabel||'',done:!!PVF.done['p'+p.n+'m'+s.rmain]}})}});return o}
 function pvHas(n){return !!pvData()[n]}
 function pvTry(n){if(pvHas(n))pvOpen(n);else toast('Page '+n+' matches the original (no picture is saved for pages that match)')}
 function pvDiffPages(){var L=JP&&JP.look&&JP.look.pages;return (L&&L.diff)||[]}
-function pvOpen(n){PV.page=n;PV.sel=-1;PV.flipR=false;PV.opener=document.activeElement;$('pvBack').classList.add('open');pvDraw();$('pvX').focus()}
+function pvOpen(n){var V0=JP&&JP.look&&JP.look.pages&&JP.look.pages.view;if(PVF.key!==(V0&&V0.key||'')){PVF={key:V0&&V0.key||'',done:{},pick:{},file:'',busy:false}}PV.page=n;PV.sel=-1;PV.flipR=false;PV.opener=document.activeElement;$('pvBack').classList.add('open');pvDraw();$('pvX').focus()}
 function pvClose(){$('pvBack').classList.remove('open');if(PV.opener&&PV.opener.focus)PV.opener.focus()}
 function pvStep(d){var D=pvDiffPages(),i=D.indexOf(PV.page);if(i<0){i=d>0?-1:D.length}var j=i+d;if(j>=0&&j<D.length){PV.page=D[j];PV.sel=-1;pvDraw()}}
 function pvMode(m){PV.mode=m;PV.flipR=false;pvDraw()}
@@ -716,7 +738,7 @@ function pvCloseUp(i){var P=pvData()[PV.page]||{},iss=P.issues||[],el=$('pvCu');
   return '<div class="cu" role="img" aria-label="'+(side==='o'?'Original':'Remediated')+' close-up" style="height:'+Math.round((y1-y0)*sc)+'px;background-image:url('+(side==='o'?P.o:P.r)+');background-size:'+Math.round(P.w*sc)+'px auto;background-position:'+Math.round(-x0*sc)+'px '+Math.round(-y0*sc)+'px"></div>'};
  el.innerHTML='<small>'+(i+1)+'. Original (start of the line, enlarged)</small>'+f('o')+'<small>Remediated</small>'+f('r')+'<p>'+esc(iss[i].what)+'</p>'}
 function pvPage(side,P){var iss=P.issues||[];
- var boxes=iss.map(function(s,i){var b=side==='o'?s.box:s.rbox;if(!b)return '';return '<div class="hl'+(b[0]<30?' right':'')+'" data-i="'+i+'" onclick="pvSel('+i+')" onmouseenter="pvHover('+i+')" onmouseleave="pvHover(-1)" title="'+esc((i+1)+'. '+s.what)+'" style="left:'+(b[0]/P.w*100)+'%;top:'+(b[1]/P.h*100)+'%;width:'+((b[2]-b[0])/P.w*100)+'%;height:'+((b[3]-b[1])/P.h*100)+'%"><b>'+(i+1)+'</b></div>'}).join('');
+ var boxes=iss.map(function(s,i){var b=side==='o'?s.box:s.rbox;if(!b)return '';return '<div class="hl'+(b[0]<30?' right':'')+(s.done?' fx':'')+'" data-i="'+i+'" onclick="pvSel('+i+')" onmouseenter="pvHover('+i+')" onmouseleave="pvHover(-1)" title="'+esc((i+1)+'. '+s.what)+'" style="left:'+(b[0]/P.w*100)+'%;top:'+(b[1]/P.h*100)+'%;width:'+((b[2]-b[0])/P.w*100)+'%;height:'+((b[3]-b[1])/P.h*100)+'%"><b>'+(i+1)+'</b></div>'}).join('');
  var w=PV.zoom===0?'100%':(100*(1+PV.zoom*0.5))+'%';
  if(!(side==='o'?P.o:P.r))return '<div class="pv-page" style="width:'+w+';padding:40px 16px;text-align:center;color:#555">The remediated file has no page '+PV.page+'.</div>';
  return '<div class="pv-page" style="width:'+w+'"><img alt="'+(side==='o'?'Original':'Remediated')+' page '+PV.page+'" src="'+(side==='o'?P.o:P.r)+'">'+boxes+'</div>'}
@@ -729,7 +751,14 @@ function pvDraw(){var P=pvData()[PV.page]||{issues:[]},D=pvDiffPages(),tot=(JP&&
  if(!P.o){pn.innerHTML='<p style="padding:20px;color:var(--fg2)">The picture of this page is not available.</p>'}
  else if(PV.mode==='side')pn.innerHTML='<div class="pv-col"><h4>Original <i>as the file was given</i></h4>'+pvPage('o',P)+'</div><div class="pv-col"><h4>Remediated <i>after the Word Tool</i></h4>'+pvPage('r',P)+'</div>';
  else pn.innerHTML='<div class="pv-col"><h4>'+(PV.flipR?'Remediated':'Original')+' <span class="flipTag">'+(PV.flipR?'after the Word Tool':'as the file was given')+'</span> <i>press the space bar to switch</i></h4>'+pvPage(PV.flipR?'r':'o',P)+'</div>';
- $('pvList').innerHTML=iss.map(function(s,k){return '<button class="pv-it" data-i="'+k+'" onclick="pvSel('+k+')" onmouseenter="pvHover('+k+')" onmouseleave="pvHover(-1)" onfocus="pvHover('+k+')" onblur="pvHover(-1)"><b class="n">'+(k+1)+'</b><span>'+esc(s.what)+'<small>'+esc(s.text)+'</small></span></button>'}).join('')||'<p class="pv-note">No differences on this page.</p>';
+ var nFix=iss.filter(function(s){return s.list&&!s.done}).length,nList=iss.filter(function(s){return s.list}).length;
+ var bar=nList?'<div class="pv-fixbar"><b>'+(nFix?nFix+' list issue'+(nFix>1?'s':'')+' to fix':'All list issues fixed on this page')+'</b><button onclick="pvFixAll()"'+(nFix&&!PVF.busy?'':' disabled')+'>Fix all on page</button></div>':'';
+ $('pvList').innerHTML=bar+(iss.map(function(s,k){var btn='<button class="pv-it" data-i="'+k+'" onclick="pvSel('+k+')" onmouseenter="pvHover('+k+')" onmouseleave="pvHover(-1)" onfocus="pvHover('+k+')" onblur="pvHover(-1)"><b class="n">'+(k+1)+'</b><span>'+esc(s.what)+'<small>'+esc(s.text)+'</small></span></button>',fx='';
+  if(s.list){if(s.done)fx='<div class="pv-fx ok">Fixed: level '+(PVF.done[pvFixKey(s)])+' saved in a new file</div>';
+   else{var cur=PVF.pick[pvFixKey(s)]||s.olvl,op='';for(var v=1;v<=9;v++)op+='<option value="'+v+'"'+(v===cur?' selected':'')+'>'+v+(v===s.olvl?' (as in the original)':'')+'</option>';
+    fx='<div class="pv-fx"><span>Level</span><select aria-label="List level for item '+(k+1)+'" onchange="pvPick('+k+',this.value)">'+op+'</select><button onclick="pvFix('+k+')"'+(PVF.busy?' disabled':'')+'>Fix</button><span class="hint">Now level '+s.lvl+(s.rlabel?', number "'+esc(s.rlabel)+'"':'')+(s.olabel?'; the original shows "'+esc(s.olabel)+'"':'')+'</span></div>'}}
+  return '<div class="pv-w'+(s.done?' done':'')+'" data-i="'+k+'">'+btn+fx+'</div>'}).join('')||'<p class="pv-note">No differences on this page.</p>');
+ $('pvSaved').innerHTML=PVF.lastName?'<div class="pv-saved"><b>Saved as a new file:</b> '+esc(PVF.lastName)+'<br>'+PVF.count+' list item'+(PVF.count>1?'s':'')+' changed. The first Remediated file is untouched. The page pictures are not redrawn: open the new file in Word to see the result.</div>':'';
  var h='';for(var p=1;p<=tot;p++)h+='<button class="'+(D.indexOf(p)>=0?'d ':'')+(p===PV.page?'cur':'')+'" onclick="pvTry('+p+')" title="Page '+p+(D.indexOf(p)>=0?': different':': same as the original')+'">'+p+'</button>';$('pvPg').innerHTML=h;PV.sel=-1;pvCloseUp(0);
  // the two panes scroll together
  var cols=pn.querySelectorAll('.pv-col');}
@@ -822,7 +851,7 @@ function loadWorkLog(){api('/api/state'+(DAY&&DAY!==TODAY?'?day='+encodeURICompo
   <span class="seg" role="group" aria-label="Zoom"><button onclick="pvZoom(-1)" aria-label="Zoom out">&minus;</button><button id="pvZ" onclick="pvZoom(0)">Fit</button><button onclick="pvZoom(1)" aria-label="Zoom in">+</button></span>
   <button class="btn sm" id="pvX" onclick="pvClose()">Close</button></div>
  <div class="pv-main"><div class="pv-panes" id="pvPanes"></div>
-  <aside class="pv-side"><h5>Differences on this page</h5><div id="pvList"></div>
+  <aside class="pv-side"><h5>Differences on this page</h5><div id="pvList"></div><div id="pvSaved"></div>
    <h5 style="margin-top:14px">Close-up</h5><div class="pv-cu" id="pvCu"></div>
    <h5 style="margin-top:16px">Pages</h5><div class="pv-pages" id="pvPg"></div>
    <p class="pv-note">Pictures of the pages are made by Word during the page check and are deleted when you leave these results. Orange boxes mark what differs; the number sits in the page margin beside each box. Marks on / off hides the boxes to see the page clean. Point at a difference to light it up on both pages (the others fade); click it to jump there. The close-up shows the same spot of both pages, enlarged. In Flip, press the space bar to switch between the original and the remediated page in the same place; anything that moves is a difference.</p></aside></div>

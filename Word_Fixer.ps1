@@ -21,7 +21,7 @@
 # sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow, list numbers and their look) and puts
 # back anything that changed, again and again until nothing is left (up to 5 rounds). Only the heading styles and the list levels
 # differ from the original. Then a page check in Word compares where every paragraph sits on every page. Paragraphs are never joined.
-$WF_VERSION = '4.5'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '4.6'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -2403,11 +2403,16 @@ function Invoke-PageCheck([string]$orig, [string]$fixed, $map) {
             if ($a[0] -ne $b[0]) { $why += ('starts on page ' + $b[0] + ' instead of page ' + $a[0]) }
             elseif ([math]::Abs($a[1] - $b[1]) -gt 1) { $why += ('starts ' + [math]::Round([math]::Abs($a[1] - $b[1]), 1) + ' pt ' + $(if ($b[1] -gt $a[1]) { 'lower' } else { 'higher' })) }
             # a number made continuous on purpose (XV. became VIII.) is narrower or wider: the text beside it may move sideways, that is expected
-            if (-not $m.Allowed -and [math]::Abs($a[2] - $b[2]) -gt 1) { $why += ('text starts ' + [math]::Round([math]::Abs($a[2] - $b[2]), 1) + ' pt more to the ' + $(if ($b[2] -gt $a[2]) { 'right' } else { 'left' })) }
+            $listWrong = $false
+            if (-not $m.Allowed -and ($m.OList -or $m.RList)) {
+                $lblDiff = ($m.OLabel -and $m.RLabel -and $m.OLabel -ne $m.RLabel)
+                if ($lblDiff -or [math]::Abs($a[2] - $b[2]) -gt 1) { $listWrong = $true; $why += ('list levels are not proper' + $(if ($lblDiff) { ' (the list number shows "' + $m.RLabel + '" here, "' + $m.OLabel + '" in the original)' } else { '' })) }
+            }
+            elseif (-not $m.Allowed -and [math]::Abs($a[2] - $b[2]) -gt 1) { $why += ('text starts ' + [math]::Round([math]::Abs($a[2] - $b[2]), 1) + ' pt more to the ' + $(if ($b[2] -gt $a[2]) { 'right' } else { 'left' })) }
             if (-not $why.Count -and -not $m.Allowed -and ($ae[0] -ne $be[0] -or [math]::Abs($ae[1] - $be[1]) -gt 1)) { $why += 'its last line sits in a different place (the lines break differently)' }
             if ($why.Count) {
                 $ob = & $boxOf $info[0].Doc $po $a $ae; $rb = & $boxOf $info[1].Doc $pr $b $be
-                $res.bad += , [pscustomobject]@{ OMain = [int]$m.OMain; Page = $a[0]; RPage = $b[0]; Why = ($why -join '; '); Text = [string]$m.Text; OBox = $ob; RBox = $rb }
+                $res.bad += , [pscustomobject]@{ OMain = [int]$m.OMain; RMain = [int]$m.RMain; Page = $a[0]; RPage = $b[0]; Why = ($why -join '; '); Text = [string]$m.Text; OBox = $ob; RBox = $rb; List = $listWrong; OLvl = [int]$m.OLvl; RLvl = [int]$m.RLvl; OLabel = [string]$m.OLabel; RLabel = [string]$m.RLabel }
             }
             if (((Get-Date) - $t0).TotalSeconds -gt 300) { throw 'the page check took too long' }
         }
@@ -2434,7 +2439,7 @@ function Invoke-PageCheck([string]$orig, [string]$fixed, $map) {
                 try { $wh = & $shot 0 $n (Join-Path $dir ('o-' + $n + '.png')); $pg.o = 'o-' + $n + '.png'; $pg.w = [math]::Round($wh[0], 1); $pg.h = [math]::Round($wh[1], 1) } catch { }
                 if ($n -le $info[1].Pages) { try { [void](& $shot 1 $n (Join-Path $dir ('r-' + $n + '.png'))); $pg.r = 'r-' + $n + '.png' } catch { } }
                 foreach ($b in @($res.bad | Where-Object { $_.Page -eq $n })) {
-                    $pg.issues += , [ordered]@{ box = @($b.OBox); rbox = $(if ($b.RPage -eq $n) { @($b.RBox) } else { $null }); what = ($b.Why.Substring(0, 1).ToUpper() + $b.Why.Substring(1)); text = $b.Text }
+                    $pg.issues += , [ordered]@{ box = @($b.OBox); rbox = $(if ($b.RPage -eq $n) { @($b.RBox) } else { $null }); what = ($b.Why.Substring(0, 1).ToUpper() + $b.Why.Substring(1)); text = $b.Text; list = [bool]$b.List; rmain = [int]$b.RMain; lvl = [int]$b.RLvl + 1; olvl = [int]$b.OLvl + 1; olabel = $b.OLabel; rlabel = $b.RLabel }
                 }
                 $pages += , $pg
                 if (((Get-Date) - $t0).TotalSeconds -gt 360) { break }
@@ -2502,6 +2507,7 @@ function Invoke-LookCheck([string]$orig, [string]$fixed, [switch]$NoPageCheck) {
     foreach ($l in ($left | Select-Object -First 60)) { Write-Host ('Result: ' + $l.Where + '|Still different from the original|Needs review|' + (($l.What + ' - kept as is; check by hand') -replace '[|\r\n]', ' ')) }
     $look = [ordered]@{
         secs = [math]::Round(((Get-Date) - $t0).TotalSeconds, 0)
+        file = $fixed
         rounds = @($rounds | ForEach-Object { [ordered]@{ found = $_.Found; fixed = $_.Fixed } })
         pages = $(if ($pc -and $pc.ran) { [ordered]@{ ran = $true; total = $pc.pagesR; orig = $pc.pagesO; diff = @($pc.diff); view = $pc.view } } else { [ordered]@{ ran = $false; why = $(if ($pc) { $pc.why } else { 'not run' }) } })
         left = @($left | Select-Object -First 60 | ForEach-Object { [ordered]@{ where = $_.Where; what = $_.What } })
@@ -2546,7 +2552,7 @@ namespace S4CLook
         public string Part; public int OIndex; public int RIndex; public int OMain = -1; public string Where; public string Kind; public string Orig; public string Rem; public string Status; public int Round;
     }
     public class RoundInfo { public int Found; public int Fixed; }
-    public class ParaMap { public int OMain; public int RMain; public int OSkip; public int RSkip; public string Text; public string OKey; public string RKey; public bool Allowed; }
+    public class ParaMap { public int OMain; public int RMain; public int OSkip; public int RSkip; public string Text; public string OKey; public string RKey; public bool Allowed; public bool OList; public bool RList; public int OLvl = -1; public int RLvl = -1; public string OLabel = ""; public string RLabel = ""; }
     public class Result
     {
         public List<RoundInfo> Rounds = new List<RoundInfo>();
@@ -3452,7 +3458,7 @@ namespace S4CLook
                                 }
                                 while (oskip < o.Text.Length && (o.Text[oskip] == ' ' || o.Text[oskip] == '\t')) oskip++;
                                 while (rskip < r.Text.Length && (r.Text[rskip] == ' ' || r.Text[rskip] == '\t')) rskip++;
-                                res.Map.Add(new ParaMap { OMain = o.Main, RMain = r.Main, OSkip = oskip, RSkip = rskip, Text = Short(r.Text.TrimStart(' ', '\t')), OKey = WKey(o.Text), RKey = WKey(r.Text), Allowed = allowed.Contains(Key(r.Text)) && r.NumId != null });
+                                res.Map.Add(new ParaMap { OMain = o.Main, RMain = r.Main, OSkip = oskip, RSkip = rskip, Text = Short(r.Text.TrimStart(' ', '\t')), OKey = WKey(o.Text), RKey = WKey(r.Text), Allowed = allowed.Contains(Key(r.Text)) && r.NumId != null, OList = o.NumId != null, RList = r.NumId != null, OLvl = o.NumId != null ? o.Ilvl : -1, RLvl = r.NumId != null ? r.Ilvl : -1, OLabel = (o.NumId != null ? o.Label : (LeadNumber(o.Text) ?? "")).Trim(), RLabel = (r.NumId != null ? r.Label : (LeadNumber(r.Text) ?? "")).Trim() });
                             }
                         }
                     }
