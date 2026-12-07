@@ -21,7 +21,7 @@
 # sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow, list numbers and their look) and puts
 # back anything that changed, again and again until nothing is left (up to 5 rounds). Only the heading styles and the list levels
 # differ from the original. Then a page check in Word compares where every paragraph sits on every page. Paragraphs are never joined.
-$WF_VERSION = '4.1'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '4.3'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -2378,7 +2378,7 @@ function Save-PdfPagePicture($pdfDoc, [int]$n, [string]$path) {
         return @([double]$pg.Size.Width * 72 / 96, [double]$pg.Size.Height * 72 / 96)
     } finally { $st.Dispose(); $pg.Dispose() }
 }
-function Invoke-PageCheck([string]$orig, [string]$fixed, $map) {
+function Invoke-PageCheckInner([string]$orig, [string]$fixed, $map) {
     $res = [ordered]@{ ran = $false; why = ''; pagesO = 0; pagesR = 0; diff = @(); bad = @(); pageOf = @{}; secs = 0; view = $null }
     if ($env:WF_PAGECHECK -eq '0') { $res.why = 'switched off'; return $res }
     if ($env:OS -ne 'Windows_NT') { $res.why = 'Word is only available on Windows'; return $res }
@@ -2388,6 +2388,8 @@ function Invoke-PageCheck([string]$orig, [string]$fixed, $map) {
         try { $word = New-Object -ComObject Word.Application } catch { $res.why = 'Microsoft Word could not be started on this PC'; return $res }
         $own = (-not $word.Visible) -and ($word.Documents.Count -eq 0)
         try { $word.DisplayAlerts = 0 } catch { }
+        try { $word.AutomationSecurity = 3 } catch { }
+        try { $word.Options.UpdateLinksAtOpen = $false; $word.Options.ConfirmConversions = $false } catch { }
         $info = @()
         foreach ($src in @($orig, $fixed)) {
             # a copy, so a file that is open in Word on this PC can still be read
@@ -2498,6 +2500,48 @@ function Invoke-PageCheck([string]$orig, [string]$fixed, $map) {
         $pdfDocs = $null
         [GC]::Collect(); [GC]::WaitForPendingFinalizers()
         foreach ($f in $tmp) { try { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } catch { } }
+    }
+    $res.secs = [math]::Round(((Get-Date) - $t0).TotalSeconds, 1)
+    return $res
+}
+
+# The page check runs on its own thread (same PowerShell, no second process) with a time limit: a call into Word that never returns (a hidden dialog, a stuck
+# PDF export) can no longer freeze the whole run - after the limit the Word it started is closed and the page check is skipped
+function Invoke-PageCheck([string]$orig, [string]$fixed, $map) {
+    $res = [ordered]@{ ran = $false; why = ''; pagesO = 0; pagesR = 0; diff = @(); bad = @(); pageOf = @{}; secs = 0; view = $null }
+    if ($env:WF_PAGECHECK -eq '0') { $res.why = 'switched off'; return $res }
+    if ($env:OS -ne 'Windows_NT') { $res.why = 'Word is only available on Windows'; return $res }
+    $t0 = Get-Date
+    $limit = 150; if ($env:WF_PAGETIMEOUT -match '^\d+$') { $limit = [int]$env:WF_PAGETIMEOUT }
+    $rs = $null; $ps = $null
+    try {
+        $mp = @(foreach ($m in @($map)) { [pscustomobject]@{ OKey = [string]$m.OKey; RKey = [string]$m.RKey; OSkip = [int]$m.OSkip; RSkip = [int]$m.RSkip; OMain = [int]$m.OMain; Allowed = [bool]$m.Allowed; Text = [string]$m.Text } })
+        $defs = New-Object Text.StringBuilder
+        foreach ($fn in @('Save-PagePicture', 'Initialize-PdfRender', 'Wait-WinOp', 'Wait-WinAct', 'Open-PdfForPictures', 'Save-PdfPagePicture', 'Invoke-PageCheckInner')) { [void]$defs.AppendLine((Get-Command $fn -CommandType Function).ScriptBlock.Ast.Extent.Text) }
+        $before = @(Get-Process -Name WINWORD -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+        $rs = [runspacefactory]::CreateRunspace(); $rs.ApartmentState = 'STA'; $rs.ThreadOptions = 'ReuseThread'; $rs.Open()
+        $ps = [powershell]::Create(); $ps.Runspace = $rs
+        [void]$ps.AddScript($defs.ToString()); [void]$ps.Invoke(); $ps.Commands.Clear()
+        [void]$ps.AddScript('param($o, $f, $m) Invoke-PageCheckInner $o $f @($m)').AddArgument($orig).AddArgument($fixed).AddArgument($mp)
+        $h = $ps.BeginInvoke()
+        while (-not $h.AsyncWaitHandle.WaitOne(1000)) {
+            if (((Get-Date) - $t0).TotalSeconds -ge $limit) {
+                # the Word windows this page check started (not the ones the person had open)
+                foreach ($w in @(Get-Process -Name WINWORD -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.Id })) { try { $w.Kill() } catch { } }
+                try { [void]$ps.BeginStop($null, $null) } catch { }
+                $ps = $null; $rs = $null
+                $res.why = 'Word did not answer within ' + $limit + ' seconds (a message in Word may have been waiting) - the page check was skipped'
+                return $res
+            }
+        }
+        $out = @($ps.EndInvoke($h))
+        $o = $out | Where-Object { $_ -and $_.Contains('ran') } | Select-Object -Last 1
+        if (-not $o) { $res.why = 'the page check could not finish'; if ($ps.Streams.Error.Count) { $res.why += ': ' + [string]$ps.Streams.Error[0] }; return $res }
+        foreach ($k in @('ran', 'why', 'pagesO', 'pagesR', 'diff', 'bad', 'pageOf', 'view')) { $res[$k] = $o[$k] }
+    } catch { $res.ran = $false; $res.why = [string]$_.Exception.Message }
+    finally {
+        if ($ps) { try { $ps.Dispose() } catch { } }
+        if ($rs) { try { $rs.Close() } catch { } }
     }
     $res.secs = [math]::Round(((Get-Date) - $t0).TotalSeconds, 1)
     return $res

@@ -3,7 +3,7 @@
 # Status / Owner / Comment columns. The text and objects of the deck are NEVER changed or added to.
 # Quick entry: instead of an issue sheet, the slide numbers and issue types can be typed in the hub page (env IF_LINES = a json file), and a new report is written.
 # S4C ISSUE FIXER SCRIPT
-$IF_VERSION = '2.5'   # shown at the start of the window; the updater compares this number with GitHub
+$IF_VERSION = '2.6'   # shown at the start of the window; the updater compares this number with GitHub
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -985,7 +985,9 @@ function Invoke-ListLevelFix([string]$src, [int[]]$pages) {
     $keep = @{}; foreach ($k in 'S4C_AUTO', 'WF_FILES', 'WF_PAGECHECK', 'WF_NOLOG', 'WF_FORMAT') { $keep[$k] = [Environment]::GetEnvironmentVariable($k) }
     $env:S4C_AUTO = '1'; $env:WF_FILES = $copy; $env:WF_PAGECHECK = '0'; $env:WF_NOLOG = '1'; $env:WF_FORMAT = 'AUTO'
     $log = @()
-    try { $exe = (Get-Process -Id $PID).Path; $log = @(& $exe -NoProfile -ExecutionPolicy Bypass -File $wf 2>&1 | ForEach-Object { [string]$_ }) }
+    # run in this same PowerShell (no second PowerShell is started: security software blocks that on some PCs)
+    try { $log = @(& $wf *>&1 | ForEach-Object { [string]$_ }) }
+    catch { $log += ('FAILED: ' + $_.Exception.Message) }
     finally { foreach ($k in $keep.Keys) { [Environment]::SetEnvironmentVariable($k, $keep[$k]) } }
     $fixed = Join-Path $tmp ([IO.Path]::GetFileNameWithoutExtension($src) + ' Remediated.docx')
     if (-not (Test-Path -LiteralPath $fixed)) {
