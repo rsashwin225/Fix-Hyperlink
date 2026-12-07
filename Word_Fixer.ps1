@@ -21,7 +21,7 @@
 # sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow, list numbers and their look) and puts
 # back anything that changed, again and again until nothing is left (up to 5 rounds). Only the heading styles and the list levels
 # differ from the original. Then a page check in Word compares where every paragraph sits on every page. Paragraphs are never joined.
-$WF_VERSION = '3.9'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '4.0'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -1257,8 +1257,46 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
             # work out the level of every marker line: a marker that carries on a level (next number / letter) stays on it;
             # a new kind of marker starting at 1/A/i goes one level deeper; a kind seen before starts again at its level
             $stack = New-Object System.Collections.Generic.List[object]; $levelKind = @{}; $ok = $true
+            # "i." / "v." / "x." ... can be a letter (after h. / u. / w.) or a Roman number (the first item one level deeper).
+            # The styles of the lines that can only be Roman (ii., iii.) or only letters (a., b.) and the next line decide.
+            $romanSty = @{}; $letterSty = @{}
+            foreach ($it in $g.items) {
+                $ks = @($it.cands | ForEach-Object { $_.kind })
+                $sty0 = [string](& $pStyleOf $it.p)
+                if ($ks.Count -eq 1 -and $ks[0] -match 'Roman$') { $romanSty[$ks[0] + '|' + $sty0] = 1 + [int]$romanSty[$ks[0] + '|' + $sty0] }
+                if ($ks.Count -eq 1 -and $ks[0] -match 'Letter$') { $letterSty[$ks[0] + '|' + $sty0] = 1 + [int]$letterSty[$ks[0] + '|' + $sty0] }
+            }
+            for ($ii = 0; $ii -lt $g.items.Count; $ii++) {
+                $it = $g.items[$ii]
+                $romC = @($it.cands | Where-Object { $_.kind -match 'Roman$' }) | Select-Object -First 1
+                $letC = @($it.cands | Where-Object { $_.kind -match 'Letter$' }) | Select-Object -First 1
+                if (-not $romC -or -not $letC) { continue }
+                $nx = if ($ii + 1 -lt $g.items.Count) { $g.items[$ii + 1] } else { $null }
+                $nxRoman = $nx -and @($nx.cands | Where-Object { $_.kind -eq $romC.kind -and $_.value -eq $romC.value + 1 }).Count -gt 0
+                $nxLetter = $nx -and @($nx.cands | Where-Object { $_.kind -eq $letC.kind -and $_.value -eq $letC.value + 1 }).Count -gt 0
+                $sty0 = [string](& $pStyleOf $it.p)
+                # the style is mostly used for Roman lines, or mostly for letter lines (at least twice as often)
+                $nR = [int]$romanSty[$romC.kind + '|' + $sty0]; $nL = [int]$letterSty[$letC.kind + '|' + $sty0]
+                $styRoman = $nR -ge 2 -and $nR -ge 2 * $nL
+                $styLetter = $nL -ge 2 -and $nL -ge 2 * $nR
+                # a hint only: it is used below when both readings carry on the list
+                $it.hint = $null
+                if ($nxRoman -and -not $nxLetter) { $it.hint = 'roman' } elseif ($styRoman) { $it.hint = 'roman' } elseif ($nxLetter -and -not $nxRoman) { $it.hint = 'letter' } elseif ($styLetter) { $it.hint = 'letter' }
+            }
             foreach ($it in $g.items) {
                 $pick = $null; $lv = -1; $restart = $false; $jump = $false
+                $romC = @($it.cands | Where-Object { $_.kind -match 'Roman$' }) | Select-Object -First 1
+                $letC = @($it.cands | Where-Object { $_.kind -match 'Letter$' }) | Select-Object -First 1
+                if ($romC -and $letC) {
+                    # the letter reading counts only if it carries on the letters above (h. -> i.); the Roman reading if it carries on
+                    # the Roman numbers above (ii. -> iii.) or starts a new level (i.)
+                    $letCont = @($stack | Where-Object { $_.kind -eq $letC.kind -and $_.last + 1 -eq $letC.value }).Count -gt 0
+                    $romCont = ($romC.value -eq 1) -or (@($stack | Where-Object { $_.kind -eq $romC.kind -and $_.last + 1 -eq $romC.value }).Count -gt 0)
+                    if ($letCont -and -not $romCont) { $it.cands = @($letC) }
+                    elseif ($romCont -and -not $letCont) { $it.cands = @($romC) }
+                    elseif ($it.hint -eq 'roman') { $it.cands = @($romC) }
+                    elseif ($it.hint -eq 'letter') { $it.cands = @($letC) }
+                }
                 for ($j = $stack.Count - 1; $j -ge 0 -and -not $pick; $j--) { foreach ($c in $it.cands) { if ($c.kind -eq $stack[$j].kind -and $c.value -eq $stack[$j].last + 1) { $pick = $c; $lv = $j; break } } }
                 if (-not $pick) {
                     foreach ($c in $it.cands) { if ($c.value -eq 1) { $pick = $c; break } }
@@ -2300,6 +2338,45 @@ function Save-PagePicture($doc, [int]$page, [string]$path, [double]$scale) {
     } finally { $g.Dispose(); $bmp.Dispose(); $mf.Dispose(); $ms.Dispose() }
     return @($pw, $ph)
 }
+# Sharp page pictures: Word saves the file as PDF and Windows' own PDF reader (Windows.Data.Pdf) draws the pages.
+# Where that is not available, the page is drawn from Word's page picture (Save-PagePicture above).
+function Initialize-PdfRender {
+    if ($script:PdfRenderOk -ne $null) { return $script:PdfRenderOk }
+    $script:PdfRenderOk = $false
+    try {
+        Add-Type -AssemblyName System.Runtime.WindowsRuntime -ErrorAction Stop
+        $null = [Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
+        $null = [Windows.Data.Pdf.PdfDocument, Windows.Data.Pdf, ContentType = WindowsRuntime]
+        $null = [Windows.Data.Pdf.PdfPageRenderOptions, Windows.Data.Pdf, ContentType = WindowsRuntime]
+        $null = [Windows.Storage.Streams.InMemoryRandomAccessStream, Windows.Storage.Streams, ContentType = WindowsRuntime]
+        $ms = [System.WindowsRuntimeSystemExtensions].GetMethods()
+        $script:AsTaskOp = $ms | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' } | Select-Object -First 1
+        $script:AsTaskAct = $ms | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncAction' } | Select-Object -First 1
+        $script:PdfRenderOk = [bool]($script:AsTaskOp -and $script:AsTaskAct)
+    } catch { $script:PdfRenderOk = $false }
+    return $script:PdfRenderOk
+}
+function Wait-WinOp($op, [Type]$type) { $task = $script:AsTaskOp.MakeGenericMethod($type).Invoke($null, @($op)); if (-not $task.Wait(60000)) { throw 'timed out' }; return $task.Result }
+function Wait-WinAct($act) { $task = $script:AsTaskAct.Invoke($null, @($act)); if (-not $task.Wait(60000)) { throw 'timed out' } }
+function Open-PdfForPictures([string]$pdf) {
+    $sf = Wait-WinOp ([Windows.Storage.StorageFile]::GetFileFromPathAsync($pdf)) ([Windows.Storage.StorageFile])
+    return (Wait-WinOp ([Windows.Data.Pdf.PdfDocument]::LoadFromFileAsync($sf)) ([Windows.Data.Pdf.PdfDocument]))
+}
+# draws page n (1 = first) of an open PDF into a PNG file, about 190 pixels per inch; returns the page size in points
+function Save-PdfPagePicture($pdfDoc, [int]$n, [string]$path) {
+    $pg = $pdfDoc.GetPage([uint32]($n - 1))
+    $st = New-Object Windows.Storage.Streams.InMemoryRandomAccessStream
+    try {
+        $opt = New-Object Windows.Data.Pdf.PdfPageRenderOptions
+        $opt.DestinationWidth = [uint32][math]::Round($pg.Size.Width * 2)
+        Wait-WinAct ($pg.RenderToStreamAsync($st, $opt))
+        $in = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($st.GetInputStreamAt(0))
+        $fs = [IO.File]::Create($path)
+        try { $in.CopyTo($fs) } finally { $fs.Close(); $in.Dispose() }
+        if ((Get-Item -LiteralPath $path).Length -lt 100) { throw 'empty picture' }
+        return @([double]$pg.Size.Width * 72 / 96, [double]$pg.Size.Height * 72 / 96)
+    } finally { $st.Dispose(); $pg.Dispose() }
+}
 function Invoke-PageCheck([string]$orig, [string]$fixed, $map) {
     $res = [ordered]@{ ran = $false; why = ''; pagesO = 0; pagesR = 0; diff = @(); bad = @(); pageOf = @{}; secs = 0; view = $null }
     if ($env:WF_PAGECHECK -eq '0') { $res.why = 'switched off'; return $res }
@@ -2385,10 +2462,26 @@ function Invoke-PageCheck([string]$orig, [string]$fixed, $map) {
             $key = [guid]::NewGuid().ToString('N')
             $dir = Join-Path $pvRoot $key; [void](New-Item -ItemType Directory -Path $dir -Force)
             $pages = @()
+            # both files as PDF (made by Word, so the pages are exactly as Word lays them out), for sharp pictures
+            $pdfDocs = @($null, $null)
+            if ($res.diff.Count -and (Initialize-PdfRender)) {
+                for ($s = 0; $s -lt 2; $s++) {
+                    try {
+                        $pdf = Join-Path ([IO.Path]::GetTempPath()) ('S4C_page_' + [guid]::NewGuid().ToString('N') + '.pdf'); $tmp += $pdf
+                        $info[$s].Doc.ExportAsFixedFormat($pdf, 17)
+                        $pdfDocs[$s] = Open-PdfForPictures $pdf
+                    } catch { $pdfDocs[$s] = $null }
+                }
+            }
+            $shot = {
+                param([int]$s, [int]$n, [string]$file)
+                if ($pdfDocs[$s]) { try { return (Save-PdfPagePicture $pdfDocs[$s] $n $file) } catch { } }
+                return (Save-PagePicture $info[$s].Doc $n $file 3)
+            }
             foreach ($n in @($res.diff | Select-Object -First 25)) {
                 $pg = [ordered]@{ n = [int]$n; w = 612; h = 792; o = ''; r = ''; issues = @() }
-                try { $wh = Save-PagePicture $info[0].Doc $n (Join-Path $dir ('o-' + $n + '.png')) 2; $pg.o = 'o-' + $n + '.png'; $pg.w = $wh[0]; $pg.h = $wh[1] } catch { }
-                if ($n -le $info[1].Pages) { try { [void](Save-PagePicture $info[1].Doc $n (Join-Path $dir ('r-' + $n + '.png')) 2); $pg.r = 'r-' + $n + '.png' } catch { } }
+                try { $wh = & $shot 0 $n (Join-Path $dir ('o-' + $n + '.png')); $pg.o = 'o-' + $n + '.png'; $pg.w = [math]::Round($wh[0], 1); $pg.h = [math]::Round($wh[1], 1) } catch { }
+                if ($n -le $info[1].Pages) { try { [void](& $shot 1 $n (Join-Path $dir ('r-' + $n + '.png'))); $pg.r = 'r-' + $n + '.png' } catch { } }
                 foreach ($b in @($res.bad | Where-Object { $_.Page -eq $n })) {
                     $pg.issues += , [ordered]@{ box = @($b.OBox); rbox = $(if ($b.RPage -eq $n) { @($b.RBox) } else { $null }); what = ($b.Why.Substring(0, 1).ToUpper() + $b.Why.Substring(1)); text = $b.Text }
                 }
@@ -2401,8 +2494,9 @@ function Invoke-PageCheck([string]$orig, [string]$fixed, $map) {
     finally {
         foreach ($d in $docs) { try { $d.Close(0) } catch { } ; try { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($d) } catch { } }
         if ($word) { if ($own) { try { $word.Quit(0) } catch { } }; try { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($word) } catch { } }
-        foreach ($f in $tmp) { try { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } catch { } }
+        $pdfDocs = $null
         [GC]::Collect(); [GC]::WaitForPendingFinalizers()
+        foreach ($f in $tmp) { try { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } catch { } }
     }
     $res.secs = [math]::Round(((Get-Date) - $t0).TotalSeconds, 1)
     return $res
