@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>S4C Tools</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="s4c-hub-version" content="4.1">
+<meta name="s4c-hub-version" content="4.2">
 <style>
 :root{--sans:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
 --bg:#f4f6fb;--bg2:#ffffff;--card:#ffffff;--card2:#eef1f8;--line:#dfe4ee;--fg:#152033;--fg2:#44506a;--fg3:#77839b;
@@ -341,7 +341,7 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 /* ========== S4C Hub v2.0 — wired to real backend ========== */
 var TOKEN='__S4C_TOKEN__';
 var $=function(i){return document.getElementById(i)};
-var PAGE_VER='4.1';
+var PAGE_VER='4.2';
 
 /* ---- tool metadata ---- */
 var TOOLS=[
@@ -489,13 +489,14 @@ function updBtn(keep){var t=TOOLS[cur],ready=fileOk&&(!t.extra||xOk);
 var WFMT={
  LOUT:{n:'LOUT - Lecture Outline',rules:['Section titles (shaded lines such as Unit Summary, Knowledge Objectives) become Heading 1.','Sub-headings keep their order as Heading 2, Heading 3.',"The book's own outline styles (LO_1_A, LO_2_1) are kept; a wrong list level is corrected.",'Chapter title line becomes Title.']},
  LPxx:{n:'LPxx - Lesson Plan',rules:['Chapter title and lecture title lines become Title.',"The book's H1 style becomes Heading 1; section lines such as Chapter Overview and Teaching Tips are set from the team section list.",'Bold lines inside a section stay plain text.','Typed bullets and numbers are turned into real lists.']},
+ LPLN:{n:'LPLN - Lesson Plan (Lecture Notes)',rules:['The standard fix is used: headings are found from the document, typed outlines (I. / A. / 1. / a. / i.) become one real multilevel list, typed bullets and numbers become real lists.','The text and the look of every page stay the same.']},
  EXLP:{n:'EXLP - EMS Lesson Plan',rules:['No special rules for this format yet - the standard fix is used.'],ask:true},
  SESx:{n:'SESx - Skill Sheet',rules:['The skill title line (SKILL_TTL) becomes Heading 1.','Everything else keeps its style.']},
  DCxx:{n:'DCxx - Discussion Chapter',rules:['No special rules for this format yet - the standard fix is used.'],ask:true},
  STD:{n:'Standard (no format)',rules:['The tool decides from the document: finds headings, fixes list levels, joins split paragraphs.']}
 };
-var WORDER=['LOUT','LPxx','EXLP','SESx','DCxx','STD'],WSEL='AUTO';
-function wfDetect(name){var m=/_(LOUT|LPxx|EXLP|SESx|DCxx)(?=[_.\s])/i.exec(name);if(m){return WORDER.filter(function(x){return x.toLowerCase()===m[1].toLowerCase()})[0]}return 'STD'}
+var WORDER=['LOUT','LPxx','LPLN','EXLP','SESx','DCxx','STD'],WSEL='AUTO';
+function wfDetect(name){var m=/_(LOUT|LPxx|LPLN|EXLP|SESx|DCxx)(?=[_.\s])/i.exec(name);if(m){return WORDER.filter(function(x){return x.toLowerCase()===m[1].toLowerCase()})[0]}return 'STD'}
 function wfFmt(name){return WSEL==='AUTO'?wfDetect(name):WSEL}
 function wfDraw(){var b=$('fmtBox'),t=(typeof cur==='number'&&cur!==null)?TOOLS[cur]:null;
  if(!t||t.file!=='Word_Fixer.ps1'||!fileOk||!chosenFiles||!chosenFiles.length){if(b)b.remove();return}

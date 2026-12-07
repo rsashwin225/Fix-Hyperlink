@@ -21,7 +21,7 @@
 # sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow, list numbers and their look) and puts
 # back anything that changed, again and again until nothing is left (up to 5 rounds). Only the heading styles and the list levels
 # differ from the original. Then a page check in Word compares where every paragraph sits on every page. Paragraphs are never joined.
-$WF_VERSION = '4.9'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '5.0'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -380,11 +380,11 @@ function Step-ListLabels($state, $paras, [int]$upTo, $nsm, $sty, $snsm, $num, $n
 
 # ----------------------------------------------------------------- book format (chosen on the page, or found from the file name)
 # WF_FORMAT: AUTO (default) = from the file name, or LOUT / LPxx / EXLP / SESx / DCxx / STD. The text of the document is never changed.
-$WF_FORMAT_NAMES = @{ 'LOUT' = 'LOUT - Lecture Outline'; 'LPxx' = 'LPxx - Lesson Plan'; 'EXLP' = 'EXLP - EMS Lesson Plan'; 'SESx' = 'SESx - Skill Sheet'; 'DCxx' = 'DCxx - Discussion Chapter'; 'STD' = 'Standard (no format)' }
+$WF_FORMAT_NAMES = @{ 'LOUT' = 'LOUT - Lecture Outline'; 'LPxx' = 'LPxx - Lesson Plan'; 'LPLN' = 'LPLN - Lesson Plan (Lecture Notes)'; 'EXLP' = 'EXLP - EMS Lesson Plan'; 'SESx' = 'SESx - Skill Sheet'; 'DCxx' = 'DCxx - Discussion Chapter'; 'STD' = 'Standard (no format)' }
 function Get-WfFormat([string]$path) {
     $want = [string]$env:WF_FORMAT
     foreach ($k in $WF_FORMAT_NAMES.Keys) { if ($want -ieq $k) { return $k } }
-    $m = [regex]::Match([IO.Path]::GetFileName($path), '_(LOUT|LPxx|EXLP|SESx|DCxx)(?=[_.\s])', 'IgnoreCase')
+    $m = [regex]::Match([IO.Path]::GetFileName($path), '_(LOUT|LPxx|LPLN|EXLP|SESx|DCxx)(?=[_.\s])', 'IgnoreCase')
     if ($m.Success) { foreach ($k in $WF_FORMAT_NAMES.Keys) { if ($m.Groups[1].Value -ieq $k) { return $k } } }
     return 'STD'
 }
