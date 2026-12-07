@@ -2339,45 +2339,6 @@ function Save-PagePicture($doc, [int]$page, [string]$path, [double]$scale) {
     } finally { $g.Dispose(); $bmp.Dispose(); $mf.Dispose(); $ms.Dispose() }
     return @($pw, $ph)
 }
-# Sharp page pictures: Word saves the file as PDF and Windows' own PDF reader (Windows.Data.Pdf) draws the pages.
-# Where that is not available, the page is drawn from Word's page picture (Save-PagePicture above).
-function Initialize-PdfRender {
-    if ($script:PdfRenderOk -ne $null) { return $script:PdfRenderOk }
-    $script:PdfRenderOk = $false
-    try {
-        Add-Type -AssemblyName System.Runtime.WindowsRuntime -ErrorAction Stop
-        $null = [Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
-        $null = [Windows.Data.Pdf.PdfDocument, Windows.Data.Pdf, ContentType = WindowsRuntime]
-        $null = [Windows.Data.Pdf.PdfPageRenderOptions, Windows.Data.Pdf, ContentType = WindowsRuntime]
-        $null = [Windows.Storage.Streams.InMemoryRandomAccessStream, Windows.Storage.Streams, ContentType = WindowsRuntime]
-        $ms = [System.WindowsRuntimeSystemExtensions].GetMethods()
-        $script:AsTaskOp = $ms | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' } | Select-Object -First 1
-        $script:AsTaskAct = $ms | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncAction' } | Select-Object -First 1
-        $script:PdfRenderOk = [bool]($script:AsTaskOp -and $script:AsTaskAct)
-    } catch { $script:PdfRenderOk = $false }
-    return $script:PdfRenderOk
-}
-function Wait-WinOp($op, [Type]$type) { $task = $script:AsTaskOp.MakeGenericMethod($type).Invoke($null, @($op)); if (-not $task.Wait(60000)) { throw 'timed out' }; return $task.Result }
-function Wait-WinAct($act) { $task = $script:AsTaskAct.Invoke($null, @($act)); if (-not $task.Wait(60000)) { throw 'timed out' } }
-function Open-PdfForPictures([string]$pdf) {
-    $sf = Wait-WinOp ([Windows.Storage.StorageFile]::GetFileFromPathAsync($pdf)) ([Windows.Storage.StorageFile])
-    return (Wait-WinOp ([Windows.Data.Pdf.PdfDocument]::LoadFromFileAsync($sf)) ([Windows.Data.Pdf.PdfDocument]))
-}
-# draws page n (1 = first) of an open PDF into a PNG file, about 190 pixels per inch; returns the page size in points
-function Save-PdfPagePicture($pdfDoc, [int]$n, [string]$path) {
-    $pg = $pdfDoc.GetPage([uint32]($n - 1))
-    $st = New-Object Windows.Storage.Streams.InMemoryRandomAccessStream
-    try {
-        $opt = New-Object Windows.Data.Pdf.PdfPageRenderOptions
-        $opt.DestinationWidth = [uint32][math]::Round($pg.Size.Width * 2)
-        Wait-WinAct ($pg.RenderToStreamAsync($st, $opt))
-        $in = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($st.GetInputStreamAt(0))
-        $fs = [IO.File]::Create($path)
-        try { $in.CopyTo($fs) } finally { $fs.Close(); $in.Dispose() }
-        if ((Get-Item -LiteralPath $path).Length -lt 100) { throw 'empty picture' }
-        return @([double]$pg.Size.Width * 72 / 96, [double]$pg.Size.Height * 72 / 96)
-    } finally { $st.Dispose(); $pg.Dispose() }
-}
 function Invoke-PageCheckInner([string]$orig, [string]$fixed, $map) {
     $res = [ordered]@{ ran = $false; why = ''; pagesO = 0; pagesR = 0; diff = @(); bad = @(); pageOf = @{}; secs = 0; view = $null }
     if ($env:WF_PAGECHECK -eq '0') { $res.why = 'switched off'; return $res }
@@ -2465,21 +2426,10 @@ function Invoke-PageCheckInner([string]$orig, [string]$fixed, $map) {
             $key = [guid]::NewGuid().ToString('N')
             $dir = Join-Path $pvRoot $key; [void](New-Item -ItemType Directory -Path $dir -Force)
             $pages = @()
-            # both files as PDF (made by Word, so the pages are exactly as Word lays them out), for sharp pictures
-            $pdfDocs = @($null, $null)
-            if ($res.diff.Count -and (Initialize-PdfRender)) {
-                for ($s = 0; $s -lt 2; $s++) {
-                    try {
-                        $pdf = Join-Path ([IO.Path]::GetTempPath()) ('S4C_page_' + [guid]::NewGuid().ToString('N') + '.pdf'); $tmp += $pdf
-                        $info[$s].Doc.ExportAsFixedFormat($pdf, 17)
-                        $pdfDocs[$s] = Open-PdfForPictures $pdf
-                    } catch { $pdfDocs[$s] = $null }
-                }
-            }
+            # the page is drawn from Word's own page picture (vector), large enough to stay sharp when zoomed
             $shot = {
                 param([int]$s, [int]$n, [string]$file)
-                if ($pdfDocs[$s]) { try { return (Save-PdfPagePicture $pdfDocs[$s] $n $file) } catch { } }
-                return (Save-PagePicture $info[$s].Doc $n $file 3)
+                return (Save-PagePicture $info[$s].Doc $n $file 4)
             }
             foreach ($n in @($res.diff | Select-Object -First 25)) {
                 $pg = [ordered]@{ n = [int]$n; w = 612; h = 792; o = ''; r = ''; issues = @() }
@@ -2497,7 +2447,6 @@ function Invoke-PageCheckInner([string]$orig, [string]$fixed, $map) {
     finally {
         foreach ($d in $docs) { try { $d.Close(0) } catch { } ; try { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($d) } catch { } }
         if ($word) { if ($own) { try { $word.Quit(0) } catch { } }; try { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($word) } catch { } }
-        $pdfDocs = $null
         [GC]::Collect(); [GC]::WaitForPendingFinalizers()
         foreach ($f in $tmp) { try { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } catch { } }
     }
