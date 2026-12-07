@@ -21,7 +21,7 @@
 # sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow, list numbers and their look) and puts
 # back anything that changed, again and again until nothing is left (up to 5 rounds). Only the heading styles and the list levels
 # differ from the original. Then a page check in Word compares where every paragraph sits on every page. Paragraphs are never joined.
-$WF_VERSION = '4.6'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '4.7'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -896,7 +896,42 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
             if ($joined) { $report.Add("Lists: $joined item(s) of a separate, further-indented list made a real sublist of the list above them") }
             }
 
-            if (-not $script:TeamBook) {   # the team's finished outlines keep their own list levels
+            # 3a3. a paragraph that sits in a list only on a HIDDEN level (number format "none", no text) shows no number or bullet at all:
+            #      it is not a list item. Taking it out lets the real list below it start at level 1 (the look is put back by the look check).
+            $hiddenOut = 0
+            foreach ($p in $(if ($script:Format -eq 'LOUT') { $paras } else { @() })) {
+                $e = $eff[$p]
+                if (-not $e.numId -or $e.numId -eq '0' -or $e.heading -or -not $numToAbs.ContainsKey($e.numId) -or -not $absNode.ContainsKey($numToAbs[$e.numId])) { continue }
+                $lvN = $absNode[$numToAbs[$e.numId]].SelectSingleNode('w:lvl[@w:ilvl="' + $e.ilvl + '"]', $nnsm)
+                if (-not $lvN) { continue }
+                $fmt = WAttr (SSN $lvN 'w:numFmt' $nnsm) 'val'; $ltx = WAttr (SSN $lvN 'w:lvlText' $nnsm) 'val'
+                if ($fmt -ne 'none' -or ([regex]::Replace([string]$ltx, '%\d', '')).Trim().Length -gt 0) { continue }
+                $pPr = $p.SelectSingleNode('w:pPr', $nsm); if (-not $pPr) { continue }
+                $pn = $pPr.SelectSingleNode('w:numPr', $nsm)
+                if ($pn) { [void]$pPr.RemoveChild($pn) }
+                if (Get-StyleChainValue $info $e.style 'numPr') {
+                    $pn = New-W $doc 'numPr'; $ni = New-W $doc 'numId'; Set-WAttr $ni 'val' '0'; [void]$pn.AppendChild($ni); [void]$pPr.AppendChild($pn); Sort-Kids $pPr $PPR_ORDER
+                }
+                $eff[$p].numId = $null; $eff[$p].ilvl = 0; $hiddenOut++
+            }
+            if ($hiddenOut) { $report.Add("Lists: $hiddenOut line(s) on a hidden list level (no number or bullet shown) taken out of the list") }
+            # (team books skip 3a2 above, so the indent reader 3b needs is made here)
+            if (-not $indentOf) {
+            $indentOf = {
+                param($p)
+                $e = $eff[$p]
+                $d = SSN $p 'w:pPr/w:ind' $nsm
+                if ($d) { $v = WAttr $d 'left'; if (-not $v) { $v = WAttr $d 'start' }; if ($v) { return [int]$v } }
+                if ($e.numId -and $numToAbs.ContainsKey($e.numId) -and $absNode.ContainsKey($numToAbs[$e.numId])) {
+                    $lv = $absNode[$numToAbs[$e.numId]].SelectSingleNode('w:lvl[@w:ilvl="' + $e.ilvl + '"]/w:pPr/w:ind', $nnsm)
+                    if ($lv) { $v = WAttr $lv 'left'; if (-not $v) { $v = WAttr $lv 'start' }; if ($v) { return [int]$v } }
+                }
+                $sp = Get-ChainProps $info $snsm $e.style 'pPr'
+                if ($sp.ContainsKey('ind')) { $v = WAttr $sp['ind'] 'left'; if (-not $v) { $v = WAttr $sp['ind'] 'start' }; if ($v) { return [int]$v } }
+                return 0
+            }
+            }
+            if ($true) {   # the team's finished outlines keep their own list levels - except a list that starts deeper than level 1 (its first levels are hidden)
             # 3b. list levels: inside every heading section, the outermost list level becomes level 1,
             #     its sublist level 2, and so on, with no gaps. The look of every item stays the same:
             #     the level definitions move together with the items.
@@ -959,6 +994,8 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                     $base = 0
                     if ($parentOf.ContainsKey($ab) -and $mapOf.ContainsKey($parentOf[$ab][0])) { $pm = $mapOf[$parentOf[$ab][0]]; if ($pm.ContainsKey($parentOf[$ab][1])) { $base = $pm[$parentOf[$ab][1]] + 1 } }
                     $mm2 = @{}; for ($i = 0; $i -lt $lv.Count; $i++) { $mm2[[int]$lv[$i]] = [math]::Min(8, $base + $i) }
+                    # team books keep their own levels, except a list that starts deeper than level 1 (its first levels are hidden): that one starts at level 1
+                    if ($script:TeamBook -and -not ($script:Format -eq 'LOUT' -and $lv.Count -gt 0 -and [int]$lv[0] -ge 1 -and -not $parentOf.ContainsKey($ab))) { $mm2 = @{}; foreach ($lx in $lv) { $mm2[[int]$lx] = [int]$lx } }
                     $mapOf[$ab] = $mm2
                 }
                 foreach ($a0 in $m.abs.Keys) {
@@ -3453,8 +3490,9 @@ namespace S4CLook
                                 int oskip = 0, rskip = 0;
                                 if (r.NumId != null && o.NumId == null && r.Label.Length > 0)
                                 {
-                                    if (o.Text.StartsWith(r.Label)) oskip = r.Label.Length;
-                                    else { var ln = LeadNumber(o.Text); if (ln != null) oskip = ln.Length; }
+                                    int lead0 = 0; while (lead0 < o.Text.Length && (o.Text[lead0] == ' ' || o.Text[lead0] == '\t')) lead0++;
+                                    if (string.CompareOrdinal(o.Text, lead0, r.Label, 0, r.Label.Length) == 0) oskip = lead0 + r.Label.Length;
+                                    else { var ln = LeadNumber(o.Text.Substring(lead0)); if (ln != null) oskip = lead0 + ln.Length; }
                                 }
                                 while (oskip < o.Text.Length && (o.Text[oskip] == ' ' || o.Text[oskip] == '\t')) oskip++;
                                 while (rskip < r.Text.Length && (r.Text[rskip] == ' ' || r.Text[rskip] == '\t')) rskip++;
@@ -3527,7 +3565,7 @@ namespace S4CLook
                 } });
             }
             // ---- what the reader sees (number + text)
-            bool textSame = o.Vis == r.Vis;
+            bool textSame = o.Vis == r.Vis || (o.NumId == null && r.NumId != null && o.Vis.TrimStart(' ', '\t') == r.Vis);   // spaces typed before a typed number are only its indent
             if (!textSame)
             {
                 var pb = TextProblem(O, R, o, r, labelAllowed, origAbs, rAll);
@@ -3676,13 +3714,14 @@ namespace S4CLook
             if (Key(ov) == Key(rv))
             {
                 // only spaces / tabs differ
-                if (r.NumId != null && o.NumId == null && r.Label.Length > 0 && o.Text.StartsWith(r.Label) && o.Text.Substring(r.Label.Length) .TrimStart(' ', '\t') == r.Text.TrimStart(' ', '\t'))
+                string ot = (r.NumId != null && o.NumId == null) ? o.Text.TrimStart(' ', '\t') : o.Text;
+                if (r.NumId != null && o.NumId == null && r.Label.Length > 0 && ot.StartsWith(r.Label) && ot.Substring(r.Label.Length) .TrimStart(' ', '\t') == r.Text.TrimStart(' ', '\t'))
                 {
                     // the spaces / tabs right after a typed number: make the fixed file show exactly the same ones
                     var oo = o; var rr = r;
-                    string want = TakeWs(o.Text.Substring(r.Label.Length));
+                    string want = TakeWs(ot.Substring(r.Label.Length));
                     string have = (r.Suff == '\0' ? "" : r.Suff.ToString()) + TakeWs(r.Text);
-                    return new Problem { Kind = "Spacing after the list number", Orig = Short(o.Text.Substring(0, Math.Min(o.Text.Length, r.Label.Length + want.Length + 12))), Rem = Short(rv.Substring(0, Math.Min(rv.Length, r.Label.Length + have.Length + 12))), Fix = MakeWsFix(R, oo, rr, want, origAbs, rAll) };
+                    return new Problem { Kind = "Spacing after the list number", Orig = Short(ot.Substring(0, Math.Min(ot.Length, r.Label.Length + want.Length + 12))), Rem = Short(rv.Substring(0, Math.Min(rv.Length, r.Label.Length + have.Length + 12))), Fix = MakeWsFix(R, oo, rr, want, origAbs, rAll) };
                 }
                 if (o.NumId != null && r.NumId != null && o.Label == r.Label && o.Label.Length > 0)
                 {
