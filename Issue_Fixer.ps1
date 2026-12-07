@@ -3,7 +3,7 @@
 # Status / Owner / Comment columns. The text and objects of the deck are NEVER changed or added to.
 # Quick entry: instead of an issue sheet, the slide numbers and issue types can be typed in the hub page (env IF_LINES = a json file), and a new report is written.
 # S4C ISSUE FIXER SCRIPT
-$IF_VERSION = '2.4'   # shown at the start of the window; the updater compares this number with GitHub
+$IF_VERSION = '2.5'   # shown at the start of the window; the updater compares this number with GitHub
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -961,7 +961,56 @@ Write-Host ('Saved: ' + $outXlsx)
 }
 
 
-# ---------------------------------------------------------------- Word files (typed issues only): repeat header row, header row marked, heading levels, language tag, document title
+# ---------------------------------------------------------------- Word files: list levels (done by the Word Tool on a temporary copy)
+# The Word Tool fixes every list of a copy (typed numbers become real lists, every item on its level, the look kept exactly);
+# then only the lists that have an item on the pages the tester gave are taken into the fixed file, and the look check
+# compares it with the original once more. Everything else in the file stays as it was.
+function Invoke-ListLevelFix([string]$src, [int[]]$pages) {
+    $r = @{ Ok = $false; Why = ''; File = $null; Merge = $null; PutBack = 0; Left = 0; Tmp = $null }
+    $wf = Join-Path $PSScriptRoot 'Word_Fixer.ps1'
+    if (-not (Test-Path -LiteralPath $wf)) { $r.Why = 'The Word Tool (Word_Fixer.ps1) is not in the Tools folder, so the list levels could not be fixed.'; return $r }
+    if (-not ('S4CLook.Engine' -as [type])) {
+        $txt = [IO.File]::ReadAllText($wf, $utf8); $mk = "`$script:LookSrc = @'"
+        $a = $txt.IndexOf($mk); $b = if ($a -ge 0) { $txt.IndexOf("`n'@", $a) } else { -1 }
+        if ($a -lt 0 -or $b -lt 0) { $r.Why = 'The Word Tool on this PC is too old for list fixes. Update it with Check for updates.'; return $r }
+        $cs = $txt.Substring($a + $mk.Length, $b - $a - $mk.Length)
+        try {
+            if ($PSVersionTable.PSEdition -eq 'Core') { Add-Type -TypeDefinition $cs -IgnoreWarnings -ErrorAction Stop }
+            else { Add-Type -TypeDefinition $cs -ReferencedAssemblies @('System.Xml', 'System.Core', 'System.IO.Compression') -IgnoreWarnings -ErrorAction Stop }
+        } catch { $r.Why = 'The list check could not start on this PC (' + $_.Exception.Message + ').'; return $r }
+    }
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ('S4C_lists_' + [guid]::NewGuid().ToString('N')); [void](New-Item -ItemType Directory -Path $tmp -Force); $r.Tmp = $tmp
+    $copy = Join-Path $tmp ([IO.Path]::GetFileName($src)); Copy-Item -LiteralPath $src -Destination $copy -Force
+    try { Set-ItemProperty -LiteralPath $copy -Name IsReadOnly -Value $false } catch { }
+    $keep = @{}; foreach ($k in 'S4C_AUTO', 'WF_FILES', 'WF_PAGECHECK', 'WF_NOLOG', 'WF_FORMAT') { $keep[$k] = [Environment]::GetEnvironmentVariable($k) }
+    $env:S4C_AUTO = '1'; $env:WF_FILES = $copy; $env:WF_PAGECHECK = '0'; $env:WF_NOLOG = '1'; $env:WF_FORMAT = 'AUTO'
+    $log = @()
+    try { $exe = (Get-Process -Id $PID).Path; $log = @(& $exe -NoProfile -ExecutionPolicy Bypass -File $wf 2>&1 | ForEach-Object { [string]$_ }) }
+    finally { foreach ($k in $keep.Keys) { [Environment]::SetEnvironmentVariable($k, $keep[$k]) } }
+    $fixed = Join-Path $tmp ([IO.Path]::GetFileNameWithoutExtension($src) + ' Remediated.docx')
+    if (-not (Test-Path -LiteralPath $fixed)) {
+        $fl = @($log | Where-Object { $_ -match 'FAILED' }) | Select-Object -First 1
+        $r.Why = 'The Word Tool could not fix the lists of this file' + $(if ($fl) { ': ' + ($fl -replace '^\s*FAILED:?\s*', '') } else { '.' }); return $r
+    }
+    $merged = Join-Path $tmp ([IO.Path]::GetFileNameWithoutExtension($src) + ' lists.docx')
+    $m = [S4CLook.Engine]::MergeLists($src, $fixed, $merged, [int[]]@($pages))
+    $r.Merge = $m
+    if ($m.Error) { $r.Why = 'The list fix could not be applied: ' + $m.Error; return $r }
+    if ($m.ParasChanged -gt 0) {
+        $lk = [S4CLook.Engine]::Run($src, $merged, [string[]]@(), 5, $true)
+        if ($lk.Error) { $r.Why = 'The look check stopped: ' + $lk.Error; return $r }
+        $r.PutBack = @($lk.Log | Where-Object { $_.Status -eq 'Put back' }).Count; $r.Left = @($lk.Left).Count
+    }
+    $r.Ok = $true; $r.File = $merged
+    return $r
+}
+function Format-Pages([int[]]$p) {
+    $p = @($p | Sort-Object -Unique); $o = @(); $i = 0
+    while ($i -lt $p.Count) { $j = $i; while ($j + 1 -lt $p.Count -and $p[$j + 1] -eq $p[$j] + 1) { $j++ }; $o += $(if ($j -gt $i) { [string]$p[$i] + '-' + $p[$j] } else { [string]$p[$i] }); $i = $j + 1 }
+    return ($o -join ', ')
+}
+
+# ---------------------------------------------------------------- Word files (typed issues only): list levels, repeat header row, header row marked, heading levels, language tag, document title
 function Fix-WordIssues {
 param([string]$DocPath, [string]$LinesPath)
 $src = (Resolve-Path -LiteralPath $DocPath).Path
@@ -974,6 +1023,17 @@ $tableConds = @('repeat header row', 'table has no header row marked')
 $findings = New-Object System.Collections.Generic.List[object]; $rowNo = 2
 foreach ($ln in $lj) {
     $cond = ([string]$ln.cond).Trim(); if (-not $cond) { continue }
+    if ($cond -match '(?i)^list level') {
+        $nums = @(); $seen = @{}
+        foreach ($t0 in ([string]$ln.slides -split '[,;]')) {
+            $tk = ($t0 -replace '(?i)pages?|p\.|#', '').Trim(); if (-not $tk) { continue }
+            $mr = [regex]::Match($tk, '^(\d+)\s*[-\u2013]\s*(\d+)$')
+            if ($mr.Success) { $a1 = [int]$mr.Groups[1].Value; $b1 = [int]$mr.Groups[2].Value; if ($b1 -lt $a1) { $x0 = $a1; $a1 = $b1; $b1 = $x0 }; if ($b1 - $a1 -gt 400) { $b1 = $a1 + 400 }; foreach ($k in $a1..$b1) { if (-not $seen[$k]) { $seen[$k] = $true; $nums += $k } } }
+            elseif ($tk -match '^\d+$') { $k = [int]$tk; if (-not $seen[$k]) { $seen[$k] = $true; $nums += $k } }
+        }
+        $findings.Add(@{ Row = $rowNo; Loc = $(if ($nums.Count) { $(if ($nums.Count -gt 1) { 'Pages ' } else { 'Page ' }) + (Format-Pages $nums) } else { 'Whole document' }); Tbl = 0; Pages = $nums; Rule = ''; Cond = $cond; Mean = ''; Id = ''; Quick = $true; Note = [string]$ln.note }); $rowNo++
+        continue
+    }
     if ($tableConds -contains $cond.ToLowerInvariant()) {
         $nums = @(); $seen = @{}
         foreach ($t0 in ([string]$ln.slides -split '[,;]')) {
@@ -990,7 +1050,18 @@ foreach ($ln in $lj) {
 }
 if ($findings.Count -eq 0) { throw 'No issues were typed in.' }
 Write-Host ('Looking up ' + $findings.Count + ' of ' + $findings.Count + ' findings')
-try { Copy-Item -LiteralPath $src -Destination $outDocx -Force; Set-ItemProperty -LiteralPath $outDocx -Name IsReadOnly -Value $false; $zip = [IO.Compression.ZipFile]::Open($outDocx, 'Update') }
+$listF = @($findings | Where-Object { $_.Cond -match '(?i)^list level' })
+$listRes = $null; $startFrom = $src
+if ($listF.Count) {
+    # every page given in any list line (a line with no page means the whole document)
+    $pgs = @(); $allPages = $false
+    foreach ($f in $listF) { if (@($f.Pages).Count -eq 0) { $allPages = $true } else { $pgs += @($f.Pages) } }
+    if ($allPages) { $pgs = @() }
+    Write-Host 'Fixing the list levels (Word Tool on a copy, then the look check)...'
+    try { $listRes = Invoke-ListLevelFix $src ([int[]]@($pgs | Sort-Object -Unique)) } catch { $listRes = @{ Ok = $false; Why = ('The list fix stopped: ' + $_.Exception.Message); Tmp = $null } }
+    if ($listRes.Ok -and $listRes.Merge.ParasChanged -gt 0) { $startFrom = $listRes.File }
+}
+try { Copy-Item -LiteralPath $startFrom -Destination $outDocx -Force; Set-ItemProperty -LiteralPath $outDocx -Name IsReadOnly -Value $false; $zip = [IO.Compression.ZipFile]::Open($outDocx, 'Update') }
 catch { Remove-Item -LiteralPath $outDocx -Force -ErrorAction SilentlyContinue; throw ('The file could not be opened. Close it in Word and check that it is a normal .docx file. (' + $_.Exception.Message + ')') }
 $res = @{}
 try {
@@ -1027,6 +1098,19 @@ try {
                     elseif ($al) { $status = 'False positive (likely)'; $why = 'The first row is already marked as the header row. Nothing changed.' }
                     else { $why = 'The table has only one row, so a header row cannot be marked. A person should check it.' }
                 }
+            }
+            elseif ($c -match '^list level') {
+                $m = if ($listRes) { $listRes.Merge } else { $null }
+                $where = if (@($f.Pages).Count) { $(if (@($f.Pages).Count -gt 1) { 'pages ' } else { 'page ' }) + (Format-Pages $f.Pages) } else { 'the whole document' }
+                $noMark = ''
+                if ($m -and @($f.Pages).Count -and -not $m.PageMarkers) { $noMark = ' The file has no page markers (open it in Word and save it once), so the lists of the whole document were checked.' }
+                if (-not $listRes -or -not $listRes.Ok) { $why = [string]$listRes.Why }
+                elseif ($m.ParasChanged -gt 0) {
+                    $status = 'Fixed'
+                    $why = 'Fixed the list levels of ' + $m.BlocksTaken + ' list(s) on ' + $where + ': ' + $m.ParasChanged + ' paragraph(s) now real list items on the right level (typed numbers made real lists, the same numbers shown).' + $noMark
+                    if ($listRes.Left -gt 0) { $why += ' ' + $listRes.Left + ' place(s) still look different from the original - check by hand.' } else { $why += ' The pages look exactly as before.' }
+                }
+                else { $status = 'False positive (likely)'; $why = 'The lists on ' + $where + ' already have the right levels. Nothing changed.' + $noMark }
             }
             elseif ($c -eq 'heading level skipped') {
                 if (-not $cache.ContainsKey('head')) {
@@ -1149,6 +1233,7 @@ try {
     throw
 }
 $zip.Dispose()
+if ($listRes -and $listRes.Tmp) { try { Remove-Item -LiteralPath $listRes.Tmp -Recurse -Force -ErrorAction SilentlyContinue } catch { } }
 Write-QuickReport $findings $res $src $outDocx $outXlsx 'Where'
 Add-WorkLog 'Issue Fixer' $src $outDocx
 $sum = @{}; foreach ($f in $findings) { $s0 = $res[$f.Row].Status; if ($sum.ContainsKey($s0)) { $sum[$s0]++ } else { $sum[$s0] = 1 } }

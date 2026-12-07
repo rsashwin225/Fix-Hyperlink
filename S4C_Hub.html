@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>S4C Tools</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="s4c-hub-version" content="3.9">
+<meta name="s4c-hub-version" content="4.0">
 <style>
 :root{--sans:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
 --bg:#f4f6fb;--bg2:#ffffff;--card:#ffffff;--card2:#eef1f8;--line:#dfe4ee;--fg:#152033;--fg2:#44506a;--fg3:#77839b;
@@ -332,7 +332,7 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 /* ========== S4C Hub v2.0 — wired to real backend ========== */
 var TOKEN='__S4C_TOKEN__';
 var $=function(i){return document.getElementById(i)};
-var PAGE_VER='3.9';
+var PAGE_VER='4.0';
 
 /* ---- tool metadata ---- */
 var TOOLS=[
@@ -447,12 +447,13 @@ function pickFile(id){var t=TOOLS[cur],acc=(id==='d1'?t.acc:(t.extraAcc||'')).tr
 function locateFiles(paths,dropId){var d=$(dropId);d.classList.remove('bad');d.classList.add('has');$('err').textContent='';if(paths.length===1)d.querySelector('.l').innerHTML='<b>'+esc(paths[0].split(/[\\/]/).pop())+'</b><span>Ready</span>';else d.querySelector('.l').innerHTML='<b>'+paths.length+' files ready</b><span>From file picker</span>';d.querySelector('.btn').textContent='Replace';if(dropId==='d1'){fileOk=true;chosenFiles=paths;BATCH=paths.length>1?paths.length:0}else{xOk=true;chosenX=paths}updBtn()}
 /* ---- Issues Fix: type the issues (slide numbers + issue from a list), as in the earlier hub ---- */
 var QE_PPT=[['Text contrast may be insufficient','Text contrast'],['Different regional language','Different language tag'],['Reading order may not match','Reading order'],['Loose text box','Loose text box'],['No non-empty title placeholder','No title placeholder']];
-var QE_WORD=[['Repeat header row','Repeat header row'],['Table has no header row marked','Table has no header row marked'],['Heading level skipped','Heading level skipped'],['Different language tag','Different language tag'],['Document title not set','Document title not set'],['Empty heading','Empty heading']];
+var QE_WORD=[['Repeat header row','Repeat header row'],['Table has no header row marked','Table has no header row marked'],['Heading level skipped','Heading level skipped'],['Different language tag','Different language tag'],['Document title not set','Document title not set'],['Empty heading','Empty heading'],['List level incorrect','List level incorrect']];
 var QE={rows:[{slides:'',cond:'',note:''}]};
 function isIF(){return cur!==null&&TOOLS[cur]&&TOOLS[cur].file==='Issue_Fixer.ps1'}
 function qeKind(){var f=chosenFiles&&chosenFiles[0];if(!f)return null;var n=typeof f==='string'?f:f.name;return /\.docx$/i.test(n)?'word':'ppt'}
 function qeList(){var k=qeKind();return k==='word'?QE_WORD:k==='ppt'?QE_PPT:[]}
-function qeTbl(c){return /header row/i.test(c||'')}
+function qeTbl(c){return /header row|list level/i.test(c||'')}
+function qeIsList(c){return /list level/i.test(c||'')}
 function qeParse(t){var o=[],seen={};String(t||'').replace(/tables?|pages?|slides?|#/gi,'').split(/[,;]/).forEach(function(x){x=x.trim();if(!x)return;var m=x.match(/^(\d+)\s*[-–]\s*(\d+)$/);
  if(m){var a=+m[1],b=+m[2];if(b<a){var k=a;a=b;b=k}if(b-a>400)b=a+400;for(var i=a;i<=b;i++)if(!seen[i]){seen[i]=1;o.push(i)}}else if(/^\d+$/.test(x)&&!seen[+x]){seen[+x]=1;o.push(+x)}});return o}
 function qeValid(r){return qeKind()==='word'?!!r.cond:(qeParse(r.slides).length>0&&!!r.cond)}
@@ -462,10 +463,10 @@ function qeRender(){var b=$('qeBox');if(!b)return;var ae=document.activeElement,
 function qeRender2(b){if(!isIF()||!fileOk){b.classList.add('hide');return}b.classList.remove('hide');
  var k=qeKind(),L=qeList();QE.rows.forEach(function(r){if(!L.some(function(o){return o[0]===r.cond}))r.cond=L[0][0]});
  if(qeUseSheet()){b.innerHTML='<h4>Issues</h4><p class="note">The issues are read from the issue report you added. <button class="lnk" onclick="qeDropSheet()">Type the issues instead</button></p>';return}
- var lh=k==='word'?'Table(s) (optional)':'Slide(s)';
- b.innerHTML='<h4>'+(k==='word'?'Which issues did the tester report?':'Which slides have which issue?')+'</h4><p class="s">'+(k==='word'?'Choose each issue the tester reported. For header-row issues, give the table numbers (for example Table 2, Table 4) or leave it empty for all tables.'+(xOk?' The issue report is not used for Word files.':''):'Type the slide numbers, for example 12, 15-18, and choose the issue the tester reported. Add a line for each issue. Or add the issue report (.xlsx) above instead.')+'</p>'+
+ var lh=k==='word'?'Table(s) / page(s) (optional)':'Slide(s)';
+ b.innerHTML='<h4>'+(k==='word'?'Which issues did the tester report?':'Which slides have which issue?')+'</h4><p class="s">'+(k==='word'?'Choose each issue the tester reported. For header-row issues, give the table numbers (for example Table 2, Table 4) or leave it empty for all tables. For list levels, give the pages (for example 3, 7-9) or leave it empty for the whole document; every list that has an item on those pages is fixed.'+(xOk?' The issue report is not used for Word files.':''):'Type the slide numbers, for example 12, 15-18, and choose the issue the tester reported. Add a line for each issue. Or add the issue report (.xlsx) above instead.')+'</p>'+
   '<div class="ql h"><span>'+lh+'</span><span>Issue</span><span>Note (optional)</span><span></span></div>'+
-  QE.rows.map(function(r,i){var dis=k==='word'&&!qeTbl(r.cond),ph=k==='word'?(dis?'Whole document':'Table 2, Table 4'):'12, 15-18';
+  QE.rows.map(function(r,i){var dis=k==='word'&&!qeTbl(r.cond),ph=k==='word'?(dis?'Whole document':qeIsList(r.cond)?'Pages 3, 7-9':'Table 2, Table 4'):'12, 15-18';
    return '<div class="ql"><input type="text" aria-label="'+lh+'" value="'+esc(dis?'':r.slides)+'" placeholder="'+ph+'"'+(dis?' disabled':'')+' oninput="QE.rows['+i+'].slides=this.value;updBtn(1)"><select aria-label="Issue" onchange="QE.rows['+i+'].cond=this.value;qeRender();updBtn()">'+L.map(function(o){return '<option value="'+esc(o[0])+'"'+(o[0]===r.cond?' selected':'')+'>'+esc(o[1])+'</option>'}).join('')+'</select><input type="text" aria-label="Note" value="'+esc(r.note)+'" oninput="QE.rows['+i+'].note=this.value"><button class="x" title="Remove this line" onclick="qeDel('+i+')">&times;</button></div>'}).join('')+
   '<button class="btn sm" onclick="qeAdd()">+ Add a line</button>'}
 function qeAdd(){var L=qeList();QE.rows.push({slides:'',cond:L[0]?L[0][0]:'',note:''});qeRender();updBtn()}

@@ -21,10 +21,11 @@
 # sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow, list numbers and their look) and puts
 # back anything that changed, again and again until nothing is left (up to 5 rounds). Only the heading styles and the list levels
 # differ from the original. Then a page check in Word compares where every paragraph sits on every page. Paragraphs are never joined.
-$WF_VERSION = '4.0'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '4.1'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
+    if ($env:WF_NOLOG -eq '1') { return }   # run by Issues Fix on a temporary copy: not part of today's work
     try {
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         $count = ''; $unit = ''
@@ -2559,7 +2560,7 @@ function Invoke-LookCheck([string]$orig, [string]$fixed, [switch]$NoPageCheck) {
     }
     Write-Host ('Look: ' + (ConvertTo-Json -InputObject $look -Depth 9 -Compress))
     # ---- rows for the "Look check" sheet of the Excel report (read by the integrity check, then deleted)
-    try {
+    if ($env:WF_NOLOG -ne '1') { try {
         $sc = Get-LookSidecar $fixed
         if (-not (Test-Path -LiteralPath $sc.Dir)) { [void](New-Item -ItemType Directory -Path $sc.Dir -Force) }
         $sb = New-Object Text.StringBuilder
@@ -2572,7 +2573,7 @@ function Invoke-LookCheck([string]$orig, [string]$fixed, [switch]$NoPageCheck) {
         $sum = @('#summary', ('Rounds: ' + (@($rounds | ForEach-Object { [string]$_.Found + ' found / ' + [string]$_.Fixed + ' put back' }) -join ', ')), ('Still different: ' + $left.Count), $(if ($pc -and $pc.ran) { 'Page check: ' + ($pc.pagesO - $pc.diff.Count) + ' of ' + $pc.pagesO + ' page(s) match' } elseif ($pc) { 'Page check could not run: ' + $pc.why } else { 'Page check: not run' })) -join "`t"
         [void]$sb.AppendLine($sum)
         [IO.File]::WriteAllText($sc.Path, $sb.ToString(), (New-Object Text.UTF8Encoding($false)))
-    } catch { }
+    } catch { } }
 }
 
 # the look check engine (C#, compiled by PowerShell when the tool starts; about a second)
@@ -2597,6 +2598,11 @@ namespace S4CLook
     }
     public class RoundInfo { public int Found; public int Fixed; }
     public class ParaMap { public int OMain; public int RMain; public int OSkip; public int RSkip; public string Text; public string OKey; public string RKey; public bool Allowed; }
+    public class MergeResult
+    {
+        public int Blocks, BlocksTaken, Paras, ParasChanged, PagesKnown; public string Error = ""; public bool PageMarkers;
+        public List<int> PagesTouched = new List<int>();
+    }
     public class Result
     {
         public List<RoundInfo> Rounds = new List<RoundInfo>();
@@ -3425,6 +3431,156 @@ namespace S4CLook
         }
 
         // ---------------------------------------------------------- the check
+
+        // ---------------------------------------------------------- Issues Fix: list levels on some pages only
+        // `listPath` is the original with every list fixed (made by the Word Tool). Only the lists that have an item on one of
+        // `pages` (null or empty = every page) are taken from it into `outPath`; everything else stays exactly as in the original.
+        static List<int> PagesOfParas(List<PInfo> paras, out bool markers)
+        {
+            var res = new List<int>(); markers = false;
+            bool useRendered = false;
+            foreach (var pi in paras) if (pi.P.GetElementsByTagName("lastRenderedPageBreak", W).Count > 0) { useRendered = true; break; }
+            int page = 1;
+            foreach (var pi in paras)
+            {
+                if (pi.Main < 0) { res.Add(-page); continue; }   // text box: the page of the paragraph it sits in
+                int start = page; bool seenText = false;
+                var pPr = Kid(pi.P, "pPr");
+                if (!useRendered && pPr != null && Kid(pPr, "pageBreakBefore") != null && OnOff(Kid(pPr, "pageBreakBefore")) == "1") { page++; start = page; }
+                foreach (XmlNode n in pi.P.GetElementsByTagName("*"))
+                {
+                    var e = n as XmlElement; if (e == null || e.NamespaceURI != W) continue;
+                    if (InSkipped(e, pi.P)) continue;
+                    bool brk = useRendered ? e.LocalName == "lastRenderedPageBreak" : (e.LocalName == "br" && A(e, "type") == "page");
+                    if (brk) { page++; if (!seenText) start = page; markers = true; }
+                    else if (e.LocalName == "t" && e.InnerText.Length > 0) seenText = true;
+                }
+                res.Add(start * 10000 + page);
+            }
+            if (useRendered) markers = true;
+            return res;
+        }
+        static XmlNamespaceManager NsOf(XmlDocument d) { var n = new XmlNamespaceManager(d.NameTable); n.AddNamespace("w", W); return n; }
+        static string PlainText(XmlElement p) { var sb = new StringBuilder(); foreach (XmlElement t in p.GetElementsByTagName("t", W)) if (!InSkipped(t, p)) sb.Append(t.InnerText); return sb.ToString(); }
+
+        public static MergeResult MergeLists(string origPath, string listPath, string outPath, int[] pages)
+        {
+            var mr = new MergeResult();
+            try
+            {
+                var O = Pkg.Load(origPath); var L = Pkg.Load(listPath); var F = Pkg.Load(origPath);
+                var ol = ReadPart(O, O.Get("word/document.xml")); var ll = ReadPart(L, L.Get("word/document.xml")); var fl = ReadPart(F, F.Get("word/document.xml"));
+                if (ol.Count != ll.Count || ol.Count != fl.Count) { mr.Error = "the list fix changed the number of paragraphs (" + ol.Count + " / " + ll.Count + ")"; return mr; }
+                mr.Paras = ol.Count;
+                bool markers; var pg = PagesOfParas(ol, out markers); mr.PageMarkers = markers;
+                var want = new HashSet<int>(pages ?? new int[0]);
+                bool all = want.Count == 0 || !markers;
+                // pages of each paragraph (a text box takes the page of the paragraph before it)
+                var first = new int[ol.Count]; var last = new int[ol.Count]; int prevS = 1, prevE = 1;
+                for (int i = 0; i < ol.Count; i++) { int v = pg[i]; if (v < 0) { first[i] = prevS; last[i] = prevE; } else { first[i] = v / 10000; last[i] = v % 10000; prevS = first[i]; prevE = last[i]; } }
+                if (markers) mr.PagesKnown = last[ol.Count - 1];
+                // blocks: list items one after the other (empty lines inside a list do not end it)
+                var taken = new bool[ol.Count];
+                int bs = -1; bool hit = false; var blockPages = new HashSet<int>();
+                Action<int> close = end =>
+                {
+                    if (bs < 0) return; mr.Blocks++;
+                    if (all || hit)
+                    {
+                        mr.BlocksTaken++;
+                        for (int k = bs; k <= end; k++) taken[k] = true;
+                        foreach (var q in blockPages) if (!mr.PagesTouched.Contains(q)) mr.PagesTouched.Add(q);
+                    }
+                    bs = -1; hit = false; blockPages.Clear();
+                };
+                for (int i = 0; i < ol.Count; i++)
+                {
+                    bool empty = PlainText(ol[i].P).Trim().Length == 0;
+                    bool item = ol[i].NumId != null || ll[i].NumId != null;
+                    bool sameStyle = (Kid(Kid(ol[i].P, "pPr"), "pStyle") == null ? "" : A(Kid(Kid(ol[i].P, "pPr"), "pStyle"), "val")) != (Kid(Kid(ll[i].P, "pPr"), "pStyle") == null ? "" : A(Kid(Kid(ll[i].P, "pPr"), "pStyle"), "val"));
+                    if (item)
+                    {
+                        if (bs < 0) bs = i;
+                        for (int q = first[i]; q <= last[i]; q++) { blockPages.Add(q); if (want.Contains(q)) hit = true; }
+                    }
+                    else if (!empty || sameStyle) close(i - 1);
+                }
+                close(ol.Count - 1);
+                mr.PagesTouched.Sort();
+                // list definitions the taken paragraphs need, copied under new numbers so the original lists elsewhere stay as they were
+                var numMap = new Dictionary<string, string>(); var absMap = new Dictionary<string, string>();
+                XmlDocument fNum = F.Numbering;
+                if (fNum == null && L.Numbering != null)
+                {
+                    // the original had no lists at all: the whole list part (and its links) come from the fixed file
+                    foreach (var n in new[] { "word/numbering.xml", "[Content_Types].xml", "word/_rels/document.xml.rels" })
+                    {
+                        if (!L.Raw.ContainsKey(n)) continue;
+                        if (!F.Order.Contains(n)) F.Order.Add(n);
+                        F.Raw[n] = L.Raw[n]; F.Xml.Remove(n);
+                    }
+                    F.Numbering = F.Get("word/numbering.xml"); fNum = F.Numbering;
+                    foreach (var k in L.Nums.Keys) numMap[k] = k;
+                    F.Reindex();
+                }
+                int nextAbs = (F.Abs.Keys.Concat(L.Abs.Keys)).Select(k => Int(k)).DefaultIfEmpty(0).Max() + 1;
+                int nextNum = (F.Nums.Keys.Concat(L.Nums.Keys)).Select(k => Int(k)).DefaultIfEmpty(0).Max() + 1;
+                Func<string, string> mapNum = null;
+                mapNum = lid =>
+                {
+                    string got; if (lid == null || lid == "0") return lid; if (numMap.TryGetValue(lid, out got)) return got;
+                    XmlElement lnum; if (!L.Nums.TryGetValue(lid, out lnum)) return lid;
+                    XmlElement fnum; XmlElement lab = L.AbsOf(lid);
+                    // the same list, unchanged, already in the original: keep its number
+                    if (F.Nums.TryGetValue(lid, out fnum) && Canon(fnum) == Canon(lnum) && lab != null && F.AbsOf(lid) != null && Canon(F.AbsOf(lid)) == Canon(lab)) { numMap[lid] = lid; return lid; }
+                    string labId = lab == null ? null : A(lab, "abstractNumId"); string newAbs = null;
+                    if (labId != null && !absMap.TryGetValue(labId, out newAbs))
+                    {
+                        var copy = (XmlElement)fNum.ImportNode(lab, true);
+                        newAbs = (nextAbs++).ToString(); SetA(copy, "abstractNumId", newAbs);
+                        foreach (var k in Kids(copy).Where(q => q.LocalName == "nsid" || q.LocalName == "numStyleLink" || q.LocalName == "styleLink" || q.LocalName == "tmpl").ToList()) copy.RemoveChild(k);
+                        var ns = NewW(fNum, "nsid"); SetA(ns, "val", (0x5C500000 + Int(newAbs)).ToString("X8")); copy.PrependChild(ns);
+                        var firstNum = Kids(fNum.DocumentElement).FirstOrDefault(q => q.LocalName == "num");
+                        if (firstNum != null) fNum.DocumentElement.InsertBefore(copy, firstNum); else fNum.DocumentElement.AppendChild(copy);
+                        absMap[labId] = newAbs; F.Abs[newAbs] = copy;
+                    }
+                    var nn = (XmlElement)fNum.ImportNode(lnum, true); string nid = (nextNum++).ToString(); SetA(nn, "numId", nid);
+                    if (newAbs != null) { var ai = Kid(nn, "abstractNumId"); if (ai != null) SetA(ai, "val", newAbs); }
+                    AppendNum(fNum, nn); F.Nums[nid] = nn; numMap[lid] = nid; return nid;
+                };
+                // styles the taken paragraphs use that the original does not have
+                Action<string> needStyle = null;
+                needStyle = sid =>
+                {
+                    if (sid == null || F.StyleById.ContainsKey(sid)) return;
+                    XmlElement ls; if (!L.StyleById.TryGetValue(sid, out ls)) return;
+                    var c = (XmlElement)F.Styles.ImportNode(ls, true); F.Styles.DocumentElement.AppendChild(c); F.StyleById[sid] = c; F.Dirty.Add("word/styles.xml");
+                    foreach (var k in new[] { "basedOn", "link", "next" }) { var e = Kid(c, k); if (e != null) needStyle(A(e, "val")); }
+                    var np = Kid(Kid(c, "pPr"), "numPr"); var ni = Kid(np, "numId"); if (ni != null) SetA(ni, "val", mapNum(A(ni, "val")));
+                };
+                for (int i = 0; i < ol.Count; i++)
+                {
+                    if (!taken[i]) continue;
+                    if (ol[i].P.OuterXml == ll[i].P.OuterXml) continue;
+                    var np = (XmlElement)fl[i].P.OwnerDocument.ImportNode(ll[i].P, true);
+                    foreach (XmlElement ps in np.GetElementsByTagName("pStyle", W)) needStyle(A(ps, "val"));
+                    foreach (XmlElement rs in np.GetElementsByTagName("rStyle", W)) needStyle(A(rs, "val"));
+                    foreach (XmlElement ni in np.GetElementsByTagName("numId", W)) SetA(ni, "val", mapNum(A(ni, "val")));
+                    fl[i].P.ParentNode.ReplaceChild(np, fl[i].P);
+                    mr.ParasChanged++;
+                }
+                if (mr.ParasChanged > 0)
+                {
+                    F.Dirty.Add("word/document.xml"); if (fNum != null) F.Dirty.Add("word/numbering.xml");
+                    foreach (var n in F.Order) if (F.Xml.ContainsKey(n) && (n == "word/numbering.xml" || n == "[Content_Types].xml" || n == "word/_rels/document.xml.rels")) F.Dirty.Add(n);
+                }
+                File.Copy(origPath, outPath, true);
+                F.Save(outPath);
+            }
+            catch (Exception ex) { mr.Error = ex.GetType().Name + ": " + ex.Message; }
+            return mr;
+        }
+
         public static Result Run(string origPath, string remPath, string[] allowedLabelTexts, int maxRounds, bool fix)
         {
             var t0 = DateTime.Now;

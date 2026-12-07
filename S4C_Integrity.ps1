@@ -1,5 +1,5 @@
 # S4C INTEGRITY SCRIPT - compares the text of a file before and after a tool ran and writes an Excel report next to the fixed file.
-# S4C-FILE-VERSION: 5.2
+# S4C-FILE-VERSION: 5.3
 # Nothing in the original or the fixed file is changed here: both are only read.
 # Every paragraph is compared exactly (spaces and punctuation included). A change a tool is allowed to make (for example the slide counter,
 # a typed list label that became a real list, hyperlink text) is marked "Expected". Anything else is marked FLAG for a person to check.
@@ -184,12 +184,12 @@ function IG-Classify([string]$tool, $r, $a, [string]$loc) {
         if (([regex]::Replace($r.Text, $rx, '').TrimEnd()) -ceq ([regex]::Replace($a.Text, $rx, '').TrimEnd())) { return (IG-Row 'Expected' 'Slide counter' $loc $seg $r.Text $a.Text 'SLID adds or updates the (n of m) counter on repeated titles.') }
     }
     $noLab = [regex]::Replace($r.Text, $script:IG_LabelStart, '')
-    if ($tool -eq 'Word Fixer' -and $noLab.Length -lt $r.Text.Length -and ($noLab -ceq $a.Text -or $noLab -ceq $a.Text.TrimStart())) {
+    if (($tool -eq 'Word Fixer' -or $tool -eq 'Issue Fixer') -and $noLab.Length -lt $r.Text.Length -and ($noLab -ceq $a.Text -or $noLab -ceq $a.Text.TrimStart())) {
         $seg = 'Removed the typed label "' + (IG-Show ($r.Text.Substring(0, $r.Text.Length - $noLab.Length))) + '" from the start'
         return (IG-Row 'Expected' 'Typed list label' $loc $seg $r.Text $a.Text 'A typed list label (I. / A. / 1. / bullet) was removed because the paragraph is now a real list.')
     }
     # Word Tool: the tab / space after a list number written as text in front of the paragraph (the line looks exactly as before)
-    if ($tool -eq 'Word Fixer' -and $a.Num -and $a.Text.Length -gt $r.Text.Length -and ($a.Text.TrimStart(' ', "`t") -ceq $r.Text.TrimStart(' ', "`t")) -and ($a.Text.Substring(0, $a.Text.Length - $r.Text.TrimStart(' ', "`t").Length).Trim().Length -eq 0)) {
+    if (($tool -eq 'Word Fixer' -or $tool -eq 'Issue Fixer') -and $a.Num -and $a.Text.Length -gt $r.Text.Length -and ($a.Text.TrimStart(' ', "`t") -ceq $r.Text.TrimStart(' ', "`t")) -and ($a.Text.Substring(0, $a.Text.Length - $r.Text.TrimStart(' ', "`t").Length).Trim().Length -eq 0)) {
         return (IG-Row 'Expected' 'Space after list number' $loc $seg $r.Text $a.Text 'The tab / space after the list number is kept as text in front of the line, so the line looks exactly as before.')
     }
     $kind = 'Text'
@@ -377,7 +377,7 @@ $script:IG_Rules = @{
     'Alt Text Tool' = 'Allowed: alt text on pictures (it is not slide text). Any slide text change is flagged.'
     'Link Fixer'  = 'Allowed: hyperlink text rewritten in paragraphs that contain a hyperlink. Spacing or punctuation-only changes are always flagged.'
     'Skill Drill' = 'Allowed: only the document Title property is set (it is not body text). Any added, removed or changed text is flagged.'
-    'Issue Fixer' = 'Allowed: language tags, reading order, shape names, colours and title placeholders. No text may change; any text change is flagged.'
+    'Issue Fixer' = 'Allowed: language tags, reading order, shape names, colours and title placeholders; in Word files, typed list numbers may become real list numbering (list level fix). No other text may change; any text change is flagged.'
 }
 
 # ---------------------------------------------------------------- counts of things that have no text (slides, pictures, charts, tables, hyperlinks)
