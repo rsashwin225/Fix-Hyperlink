@@ -21,7 +21,7 @@
 # sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow, list numbers and their look) and puts
 # back anything that changed, again and again until nothing is left (up to 5 rounds). Only the heading styles and the list levels
 # differ from the original. Then a page check in Word compares where every paragraph sits on every page. Paragraphs are never joined.
-$WF_VERSION = '4.7'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '4.8'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -1627,6 +1627,134 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
             $report.Add("Lists: " + $run.Count + " line(s) under '" + $ht + "' made a real list (no marker is added, so the lines look the same)")
         }
 
+        # ---- 3f. LOUT lecture outline: every outline line sits on the SAME fixed list level, in ONE real multilevel list,
+        #      even when the original has no list there (typed "I." / "II." lines, or separate lists that start at "A."):
+        #      I = level 1, A = level 2, 1 = level 3, a = level 4, i = level 5, (a) = level 6, (i) = level 7.
+        #      The numbers and indents the reader sees stay the same.
+        $fixedOut = 0; $fixedTyped = 0
+        if ($script:Format -eq 'LOUT' -and $num) {
+            $ladderKinds = @('upperRoman', 'upperLetter', 'decimal', 'lowerLetter', 'lowerRoman', 'pLowerLetter', 'pLowerRoman', 'pDecimal')
+            $n2a = @{}; foreach ($n in $num.SelectNodes('/w:numbering/w:num', $nnsm)) { $n2a[(WAttr $n 'numId')] = $n }
+            $a2n = @{}; foreach ($a in $num.SelectNodes('/w:numbering/w:abstractNum', $nnsm)) { $a2n[(WAttr $a 'abstractNumId')] = $a }
+            $lvlOf = {
+                param($nid, $il)
+                if (-not $n2a.ContainsKey($nid)) { return $null }
+                $ov = $n2a[$nid].SelectSingleNode('w:lvlOverride[@w:ilvl="' + $il + '"]/w:lvl', $nnsm)
+                if ($ov) { return $ov }
+                $ab = WAttr (SSN $n2a[$nid] 'w:abstractNumId' $nnsm) 'val'
+                if (-not $a2n.ContainsKey($ab)) { return $null }
+                return $a2n[$ab].SelectSingleNode('w:lvl[@w:ilvl="' + $il + '"]', $nnsm)
+            }
+            $indOfNode = {
+                param($d)
+                if (-not $d) { return 'none' }
+                $l = WAttr $d 'left'; if (-not $l) { $l = WAttr $d 'start' }
+                return ([string][int]$l + '|' + [string][int](WAttr $d 'hanging') + '|' + [string][int](WAttr $d 'firstLine'))
+            }
+            $regions = New-Object System.Collections.Generic.List[object]; $cur = $null; $lastRoman = 0
+            foreach ($p in $paras) {
+                if (-not $p.ParentNode) { continue }
+                if (& $inBox $p) { continue }
+                $t = Get-ParaText $p $nsm
+                if (& $isHeadPara $p) { if ($t.Trim()) { $cur = $null; $lastRoman = 0 }; continue }
+                if (-not $t.Trim()) { continue }
+                $pn = $p.SelectSingleNode('w:pPr/w:numPr', $nsm)
+                $sn = Get-StyleChainValue $info (& $pStyleOf $p) 'numPr'
+                $nid = WAttr (SSN $pn 'w:numId' $nsm) 'val'; $il = WAttr (SSN $pn 'w:ilvl' $nsm) 'val'
+                if (-not $nid -and $sn) { $nid = WAttr (SSN $sn 'w:numId' $snsm) 'val'; if (-not $il) { $il = WAttr (SSN $sn 'w:ilvl' $snsm) 'val' } }
+                if (-not $il) { $il = '0' }
+                $mem = $null
+                if ($nid -and $nid -ne '0') {
+                    $lvN = & $lvlOf $nid $il
+                    if ($lvN) {
+                        $fm = WAttr (SSN $lvN 'w:numFmt' $nnsm) 'val'; $lt = [string](WAttr (SSN $lvN 'w:lvlText' $nnsm) 'val')
+                        $kd = switch ($fm) { 'upperRoman' { 'upperRoman' } 'upperLetter' { 'upperLetter' } 'decimal' { if ($lt -like '(*' -or $lt -match '\)$') { 'pDecimal' } else { 'decimal' } } 'lowerLetter' { if ($lt -like '(*' -or $lt -match '\)$') { 'pLowerLetter' } else { 'lowerLetter' } } 'lowerRoman' { if ($lt -like '(*' -or $lt -match '\)$') { 'pLowerRoman' } else { 'lowerRoman' } } default { $null } }
+                        if ($kd) { $mem = @{ p = $p; kind = $kd; lv = [array]::IndexOf($ladderKinds, $kd); real = $true; node = $lvN; fmt = $fm; text = $lt; ind = (& $indOfNode (SSN $lvN 'w:pPr/w:ind' $nnsm)) } }
+                    }
+                } else {
+                    $m = [regex]::Match($t, '^\s*([IVXLC]+)[\.\)](?:\s+|(?=[A-Za-z]))(?=\S)')
+                    if ($m.Success -and $m.Groups[1].Value -cmatch '^[IVXLC]+$') {
+                        $rv = ConvertFrom-Roman $m.Groups[1].Value
+                        if ($rv -eq $lastRoman + 1) { $mem = @{ p = $p; kind = 'upperRoman'; lv = 0; real = $false; len = $m.Length; value = $rv } }
+                    }
+                }
+                if ($mem) {
+                    if ($mem.kind -eq 'upperRoman') { $lastRoman = if ($mem.real) { $lastRoman + 1 } else { $mem.value } }
+                    if ($null -eq $cur) { $cur = New-Object System.Collections.Generic.List[object]; $regions.Add($cur) }
+                    $cur.Add($mem)
+                }
+            }
+            foreach ($rg in $regions) {
+                $nRom = @($rg | Where-Object { $_.kind -eq 'upperRoman' }).Count
+                $nTyped = @($rg | Where-Object { -not $_.real }).Count
+                if ($nRom -lt 2 -or $nTyped -lt 1 -or $rg.Count -le $nRom) { continue }
+                $uAbs = 1 + (@($num.SelectNodes('/w:numbering/w:abstractNum', $nnsm) | ForEach-Object { [int](WAttr $_ 'abstractNumId') }) + 0 | Measure-Object -Maximum).Maximum
+                $uNum = 1 + (@($num.SelectNodes('/w:numbering/w:num', $nnsm) | ForEach-Object { [int](WAttr $_ 'numId') }) + 0 | Measure-Object -Maximum).Maximum
+                $an = $num.CreateElement('w', 'abstractNum', $NS_W); Set-WAttr $an 'abstractNumId' ([string]$uAbs)
+                $mt = New-W $num 'multiLevelType'; Set-WAttr $mt 'val' 'multilevel'; [void]$an.AppendChild($mt)
+                $levelInd = @{}
+                for ($d = 0; $d -le 8; $d++) {
+                    $kd = if ($d -lt 8) { $ladderKinds[$d] } else { 'lowerLetter' }
+                    # template: the most used real level of this kind; typed lines take the indent of their own paragraph
+                    $mine = @($rg | Where-Object { $_.lv -eq $d })
+                    $tpl = $null; $bestN = 0; $cnt = @{}
+                    foreach ($x in @($mine | Where-Object { $_.real })) { $k0 = $x.fmt + '|' + $x.text + '|' + $x.ind; $cnt[$k0] = 1 + [int]$cnt[$k0]; if ($cnt[$k0] -gt $bestN) { $bestN = $cnt[$k0]; $tpl = $x } }
+                    $fmtName = switch ($kd) { 'pLowerRoman' { 'lowerRoman' } 'pLowerLetter' { 'lowerLetter' } 'pDecimal' { 'decimal' } default { $kd } }
+                    $txt = if ($kd -like 'p*') { '(%' + ($d + 1) + ')' } else { '%' + ($d + 1) + '.' }
+                    $indL = 720 * ($d + 1) / 2; $hang = 360; $indNode = $null; $rPrSrc = $null
+                    if ($tpl) {
+                        if ($tpl.text -match '^\(') { $txt = '(%' + ($d + 1) + ')' } elseif ($tpl.text -match '\)$') { $txt = '%' + ($d + 1) + ')' } else { $txt = '%' + ($d + 1) + '.' }
+                        $indNode = SSN $tpl.node 'w:pPr/w:ind' $nnsm; $rPrSrc = SSN $tpl.node 'w:rPr' $nnsm
+                    } elseif ($mine.Count -gt 0) {
+                        $pp = $mine[0].p
+                        $indNode = SSN $pp 'w:pPr/w:ind' $nsm
+                        if (-not $indNode) { $sp0 = Get-ChainProps $info $snsm (& $pStyleOf $pp) 'pPr'; if ($sp0.ContainsKey('ind')) { $indNode = $sp0['ind'] } }
+                    }
+                    if ($indNode) { $v = WAttr $indNode 'left'; if (-not $v) { $v = WAttr $indNode 'start' }; $indL = if ($v) { [int]$v } else { 0 }; $h = WAttr $indNode 'hanging'; $hang = if ($h) { [int]$h } else { 0 }; $fl = WAttr $indNode 'firstLine'; if (-not $h -and $fl) { $indL += [int]$fl } }
+                    $levelInd[$d] = (& $indOfNode $(if ($indNode) { $indNode } else { $null }))
+                    $lv0 = New-W $num 'lvl'; Set-WAttr $lv0 'ilvl' ([string]$d)
+                    # what follows the number: the most common one among the lines of this level (typed: the space or tab typed after it)
+                    $nTab = 0; $nSp = 0
+                    foreach ($x in $mine) {
+                        if ($x.real) { if ((WAttr (SSN $x.node 'w:suff' $nnsm) 'val') -eq 'space') { $nSp++ } else { $nTab++ } }
+                        else { $tt = Get-ParaText $x.p $nsm; $ch = if ($x.len -gt 0 -and $x.len -le $tt.Length) { $tt[$x.len - 1] } else { ' ' }; if ($ch -eq [char]9) { $nTab++ } else { $nSp++ } }
+                    }
+                    $sfx = if ($nSp -gt $nTab) { 'space' } elseif ($nTab -gt 0) { 'tab' } elseif ($hang -gt 0) { 'tab' } else { 'space' }
+                    foreach ($pair in @(@('start', '1'), @('numFmt', $fmtName), @('suff', $sfx), @('lvlText', $txt), @('lvlJc', 'left'))) { $x = New-W $num $pair[0]; Set-WAttr $x 'val' $pair[1]; [void]$lv0.AppendChild($x) }
+                    $lp = New-W $num 'pPr'; $ind = New-W $num 'ind'; Set-WAttr $ind 'left' ([string][int]$indL); if ($hang -gt 0) { Set-WAttr $ind 'hanging' ([string]$hang) } else { Set-WAttr $ind 'firstLine' '0' }; [void]$lp.AppendChild($ind); [void]$lv0.AppendChild($lp)
+                    if ($rPrSrc) { [void]$lv0.AppendChild($num.ImportNode($rPrSrc, $true)) }
+                    [void]$an.AppendChild($lv0)
+                    $levelInd[$d] = ([string][int]$indL + '|' + [string][int]$hang + '|0')
+                }
+                $firstNum = $num.SelectSingleNode('/w:numbering/w:num', $nnsm)
+                if ($firstNum) { [void]$num.DocumentElement.InsertBefore($an, $firstNum) } else { [void]$num.DocumentElement.AppendChild($an) }
+                $nn = $num.CreateElement('w', 'num', $NS_W); Set-WAttr $nn 'numId' ([string]$uNum)
+                $ai = New-W $num 'abstractNumId'; Set-WAttr $ai 'val' ([string]$uAbs); [void]$nn.AppendChild($ai)
+                $cleanup = $num.SelectSingleNode('/w:numbering/w:numIdMacAtCleanup', $nnsm)
+                if ($cleanup) { [void]$num.DocumentElement.InsertBefore($nn, $cleanup) } else { [void]$num.DocumentElement.AppendChild($nn) }
+                foreach ($mem in $rg) {
+                    $p = $mem.p
+                    $curInd = $null
+                    $pPr = $p.SelectSingleNode('w:pPr', $nsm); if (-not $pPr) { $pPr = New-W $doc 'pPr'; [void]$p.PrependChild($pPr) }
+                    $di = $pPr.SelectSingleNode('w:ind', $nsm)
+                    if (-not $mem.real) {
+                        $script:TypedRemoved[$p] = (Get-ParaText $p $nsm).Substring(0, $mem.len)
+                        Remove-LeadingChars $p $nsm $mem.len
+                        $fixedTyped++
+                    }
+                    foreach ($x in @($pPr.SelectNodes('w:numPr', $nsm))) { [void]$pPr.RemoveChild($x) }
+                    $pn = New-W $doc 'numPr'
+                    $il = New-W $doc 'ilvl'; Set-WAttr $il 'val' ([string]$mem.lv); [void]$pn.AppendChild($il)
+                    $ni = New-W $doc 'numId'; Set-WAttr $ni 'val' ([string]$uNum); [void]$pn.AppendChild($ni)
+                    [void]$pPr.AppendChild($pn); Sort-Kids $pPr $PPR_ORDER
+                    # a direct indent that equals the level's indent is not needed; a different one stays (the page looks the same)
+                    if ($di -and $di.ParentNode -and (& $indOfNode $di) -eq $levelInd[$mem.lv]) { [void]$pPr.RemoveChild($di) }
+                    $fixedOut++
+                }
+            }
+            if ($fixedOut) { $report.Add("Lists: $fixedOut lecture outline line(s) put on the fixed list levels in one real list (I = level 1, A = level 2, 1 = level 3, a = level 4, i = level 5, (a) = level 6, (i) = level 7, (1) = level 8)" + $(if ($fixedTyped) { " - $fixedTyped typed Roman line(s) (I. / II. ...) made real list items" } else { '' }) + " - same numbers shown") }
+        }
+
         # ---- checks the tool reports but does not change
         $prevH = 0
         foreach ($p in $paras) {
@@ -2535,6 +2663,13 @@ function Invoke-LookCheck([string]$orig, [string]$fixed, [switch]$NoPageCheck) {
     if ($r.Headings) { $allowed += ([string]$r.Headings + ' heading style(s) applied (the text keeps its look)') }
     if ($r.ListItems) { $allowed += ([string]$r.ListItems + ' list item(s) on real list levels') }
     if ($r.Labels) { $allowed += ([string]$r.Labels + ' typed number(s) / bullet(s) made Word numbering (the same numbers are shown)') }
+    # what the tool itself did to the lists (its own record), so every list change is shown even when the comparison counted none
+    $listLines = @(@($script:ToolReport) | Where-Object { $_ -and ([string]$_).StartsWith('Lists:') } | ForEach-Object { ([string]$_).Substring(6).Trim() })
+    if ($listLines.Count -gt 0) {
+        $allowed = @($allowed | Where-Object { $_ -notlike '*list item(s) on real list levels*' })
+        foreach ($ll in $listLines) { $allowed += ('List: ' + $ll); Write-Host ('Result: Document|List change|Fixed|' + ($ll -replace '[|\r\n]', ' ')) }
+    }
+    if ($listLines.Count -eq 0 -and -not $r.ListItems -and -not $r.Labels) { $allowed += 'List: no list level needed changing in this file' }
     if ($r.Headings) { Write-Host ('Result: Document|Heading styles applied|Fixed|' + $r.Headings + ' heading(s), look kept as in the original') }
     if ($r.ListItems) { Write-Host ('Result: Document|List levels set|Fixed|' + $r.ListItems + ' list item(s), the numbers shown stay the same') }
     if ($put -gt 0) { Write-Host ('Result: Document|Look check: put back to match the original|Fixed|' + $put + ' difference(s) in text, spacing, fonts, indents or list numbers put back in ' + $nRounds + ' round(s)') }
@@ -4091,6 +4226,7 @@ try {
             foreach ($l in $rep) { if ($l.StartsWith('CHECK')) { Write-Host ('  ' + $l) -ForegroundColor Yellow } else { Write-Host ('  ' + $l) } }
             # the remediated file must look exactly like the original (only headings and list levels differ): compare, put back, check again
             Write-Host 'Step: 5/6'
+            $script:ToolReport = @($rep)
             Invoke-LookCheck $f $out
             Write-Host ('  Saved: ' + $out) -ForegroundColor Green
             Add-WorkLog 'Word Fixer' $f $out
