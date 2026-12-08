@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>S4C Tools</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="s4c-hub-version" content="4.5">
+<meta name="s4c-hub-version" content="4.6">
 <style>
 :root{--sans:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
 --bg:#f4f6fb;--bg2:#ffffff;--card:#ffffff;--card2:#eef1f8;--line:#dfe4ee;--fg:#152033;--fg2:#44506a;--fg3:#77839b;
@@ -340,7 +340,7 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 /* ========== S4C Hub v2.0 — wired to real backend ========== */
 var TOKEN='__S4C_TOKEN__';
 var $=function(i){return document.getElementById(i)};
-var PAGE_VER='4.5';
+var PAGE_VER='4.6';
 
 /* ---- tool metadata ---- */
 var TOOLS=[
@@ -695,6 +695,8 @@ function drawLook(L){var c=$('lookCard');if(!L||!L.rounds){c.classList.add('hide
  var work=R.filter(function(r){return r.found>0});
  $('lkR').innerHTML=(work.length?work.map(function(r,i){return '<li><i>Round '+(i+1)+'</i><span><b>'+r.found+'</b> difference'+(r.found>1?'s':'')+' found, <b>'+r.fixed+'</b> put back</span></li>'}).join(''):'<li class="z"><i>Round 1</i><span><b>No differences</b> found</span></li>')+(left?'<li><i>Left</i><span>'+left+' could not be put back automatically (kept as is)</span></li>':(work.length?'<li class="z"><i>Round '+(work.length+1)+'</i><span><b>No differences</b> left</span></li>':''));
  $('lkA').innerHTML=(L.allowed||[]).map(function(a){return '<li>'+esc(a)+'</li>'}).join('')||'<li>None</li>';
+ var oldV=$('lkV');if(oldV&&oldV.parentNode)oldV.parentNode.removeChild(oldV);
+ var rv=L.review||[];if(rv.length){var dv=document.createElement('div');dv.id='lkV';dv.innerHTML='<p style="margin:12px 0 4px;font-weight:600">List review: '+rv.length+' place'+(rv.length>1?'s':'')+' to check by hand</p><ul>'+rv.slice(0,80).map(function(v){return '<li>'+(v.page!=null?'Page '+esc(String(v.page)):'Page unknown')+(v.heading?' (under &ldquo;'+esc(v.heading)+'&rdquo;)':'')+' - <b>'+esc(v.kind)+'</b>: &ldquo;'+esc(v.text)+'&rdquo; '+esc(v.why)+'</li>'}).join('')+'</ul>';$('lkA').parentNode.appendChild(dv)}
  $('lkBtn').style.display=JP&&JP.integrityReport?'':'none'}
 function openLook(){repOpen('integrity','Look check')}
 

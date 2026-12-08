@@ -21,7 +21,7 @@
 # sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow, list numbers and their look) and puts
 # back anything that changed, again and again until nothing is left (up to 5 rounds). Only the heading styles and the list levels
 # differ from the original. Paragraphs are never joined. (Version 5.4: the page check in Word was removed.)
-$WF_VERSION = '5.6'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '5.7'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -423,7 +423,7 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
         $defStyle = Get-DefaultParaStyle $sty $snsm
         $body = $doc.SelectSingleNode('/w:document/w:body', $nsm)
         $paras = @($body.SelectNodes('.//w:p', $nsm))
-        $script:OutlineStripped = 0; $script:OrigStyleName = @{}; $script:TypedRemoved = @{}; $script:Adopted = @{}; $script:LookOf = @{}; $script:Absorbed = @{}; $script:NewNumbering = $false; $script:MarkerAdded = @{}
+        $script:OutlineStripped = 0; $script:OrigStyleName = @{}; $script:TypedRemoved = @{}; $script:Adopted = @{}; $script:LookOf = @{}; $script:Absorbed = @{}; $script:UnsureIds = @{}; $script:NewNumbering = $false; $script:MarkerAdded = @{}
         # what the reader sees before the fix: text and list number of every paragraph
         $textBefore = @{}; foreach ($p in $paras) { $textBefore[$p] = Get-ParaText $p $nsm }
         $labelsBefore = Get-ListLabels $paras $nsm $sty $snsm $num $nnsm $defStyle
@@ -1377,6 +1377,7 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                 while ($stack.Count -gt $lv) { $stack.RemoveAt($stack.Count - 1) }
                 $stack.Add(@{ kind = $pick.kind; last = $pick.value })
                 $it.pick = $pick; $it.lv = $lv; $it.restart = $restart; $it.jump = $jump
+                if ($it.renum) { $uid = $it.p.GetAttribute('paraId', 'http://schemas.microsoft.com/office/word/2010/wordml'); if ($uid) { $script:UnsureIds[[string]$uid] = ('the typed number jumps (typed ' + (Format-Number $pick.kind $pick.typed) + ', the list counts ' + (Format-Number $pick.kind $pick.value) + ')') } }
                 if ($it.renum) { $script:RenumTexts += ((Get-ParaText $it.p $nsm).Substring([math]::Min($pick.len, (Get-ParaText $it.p $nsm).Length)).Trim()) }
                 if ($it.renum) { $script:RenumNotes += ("'" + (((Get-ParaText $it.p $nsm).Substring([math]::Min($pick.len, (Get-ParaText $it.p $nsm).Length)).Trim()) -replace '^(.{50}).+$', '$1...') + "' typed " + (Format-Number $pick.kind $pick.typed) + ' now ' + (Format-Number $pick.kind $pick.value)) }
             }
@@ -1721,7 +1722,8 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                                 # "i." after "h." is the next letter - unless the next line is "ii." (then it is the first Roman number of a sub-list)
                                 if ($asLet -and $asRom -and ($g2 -ceq 'i' -or $g2 -ceq 'v' -or $g2 -ceq 'x')) {
                                     $nx = Get-NextMarker $p $nsm
-                                    if ($nx -and $nx -cmatch '^[ivxlc]+$' -and (ConvertFrom-Roman $nx.ToUpperInvariant()) -eq (ConvertFrom-Roman $g2.ToUpperInvariant()) + 1) { $asLet = $false }
+                                    if ($nx -and $nx -cmatch '^[ivxlc]+$' -and (ConvertFrom-Roman $nx.ToUpperInvariant()) -eq (ConvertFrom-Roman $g2.ToUpperInvariant()) + 1) { $asLet = $false; $uid = $p.GetAttribute('paraId', 'http://schemas.microsoft.com/office/word/2010/wordml'); if ($uid) { $script:UnsureIds[[string]$uid] = ("'" + $g2 + ".' could be a letter or a Roman number - read as a Roman number because 'ii.' follows") } }
+                                    elseif ($asLet -and $asRom) { $uid = $p.GetAttribute('paraId', 'http://schemas.microsoft.com/office/word/2010/wordml'); if ($uid) { $script:UnsureIds[[string]$uid] = ("'" + $g2 + ".' could be a letter or a Roman number - read as the next letter") } }
                                 }
                                 if ($asLet -and -not ($asRom -and $g2 -ne 'i' -and $g2 -ne 'v' -and $g2 -ne 'x')) { $kd2 = 'lowerLetter'; $vl2 = [int][char]$g2 - 96 }
                                 elseif ($asRom) { $kd2 = 'lowerRoman'; $vl2 = ConvertFrom-Roman $g2.ToUpperInvariant() }
@@ -2879,6 +2881,115 @@ function Get-LookSidecar([string]$fixedPath) {
     return @{ Dir = $dir; Path = (Join-Path $dir ($h + '.tsv')) }
 }
 
+
+# ---- list review (version 5.7): where in the document (page, heading, first words) the lists still need a look.
+# Page numbers come from the page breaks Word saved in the original file (no Word is opened).
+function Read-MainParas([string]$path) {
+    $res = @{ paras = (New-Object System.Collections.Generic.List[object]); hasPages = $false }
+    try {
+        $W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+        $zip = [IO.Compression.ZipFile]::OpenRead($path)
+        try {
+            $xml = $null; $stx = $null
+            foreach ($en in $zip.Entries) {
+                if ($en.FullName -eq 'word/document.xml' -or $en.FullName -eq 'word/styles.xml') {
+                    $sr = New-Object IO.StreamReader($en.Open(), [Text.Encoding]::UTF8); $txt = $sr.ReadToEnd(); $sr.Close()
+                    $dd = New-Object Xml.XmlDocument; $dd.XmlResolver = $null; $dd.LoadXml($txt)
+                    if ($en.FullName -eq 'word/document.xml') { $xml = $dd } else { $stx = $dd }
+                }
+            }
+        } finally { $zip.Dispose() }
+        if (-not $xml) { return $res }
+        $styName = @{}; $styNum = @{}
+        if ($stx) { foreach ($st in $stx.GetElementsByTagName('style', $W)) { $id = $st.GetAttribute('styleId', $W); $nn = $st.GetElementsByTagName('name', $W); if ($nn.Count -gt 0) { $styName[$id] = $nn[0].GetAttribute('val', $W) }; if ($st.GetElementsByTagName('numId', $W).Count -gt 0) { $styNum[$id] = $true } } }
+        $hasLR = ($xml.GetElementsByTagName('lastRenderedPageBreak', $W).Count -gt 0)
+        $res.hasPages = $hasLR
+        $page = 1; $main = 0
+        foreach ($p in $xml.GetElementsByTagName('p', $W)) {
+            $skip = $false; $inTx = $false; $inTbl = $false
+            for ($x = $p.ParentNode; $x -ne $null; $x = $x.ParentNode) { $ln = $x.LocalName; if ($ln -eq 'txbxContent') { $inTx = $true } elseif ($ln -eq 'Fallback' -or $ln -eq 'del' -or $ln -eq 'moveFrom') { $skip = $true } elseif ($ln -eq 'tbl') { $inTbl = $true } }
+            if ($skip) { continue }
+            if ($inTx) { continue }
+            $sid = ''; $hasNum = $false; $pbb = $false
+            $ppr = $null; foreach ($c in $p.ChildNodes) { if ($c.LocalName -eq 'pPr') { $ppr = $c; break } }
+            if ($ppr) {
+                foreach ($c in $ppr.ChildNodes) { if ($c.LocalName -eq 'pStyle') { $sid = $c.GetAttribute('val', $W) } elseif ($c.LocalName -eq 'numPr') { $hasNum = $true } elseif ($c.LocalName -eq 'pageBreakBefore') { $pbb = $true } }
+            }
+            if (-not $hasNum -and $sid -and $styNum.ContainsKey($sid)) { $hasNum = $true }
+            if ((-not $hasLR) -and $pbb) { $page++ }
+            $seenText = $false; $pend = 0; $sb = New-Object Text.StringBuilder
+            foreach ($n in $p.GetElementsByTagName('*')) {
+                $ln = $n.LocalName
+                if ($ln -eq 't') { $seenText = $true; [void]$sb.Append($n.InnerText) }
+                elseif ($ln -eq 'lastRenderedPageBreak') { if (-not $seenText) { $page++ } else { $pend++ } }
+                elseif ($ln -eq 'br' -and (-not $hasLR) -and $n.GetAttribute('type', $W) -eq 'page') { $pend++ }
+            }
+            $nm = if ($sid -and $styName.ContainsKey($sid)) { [string]$styName[$sid] } else { $sid }
+            $res.paras.Add([pscustomobject]@{ Main = $main; Page = $page; Style = $nm; Text = $sb.ToString(); HasNum = $hasNum; InTbl = $inTbl; Id = $p.GetAttribute('paraId', 'http://schemas.microsoft.com/office/word/2010/wordml') })
+            $page += $pend; $main++
+        }
+    } catch { }
+    return $res
+}
+function Get-ListReview($lk, [string]$orig, [string]$fixed) {
+    $out = New-Object System.Collections.Generic.List[object]
+    $OP = Read-MainParas $orig; $RP = Read-MainParas $fixed
+    if ($OP.paras.Count -eq 0 -or $RP.paras.Count -eq 0) { return $out }
+    $isHead = { param($q) ([string]$q.Style) -match '^(?i)(heading\s*\d|title)$' }
+    $nearHead = @{}; $lastHead = ''
+    foreach ($q in $RP.paras) { if ((& $isHead $q) -and $q.Text.Trim()) { $lastHead = $q.Text.Trim() }; $nearHead[[int]$q.Main] = $lastHead }
+    $rById = @{}; foreach ($q in $RP.paras) { if ($q.Id) { $rById[[string]$q.Id] = $q } }
+    $add = {
+        param($om, $rm, [string]$kind, [string]$why, [string]$txt)
+        $pg = $null; if ($om -ge 0 -and $om -lt $OP.paras.Count -and $OP.hasPages) { $pg = $OP.paras[$om].Page }
+        $hd = ''; if ($rm -ge 0 -and $nearHead.ContainsKey([int]$rm)) { $hd = $nearHead[[int]$rm] }
+        $short = ($txt.Trim() -replace '\s+', ' '); if ($short.Length -gt 60) { $short = $short.Substring(0, 57) + '...' }
+        $hd2 = ($hd -replace '\s+', ' '); if ($hd2.Length -gt 40) { $hd2 = $hd2.Substring(0, 37) + '...' }
+        $out.Add([pscustomobject]@{ Page = $pg; Heading = $hd2; Kind = $kind; Why = $why; Text = $short; Order = $out.Count })
+    }
+    $ladder = { param([string]$lb)
+        if ($lb -cmatch '^[IVXLC]{2,}\.$') { return @(0) }
+        if ($lb -cmatch '^[IVXLC]\.$') { return @(0, 1) }
+        if ($lb -cmatch '^[A-Z]\.$') { return @(1) }
+        if ($lb -cmatch '^\d+\.$') { return @(2) }
+        if ($lb -cmatch '^[ivxlc]{2,}\.$') { return @(4) }
+        if ($lb -cmatch '^[ivxlc]\.$') { return @(3, 4) }
+        if ($lb -cmatch '^[a-z]\.$') { return @(3) }
+        return $null }
+    $inOutline = $false
+    $maps = @($lk.Map | Sort-Object { [int]$_.RMain })
+    $seenUnsure = @{}
+    foreach ($m in $maps) {
+        $om = [int]$m.OMain; $rm = [int]$m.RMain
+        if ($rm -lt 0 -or $rm -ge $RP.paras.Count) { continue }
+        $rpar = $RP.paras[$rm]; $opar = $(if ($om -ge 0 -and $om -lt $OP.paras.Count) { $OP.paras[$om] } else { $null })
+        if ($rpar.InTbl) { continue }
+        if (& $isHead $rpar) { $inOutline = $false; continue }
+        $rt = $rpar.Text
+        # 1. a number or letter typed by hand that did not become a real list
+        if (-not $m.RList -and $rt.Trim() -and $rt -match '^\s*\(?(\d{1,3}|[A-Za-z]{1,2}|[ivxlcIVXLC]{2,6})[\.\)]\s*\S' -and $rt.Trim().Length -le 400) {
+            & $add $om $rm 'List not defined' 'still typed by hand, not a real list' $rt; continue
+        }
+        # 2. a list in the original that is no longer a list
+        if ($m.OList -and -not $m.RList -and $rt.Trim() -and ([string]$m.OLabel).Trim() -match '[\w]') { & $add $om $rm 'List not defined' 'was a list in the original, no longer one' $rt; continue }
+        if (-not $m.RList) { continue }
+        # 3. the number shown differs from the original
+        $rl = ([string]$m.RLabel).Trim(); $ol = ''
+        if ($m.OList) { $ol = ([string]$m.OLabel).Trim() }
+        elseif ($opar -and $opar.Text -match '^\s*(\(?(?:\d{1,3}|[A-Za-z]{1,6})[\.\)])') { $ol = $Matches[1] }
+        if ($ol -and $rl -and $ol -ne $rl -and $ol -notmatch '^[^\w]+$') { & $add $om $rm 'Numbering differs' ("shows '" + $rl + "', the original showed '" + $ol + "'") $rt }
+        # 4. the level does not fit the ladder (checked inside the lecture outline only)
+        if ($rl -cmatch '^[IVXLC]+\.$' -and [int]$m.RLvl -eq 0) { $inOutline = $true }
+        if ($inOutline) {
+            $exp = & $ladder $rl
+            if ($exp -and [int]$m.RLvl -le 4 -and ($exp -notcontains [int]$m.RLvl)) { & $add $om $rm 'List level' ("'" + $rl + "' is on level " + ([int]$m.RLvl + 1) + ", the ladder puts it on level " + ($exp[0] + 1)) $rt }
+        }
+        # 5. lines the tool had to guess
+        if ($rpar.Id -and $script:UnsureIds.ContainsKey([string]$rpar.Id) -and -not $seenUnsure.ContainsKey([string]$rpar.Id)) { $seenUnsure[[string]$rpar.Id] = $true; & $add $om $rm 'Please check' ([string]$script:UnsureIds[[string]$rpar.Id]) $rt }
+    }
+    return $out
+}
+
 function Invoke-LookCheck([string]$orig, [string]$fixed, [switch]$NoPageCheck) {
     $t0 = Get-Date
     if (-not (Get-LookEngine)) {
@@ -2898,7 +3009,9 @@ function Invoke-LookCheck([string]$orig, [string]$fixed, [switch]$NoPageCheck) {
     if ($put -gt 0) { Write-Host ('  Look check: ' + $put + ' difference(s) from the original put back in ' + $nRounds + ' round(s) (text, spacing, fonts, indents, list numbers)') }
     else { Write-Host '  Look check: the remediated file already matched the original (only headings and list levels differ)' }
     $pc = $null   # (the page check in Word was removed in version 5.4)
-    $pageOf = if ($pc -and $pc.ran) { $pc.pageOf } else { @{} }
+    $pageOf = @{}
+    $origPages = $null
+    try { $origPages = Read-MainParas $orig; if ($origPages.hasPages) { foreach ($q in $origPages.paras) { $pageOf[[int]$q.Main] = $q.Page } } } catch { }
     $whereOf = { param($d) if ($d.OMain -ge 0 -and $pageOf.ContainsKey([int]$d.OMain)) { 'Page ' + $pageOf[[int]$d.OMain] } elseif ($d.Part -and $d.Part -ne 'word/document.xml') { ($d.Part -replace '^word/', '' -replace '\.xml$', '' -replace '\d+$', '') } elseif ($d.OIndex -ge 0) { 'Paragraph ' + ($d.OIndex + 1) } else { 'Paragraph' } }
     # ---- what is still different
     $left = New-Object System.Collections.Generic.List[object]
@@ -2922,12 +3035,38 @@ function Invoke-LookCheck([string]$orig, [string]$fixed, [switch]$NoPageCheck) {
     if ($put -gt 0) { Write-Host ('Result: Document|Look check: put back to match the original|Fixed|' + $put + ' difference(s) in text, spacing, fonts, indents or list numbers put back in ' + $nRounds + ' round(s)') }
     else { Write-Host 'Result: Document|Look check: matches the original|Fixed|Only headings and list levels differ' }
     foreach ($l in ($left | Select-Object -First 60)) { Write-Host ('Result: ' + $l.Where + '|Still different from the original|Needs review|' + (($l.What + ' - kept as is; check by hand') -replace '[|\r\n]', ' ')) }
+    # ---- list review: every list problem left in the file, with the page of the original, the heading above it and the first words
+    $review = @(); try { $review = @(Get-ListReview $r $orig $fixed) } catch { $review = @() }
+    # lines of the same kind on the same page and under the same heading are one entry ("first words ... and N more line(s)")
+    $grouped = New-Object System.Collections.Generic.List[object]; $gl = $null
+    foreach ($v in @($review | Sort-Object -Property Order)) {
+        $canGroup = ($v.Kind -eq 'List not defined' -or $v.Kind -eq 'List level')
+        if ($gl -and $canGroup -and $gl.Kind -eq $v.Kind -and [string]$gl.Page -eq [string]$v.Page -and $gl.Heading -eq $v.Heading) { $gl.More++ ; continue }
+        $gl = [pscustomobject]@{ Page = $v.Page; Heading = $v.Heading; Kind = $v.Kind; Why = $v.Why; Text = $v.Text; Order = $grouped.Count; More = 0 }
+        $grouped.Add($gl)
+    }
+    foreach ($v in $grouped) { if ($v.More -gt 0) { $v.Why = ($v.Why + ' - and ' + $v.More + ' more line(s) like it on this page') } }
+    $review = $grouped.ToArray()
+    $noPages = ($origPages -and -not $origPages.hasPages)
+    if ($review.Count -gt 0) {
+        $kinds = @($review | Group-Object Kind | ForEach-Object { [string]$_.Count + ' ' + $_.Name.ToLowerInvariant() })
+        Write-Host ('  CHECK: list review - ' + $review.Count + ' spot(s) to look at (' + ($kinds -join ', ') + '):') -ForegroundColor Yellow
+        foreach ($v in ($review | Sort-Object @{ Expression = { if ($null -eq $_.Page) { 99999 } else { [int]$_.Page } } }, Order | Select-Object -First 150)) {
+            $pg = if ($null -ne $v.Page) { 'Page ' + $v.Page } else { 'Page unknown' }
+            $hd = if ($v.Heading) { ' (under "' + $v.Heading + '")' } else { '' }
+            Write-Host ('  CHECK: ' + $pg + $hd + ' - ' + $v.Kind + ': "' + $v.Text + '" ' + $v.Why) -ForegroundColor Yellow
+            Write-Host ('Result: ' + $pg + $hd + '|' + $v.Kind + '|Needs review|"' + (($v.Text + '" - ' + $v.Why) -replace '[|\r\n]', ' '))
+        }
+        if ($review.Count -gt 150) { Write-Host ('Result: Document|List review|Needs review|' + ($review.Count - 150) + ' more spot(s) not listed') }
+        if ($noPages) { Write-Host 'Result: Document|List review: page numbers|Needs review|This file has no saved page breaks (open it in Word and save it once to get page numbers); the headings above are shown instead' }
+    } else { Write-Host 'Result: Document|List review|Fixed|No list problem found: every list is real, numbers match the original and levels follow the ladder' }
     $look = [ordered]@{
         secs = [math]::Round(((Get-Date) - $t0).TotalSeconds, 0)
         file = $fixed
         rounds = @($rounds | ForEach-Object { [ordered]@{ found = $_.Found; fixed = $_.Fixed } })
         pages = $(if ($pc -and $pc.ran) { [ordered]@{ ran = $true; total = $pc.pagesR; orig = $pc.pagesO; diff = @($pc.diff); view = $pc.view } } else { [ordered]@{ ran = $false; why = 'removed' } })
         left = @($left | Select-Object -First 60 | ForEach-Object { [ordered]@{ where = $_.Where; what = $_.What } })
+        review = @($review | Sort-Object @{ Expression = { if ($null -eq $_.Page) { 99999 } else { [int]$_.Page } } }, Order | Select-Object -First 150 | ForEach-Object { [ordered]@{ page = $_.Page; heading = $_.Heading; kind = $_.Kind; text = $_.Text; why = $_.Why } })
         allowed = $allowed
     }
     Write-Host ('Look: ' + (ConvertTo-Json -InputObject $look -Depth 9 -Compress))
