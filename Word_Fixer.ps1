@@ -20,8 +20,8 @@
 # Version 3.8: after the fix, a look check compares the remediated file with the original (text, spaces, tabs, punctuation, fonts,
 # sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow, list numbers and their look) and puts
 # back anything that changed, again and again until nothing is left (up to 5 rounds). Only the heading styles and the list levels
-# differ from the original. Then a page check in Word compares where every paragraph sits on every page. Paragraphs are never joined.
-$WF_VERSION = '5.3'   # shown at the start of the window; the updater compares this number with GitHub
+# differ from the original. Paragraphs are never joined. (Version 5.4: the page check in Word was removed.)
+$WF_VERSION = '5.4'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -380,7 +380,7 @@ function Step-ListLabels($state, $paras, [int]$upTo, $nsm, $sty, $snsm, $num, $n
 
 # ----------------------------------------------------------------- book format (chosen on the page, or found from the file name)
 # WF_FORMAT: AUTO (default) = from the file name, or LOUT / LPxx / EXLP / SESx / DCxx / STD. The text of the document is never changed.
-$WF_FORMAT_NAMES = @{ 'LOUT' = 'LOUT - Lecture Outline'; 'LPxx' = 'LPxx - Lesson Plan'; 'LPLN' = 'LPLN - Lesson Plan (Lecture Notes)'; 'EXLP' = 'EXLP - EMS Lesson Plan'; 'SESx' = 'SESx - Skill Sheet'; 'DCxx' = 'DCxx - Discussion Chapter'; 'STD' = 'Standard (no format)' }
+$WF_FORMAT_NAMES = @{ 'LOUT' = 'LOUT - Lecture Outline'; 'LOUT2' = 'LOUT - Lecture Outline (Format 2)'; 'LPxx' = 'LPxx - Lesson Plan'; 'LPLN' = 'LPLN - Lesson Plan (Lecture Notes)'; 'EXLP' = 'EXLP - EMS Lesson Plan'; 'SESx' = 'SESx - Skill Sheet'; 'DCxx' = 'DCxx - Discussion Chapter'; 'STD' = 'Standard (no format)' }
 function Get-WfFormat([string]$path) {
     $want = [string]$env:WF_FORMAT
     foreach ($k in $WF_FORMAT_NAMES.Keys) { if ($want -ieq $k) { return $k } }
@@ -439,7 +439,7 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
         if ($script:LessonPlan -or $loCount -ge 10) { $script:TeamBook = $true }
         # a format chosen on the page (or found in the file name) decides the team layout; otherwise the document is read as before
         if ($script:Format -eq 'LPxx') { $script:LessonPlan = $true; $script:TeamBook = $true }
-        elseif ($script:Format -eq 'LOUT') { $script:TeamBook = $true }
+        elseif ($script:Format -eq 'LOUT' -or $script:Format -eq 'LOUT2') { $script:TeamBook = $true }
         $joined = 0; $levelFixes = 0
 
         Write-Host ('    ' + 'Reading the document and finding headings...') -ForegroundColor DarkGray
@@ -575,8 +575,9 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
             # a line that carries a heading level of its own (outline level set on the paragraph) in a style that is not a heading
             $sid = & $pStyleOf $p; $sn = [string]$info[$sid].name
             $pol = WAttr (SSN $p 'w:pPr/w:outlineLvl' $nsm) 'val'
-            $isDecl = ($null -ne $pol -and $pol -ne '' -and [int]$pol -le 8 -and -not (Test-BuiltinHeading $sn) -and $sn -ine 'Title' -and -not $typedStyle.ContainsKey($sid) -and $t.Length -ge 2 -and $t.Length -le 100 -and $t -notmatch '[\.,;:]$' -and -not (& $inBox $p) -and -not (& $isListPara $p))
-            if (-not $isDecl -and $null -ne $pol -and $pol -ne '' -and [int]$pol -le 8 -and -not (Test-BuiltinHeading $sn) -and $sn -ine 'Title' -and -not $typedStyle.ContainsKey($sid) -and -not (& $inBox $p)) {
+            $romLine = ($script:TeamBook -and $t -cmatch '^(?:[IVXL]{1,6})\.\s')   # team rule: a Roman numeral line is a list item, never a heading
+            $isDecl = ($null -ne $pol -and $pol -ne '' -and [int]$pol -le 8 -and -not $romLine -and -not (Test-BuiltinHeading $sn) -and $sn -ine 'Title' -and -not $typedStyle.ContainsKey($sid) -and $t.Length -ge 2 -and $t.Length -le 100 -and $t -notmatch '[\.,;:]$' -and -not (& $inBox $p) -and -not (& $isListPara $p))
+            if (-not $isDecl -and $null -ne $pol -and $pol -ne '' -and [int]$pol -le 8 -and -not (Test-BuiltinHeading $sn) -and $sn -ine 'Title' -and ($romLine -or -not $typedStyle.ContainsKey($sid)) -and -not (& $inBox $p)) {
                 # a long sentence marked as a heading level by mistake: plain text again
                 foreach ($x in @($p.SelectNodes('w:pPr/w:outlineLvl', $nsm))) { [void]$x.ParentNode.RemoveChild($x) }; $script:OutlineStripped++
             }
@@ -899,7 +900,7 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
             # 3a3. a paragraph that sits in a list only on a HIDDEN level (number format "none", no text) shows no number or bullet at all:
             #      it is not a list item. Taking it out lets the real list below it start at level 1 (the look is put back by the look check).
             $hiddenOut = 0
-            foreach ($p in $(if (@('LOUT', 'LPLN') -contains $script:Format) { $paras } else { @() })) {
+            foreach ($p in $(if (@('LOUT', 'LOUT2', 'LPLN') -contains $script:Format) { $paras } else { @() })) {
                 $e = $eff[$p]
                 if (-not $e.numId -or $e.numId -eq '0' -or $e.heading -or -not $numToAbs.ContainsKey($e.numId) -or -not $absNode.ContainsKey($numToAbs[$e.numId])) { continue }
                 $lvN = $absNode[$numToAbs[$e.numId]].SelectSingleNode('w:lvl[@w:ilvl="' + $e.ilvl + '"]', $nnsm)
@@ -995,7 +996,7 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                     if ($parentOf.ContainsKey($ab) -and $mapOf.ContainsKey($parentOf[$ab][0])) { $pm = $mapOf[$parentOf[$ab][0]]; if ($pm.ContainsKey($parentOf[$ab][1])) { $base = $pm[$parentOf[$ab][1]] + 1 } }
                     $mm2 = @{}; for ($i = 0; $i -lt $lv.Count; $i++) { $mm2[[int]$lv[$i]] = [math]::Min(8, $base + $i) }
                     # team books keep their own levels, except a list that starts deeper than level 1 (its first levels are hidden): that one starts at level 1
-                    if ($script:TeamBook -and -not ($script:Format -eq 'LOUT' -and $lv.Count -gt 0 -and [int]$lv[0] -ge 1 -and -not $parentOf.ContainsKey($ab))) { $mm2 = @{}; foreach ($lx in $lv) { $mm2[[int]$lx] = [int]$lx } }
+                    if ($script:TeamBook -and -not (($script:Format -eq 'LOUT' -or $script:Format -eq 'LOUT2') -and $lv.Count -gt 0 -and [int]$lv[0] -ge 1 -and -not $parentOf.ContainsKey($ab))) { $mm2 = @{}; foreach ($lx in $lv) { $mm2[[int]$lx] = [int]$lx } }
                     $mapOf[$ab] = $mm2
                 }
                 foreach ($a0 in $m.abs.Keys) {
@@ -1632,7 +1633,7 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
         #      I = level 1, A = level 2, 1 = level 3, a = level 4, i = level 5, (a) = level 6, (i) = level 7.
         #      The numbers and indents the reader sees stay the same.
         $fixedOut = 0; $fixedTyped = 0; $outMember = @{}
-        if (@('LOUT', 'LPLN', 'LPxx') -contains $script:Format -and $num) {
+        if (@('LOUT', 'LOUT2', 'LPLN', 'LPxx') -contains $script:Format -and $num) {
             $ladderKinds = @('upperRoman', 'upperLetter', 'decimal', 'lowerLetter', 'lowerRoman', 'pLowerLetter', 'pLowerRoman', 'pDecimal')
             $n2a = @{}; foreach ($n in $num.SelectNodes('/w:numbering/w:num', $nnsm)) { $n2a[(WAttr $n 'numId')] = $n }
             $a2n = @{}; foreach ($a in $num.SelectNodes('/w:numbering/w:abstractNum', $nnsm)) { $a2n[(WAttr $a 'abstractNumId')] = $a }
@@ -1651,7 +1652,7 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                 $l = WAttr $d 'left'; if (-not $l) { $l = WAttr $d 'start' }
                 return ([string][int]$l + '|' + [string][int](WAttr $d 'hanging') + '|' + [string][int](WAttr $d 'firstLine'))
             }
-            $regions = New-Object System.Collections.Generic.List[object]; $cur = $null; $lastRoman = 0; $broken = $false
+            $regions = New-Object System.Collections.Generic.List[object]; $cur = $null; $lastRoman = 0; $broken = $false; $typLast = @{}
             foreach ($p in $paras) {
                 if (-not $p.ParentNode) { continue }
                 if (& $inBox $p) { continue }
@@ -1677,7 +1678,29 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                     $m = [regex]::Match($t, '^\s*([IVXLC]+)[\.\)](?:\s+|(?=[A-Za-z]))(?=\S)')
                     if ($m.Success -and $m.Groups[1].Value -cmatch '^[IVXLC]+$') {
                         $rv = ConvertFrom-Roman $m.Groups[1].Value
-                        if ($rv -eq $lastRoman + 1 -or $rv -eq 1) { $mem = @{ p = $p; kind = 'upperRoman'; lv = 0; real = $false; len = $m.Length; value = $rv } }
+                        if ($rv -eq $lastRoman + 1 -or $rv -eq 1) { if (-not ($m.Groups[1].Value -ceq 'I' -and $null -ne $cur -and [int]$typLast['upperLetter'] -eq 8)) { $mem = @{ p = $p; kind = 'upperRoman'; lv = 0; real = $false; len = $m.Length; value = $rv; tmpl = ('%' + $t.Substring($m.Groups[1].Index + $m.Groups[1].Length, 1)) } } }
+                    }
+                    # LOUT Format 2: every line of the outline has its number typed by hand (A. / 1. / a. / i. / (a) / (i)): read the number
+                    if (-not $mem -and $script:Format -eq 'LOUT2' -and $null -ne $cur) {
+                        $mk2 = [regex]::Match($t, '^\s*(\()?([0-9]{1,3}|[A-Za-z]{1,6})([\.\)])(?:\s+|(?=[^\s\d\.\)]))(?=\S)')
+                        if ($mk2.Success -and -not ($mk2.Groups[1].Success -and $mk2.Groups[3].Value -ne ')')) {
+                            $g2 = $mk2.Groups[2].Value; $par2 = $mk2.Groups[1].Success; $kd2 = $null; $vl2 = 0
+                            if ($g2 -match '^\d+$') { $kd2 = if ($par2 -or $mk2.Groups[3].Value -eq ')') { 'pDecimal' } else { 'decimal' }; $vl2 = [int]$g2 }
+                            elseif ($g2 -cmatch '^[A-Z]$' -and -not ($g2 -cmatch '^[IVXLC]$' -and (ConvertFrom-Roman $g2) -eq $lastRoman + 1 -and [int]$typLast['upperLetter'] + 1 -ne ([int][char]$g2 - 64))) { $kd2 = 'upperLetter'; $vl2 = [int][char]$g2 - 64 }
+                            elseif ($g2 -cmatch '^[a-z]+$') {
+                                $isRom = ($g2 -cmatch '^[ivxlc]+$')
+                                $asLet = ($g2.Length -eq 1) -and ([int]$typLast['lowerLetter'] + 1 -eq ([int][char]$g2 - 96))
+                                $asRom = $isRom -and (((ConvertFrom-Roman $g2.ToUpperInvariant()) -eq 1) -or ((ConvertFrom-Roman $g2.ToUpperInvariant()) -eq [int]$typLast['lowerRoman'] + 1))
+                                if ($asLet -and -not ($asRom -and $g2 -ne 'i' -and $g2 -ne 'v' -and $g2 -ne 'x')) { $kd2 = 'lowerLetter'; $vl2 = [int][char]$g2 - 96 }
+                                elseif ($asRom) { $kd2 = 'lowerRoman'; $vl2 = ConvertFrom-Roman $g2.ToUpperInvariant() }
+                                elseif ($g2.Length -eq 1) { $kd2 = 'lowerLetter'; $vl2 = [int][char]$g2 - 96 }
+                                if ($kd2 -and ($par2 -or $mk2.Groups[3].Value -eq ')')) { $kd2 = 'p' + $kd2.Substring(0, 1).ToUpperInvariant() + $kd2.Substring(1) }
+                            }
+                            if ($kd2) {
+                                $pat = if ($par2) { '(%)' } else { '%' + $mk2.Groups[3].Value }
+                                $mem = @{ p = $p; kind = $kd2; lv = [array]::IndexOf($ladderKinds, $kd2); real = $false; len = $mk2.Length; value = $vl2; tmpl = $pat; typedAny = $true }
+                            }
+                        }
                     }
                 }
                 if ($mem) {
@@ -1686,6 +1709,11 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                     if (-not $en) { $sp1 = Get-ChainProps $info $snsm (& $pStyleOf $p) 'pPr'; if ($sp1.ContainsKey('ind')) { $en = $sp1['ind'] } }
                     $mem.effNode = if ($en) { $en.CloneNode($true) } else { $null }
                     $mem.eff = & $indOfNode $en
+                    if ($mem.typedAny -or $mem.kind -eq 'upperRoman') {
+                        $ixK = [array]::IndexOf($ladderKinds, $mem.kind)
+                        foreach ($kk in @($typLast.Keys)) { if ([array]::IndexOf($ladderKinds, $kk) -gt $ixK) { $typLast[$kk] = 0 } }
+                        if ($mem.typedAny) { $typLast[$mem.kind] = $mem.value }
+                    }
                     if ($mem.kind -eq 'upperRoman') {
                         # the number the reader sees: typed, or the list number shown in the original
                         $rv2 = if ($mem.real) { $null } else { $mem.value }
@@ -1748,6 +1776,9 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                         if ($tpl.text -match '^\(') { $txt = '(%' + ($d + 1) + ')' } elseif ($tpl.text -match '\)$') { $txt = '%' + ($d + 1) + ')' } else { $txt = '%' + ($d + 1) + '.' }
                         $indNode = SSN $tpl.node 'w:pPr/w:ind' $nnsm; $rPrSrc = SSN $tpl.node 'w:rPr' $nnsm
                     } elseif ($mine.Count -gt 0) {
+                        # typed numbers only: the number looks as typed ("A." / "1)" / "(a)")
+                        $pc = @{}; foreach ($x in $mine) { if ($x.tmpl) { $pc[$x.tmpl] = 1 + [int]$pc[$x.tmpl] } }
+                        if ($pc.Count) { $best = ($pc.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 1).Key; $txt = if ($best -eq '(%)') { '(%' + ($d + 1) + ')' } else { '%' + ($d + 1) + $best.Substring(1) } }
                         $pp = $mine[0].p
                         $indNode = SSN $pp 'w:pPr/w:ind' $nsm
                         if (-not $indNode) { $sp0 = Get-ChainProps $info $snsm (& $pStyleOf $pp) 'pPr'; if ($sp0.ContainsKey('ind')) { $indNode = $sp0['ind'] } }
@@ -1756,12 +1787,12 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                     $levelInd[$d] = (& $indOfNode $(if ($indNode) { $indNode } else { $null }))
                     $lv0 = New-W $num 'lvl'; Set-WAttr $lv0 'ilvl' ([string]$d)
                     # what follows the number: the most common one among the lines of this level (typed: the space or tab typed after it)
-                    $nTab = 0; $nSp = 0
+                    $nTab = 0; $nSp = 0; $nNo = 0
                     foreach ($x in $mine) {
                         if ($x.real) { if ((WAttr (SSN $x.node 'w:suff' $nnsm) 'val') -eq 'space') { $nSp++ } else { $nTab++ } }
-                        else { $tt = Get-ParaText $x.p $nsm; $ch = if ($x.len -gt 0 -and $x.len -le $tt.Length) { $tt[$x.len - 1] } else { ' ' }; if ($ch -eq [char]9) { $nTab++ } else { $nSp++ } }
+                        else { $tt = Get-ParaText $x.p $nsm; $ch = if ($x.len -gt 0 -and $x.len -le $tt.Length) { $tt[$x.len - 1] } else { ' ' }; if ($ch -eq [char]9) { $nTab++ } elseif ($ch -eq ' ') { $nSp++ } else { $nNo++ } }
                     }
-                    $sfx = if ($nSp -gt $nTab) { 'space' } elseif ($nTab -gt 0) { 'tab' } elseif ($hang -gt 0) { 'tab' } else { 'space' }
+                    $sfx = if ($nNo -gt $nSp -and $nNo -gt $nTab) { 'nothing' } elseif ($nSp -gt $nTab) { 'space' } elseif ($nTab -gt 0) { 'tab' } elseif ($hang -gt 0) { 'tab' } else { 'space' }
                     $jc = 'left'; if ($tpl) { $jv = WAttr (SSN $tpl.node 'w:lvlJc' $nnsm) 'val'; if ($jv) { $jc = $jv } }
                     foreach ($pair in @(@('start', '1'), @('numFmt', $fmtName), @('suff', $sfx), @('lvlText', $txt), @('lvlJc', $jc))) { $x = New-W $num $pair[0]; Set-WAttr $x 'val' $pair[1]; [void]$lv0.AppendChild($x) }
                     $lp = New-W $num 'pPr'
@@ -1804,7 +1835,7 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
         #      the numbered items are list level 1 and the bullets right under a numbered item are level 2 (LOUT / LPLN / LPxx).
         #      Only the level changes: every number and bullet looks the same.
         $qaNum = 0; $qaBul = 0
-        if (@('LOUT', 'LPLN', 'LPxx') -contains $script:Format -and $num) {
+        if (@('LOUT', 'LOUT2', 'LPLN', 'LPxx') -contains $script:Format -and $num) {
             $q2n = @{}; foreach ($n in $num.SelectNodes('/w:numbering/w:num', $nnsm)) { $q2n[(WAttr $n 'numId')] = $n }
             $q2a = @{}; foreach ($a in $num.SelectNodes('/w:numbering/w:abstractNum', $nnsm)) { $q2a[(WAttr $a 'abstractNumId')] = $a }
             $qNumOf = {
@@ -2205,7 +2236,7 @@ function Invoke-TeamFormat($doc, $nsm, $sty, $snsm, $numRef, $nnsmRef, $info, [s
         $sid = & $pStyleId $p; $nm = & $styName $sid
         $m = [regex]::Match($nm, '^(?i)heading ([1-9])$')
         if ($m.Success) { $h = @{ p = $p; sid = $sid; lvl = [int]$m.Groups[1].Value; new = 0; pend = $false; parent = $null; text = $t }; $heads.Add($h); $prevHead = $h; $prevAny = $h; continue }
-        $isLine = ($nm -match '^(?i)LO[_\s]?1[_\s]?A$') -and $t.Length -le 80 -and -not (SSN $p 'w:pPr/w:numPr/w:numId' $nsm) -and -not (Get-StyleChainValue $info $sid 'numPr')
+        $isLine = ($script:Format -ne 'LOUT2') -and ($nm -match '^(?i)LO[_\s]?1[_\s]?A$') -and $t.Length -le 80 -and -not (SSN $p 'w:pPr/w:numPr/w:numId' $nsm) -and -not (Get-StyleChainValue $info $sid 'numPr')
         if ($isLine -and $prevAny -ne $null -and $prevAny.ContainsKey('parent')) { $h = @{ p = $p; sid = $sid; lvl = 0; new = 0; pend = $true; parent = $prevAny; text = $t }; $heads.Add($h); $prevAny = $h; continue }
         $prevAny = $null
     }
@@ -2745,7 +2776,7 @@ function Start-WordEditor([string[]]$files) {
 # After the fix the remediated file is compared with the original, paragraph by paragraph: text, spaces, tabs, punctuation,
 # fonts, sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow settings, the list numbers the
 # reader sees and their look. Anything that changed (other than the heading styles and the list levels) is put back, then the
-# file is checked again, up to 5 rounds. A page check in Word then compares where every paragraph sits on the page.
+# file is checked again, up to 5 rounds.
 $script:RenumTexts = @()
 function Get-LookEngine {
     if ('S4CLook.Engine' -as [type]) { return $true }
@@ -2761,143 +2792,6 @@ function Get-LookSidecar([string]$fixedPath) {
     $sha = [Security.Cryptography.SHA1]::Create()
     $h = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes(([IO.Path]::GetFullPath($fixedPath)).ToLowerInvariant()))).Replace('-', '')
     return @{ Dir = $dir; Path = (Join-Path $dir ($h + '.tsv')) }
-}
-
-# Word itself lays out both files: where every paragraph starts and ends on the page is compared, and the pages that differ
-# are saved as pictures (original and remediated) so S4C Tools can show them side by side with the differences marked
-function Save-PagePicture($doc, [int]$page, [string]$path, [double]$scale) {
-    $pg = $doc.ActiveWindow.ActivePane.Pages.Item($page)
-    $bits = [byte[]]$pg.EnhMetaFileBits
-    $ms = New-Object IO.MemoryStream(, $bits)
-    $mf = New-Object Drawing.Imaging.Metafile($ms)
-    $pw = 0; $ph = 0
-    try { $at = $doc.Range(0, 0).GoTo(1, 1, $page); $pw = [double]$at.PageSetup.PageWidth; $ph = [double]$at.PageSetup.PageHeight } catch { }   # (GoTo page n: wdGoToPage, wdGoToAbsolute)
-    if ($pw -le 0 -or $ph -le 0 -or $pw -gt 5000) { $pw = [double]$doc.PageSetup.PageWidth; $ph = [double]$doc.PageSetup.PageHeight }
-    $bmp = New-Object Drawing.Bitmap([int]($pw * $scale), [int]($ph * $scale))
-    $g = [Drawing.Graphics]::FromImage($bmp)
-    try {
-        $g.Clear([Drawing.Color]::White); $g.SmoothingMode = 'HighQuality'; $g.InterpolationMode = 'HighQualityBicubic'; $g.TextRenderingHint = 'AntiAliasGridFit'
-        $g.DrawImage($mf, 0, 0, $bmp.Width, $bmp.Height)
-        $bmp.Save($path, [Drawing.Imaging.ImageFormat]::Png)
-    } finally { $g.Dispose(); $bmp.Dispose(); $mf.Dispose(); $ms.Dispose() }
-    return @($pw, $ph)
-}
-function Invoke-PageCheck([string]$orig, [string]$fixed, $map) {
-    $res = [ordered]@{ ran = $false; why = ''; pagesO = 0; pagesR = 0; diff = @(); bad = @(); pageOf = @{}; secs = 0; view = $null }
-    if ($env:WF_PAGECHECK -eq '0') { $res.why = 'switched off'; return $res }
-    if ($env:OS -ne 'Windows_NT') { $res.why = 'Word is only available on Windows'; return $res }
-    $t0 = Get-Date
-    $word = $null; $own = $false; $docs = @(); $tmp = @()
-    try {
-        try { $word = New-Object -ComObject Word.Application } catch { $res.why = 'Microsoft Word could not be started on this PC'; return $res }
-        $own = (-not $word.Visible) -and ($word.Documents.Count -eq 0)
-        try { $word.DisplayAlerts = 0 } catch { }
-        $info = @()
-        foreach ($src in @($orig, $fixed)) {
-            # a copy, so a file that is open in Word on this PC can still be read
-            $cp = Join-Path ([IO.Path]::GetTempPath()) ('S4C_page_' + [guid]::NewGuid().ToString('N') + '.docx')
-            Copy-Item -LiteralPath $src -Destination $cp -Force; $tmp += $cp
-            $d = $word.Documents.Open($cp, $false, $true, $false); $docs += $d
-            try { $d.ActiveWindow.View.Type = 3 } catch { }
-            $d.Repaginate()
-            $list = New-Object System.Collections.Generic.List[object]
-            $p = $d.Paragraphs.First
-            while ($null -ne $p) {
-                $rg = $p.Range; $txt = [string]$rg.Text
-                $k = New-Object Text.StringBuilder; foreach ($ch in $txt.ToCharArray()) { if ([char]::IsLetterOrDigit($ch)) { [void]$k.Append($ch); if ($k.Length -ge 60) { break } } }
-                $list.Add([pscustomobject]@{ Key = $k.ToString(); Start = $rg.Start; End = $rg.End })
-                $p = $p.Next()
-                if (((Get-Date) - $t0).TotalSeconds -gt 240) { throw 'the page check took too long' }
-            }
-            $info += , @{ Doc = $d; Paras = $list; Pages = [int]$d.ComputeStatistics(2) }
-        }
-        $res.pagesO = $info[0].Pages; $res.pagesR = $info[1].Pages
-        $pos = @(0, 0)
-        $where = {
-            param($d, [int]$at)
-            $r = $d.Range($at, $at)
-            return @([int]$r.Information(3), [double]$r.Information(6), [double]$r.Information(5))   # page, from the top, from the left
-        }
-        # the box around a paragraph on its page (in points): from the left margin to the right margin, first line to last line
-        $boxOf = {
-            param($d, $para, $start, $end)
-            $r = $d.Range($para.Start, $para.Start); $ps = $r.PageSetup
-            $fs = [double]$d.Range($para.Start, [math]::Max($para.Start, $para.End - 1)).Font.Size; if ($fs -le 0 -or $fs -gt 200) { $fs = 12 }
-            $y1 = if ($end[0] -eq $start[0]) { $end[1] + $fs * 1.3 } else { [double]$ps.PageHeight - [double]$ps.BottomMargin }
-            return @([math]::Round([double]$ps.LeftMargin - 8, 1), [math]::Round($start[1] - 3, 1), [math]::Round([double]$ps.PageWidth - [double]$ps.RightMargin + 8, 1), [math]::Round($y1 + 3, 1))
-        }
-        foreach ($m in $map) {
-            if (-not $m.OKey -or -not $m.RKey) { continue }
-            $hit = @($null, $null)
-            for ($s = 0; $s -lt 2; $s++) {
-                $key = if ($s -eq 0) { $m.OKey } else { $m.RKey }
-                $L = $info[$s].Paras
-                for ($q = $pos[$s]; $q -lt [math]::Min($L.Count, $pos[$s] + 40); $q++) { if ($L[$q].Key -eq $key) { $hit[$s] = $q; break } }
-            }
-            if ($null -eq $hit[0] -or $null -eq $hit[1]) { continue }
-            $pos[0] = $hit[0] + 1; $pos[1] = $hit[1] + 1
-            $po = $info[0].Paras[$hit[0]]; $pr = $info[1].Paras[$hit[1]]
-            $a = & $where $info[0].Doc ($po.Start + [int]$m.OSkip)
-            $b = & $where $info[1].Doc ($pr.Start + [int]$m.RSkip)
-            $ae = & $where $info[0].Doc ([math]::Max($po.Start, $po.End - 1))
-            $be = & $where $info[1].Doc ([math]::Max($pr.Start, $pr.End - 1))
-            $res.pageOf[[int]$m.OMain] = $a[0]
-            $why = @()
-            if ($a[0] -ne $b[0]) { $why += ('starts on page ' + $b[0] + ' instead of page ' + $a[0]) }
-            elseif ([math]::Abs($a[1] - $b[1]) -gt 1) { $why += ('starts ' + [math]::Round([math]::Abs($a[1] - $b[1]), 1) + ' pt ' + $(if ($b[1] -gt $a[1]) { 'lower' } else { 'higher' })) }
-            # a number made continuous on purpose (XV. became VIII.) is narrower or wider: the text beside it may move sideways, that is expected
-            $listWrong = $false
-            if (-not $m.Allowed -and ($m.OList -or $m.RList)) {
-                $lblDiff = ($m.OLabel -and $m.RLabel -and $m.OLabel -ne $m.RLabel)
-                if ($lblDiff -or [math]::Abs($a[2] - $b[2]) -gt 1) { $listWrong = $true; $why += ('list levels are not proper' + $(if ($lblDiff) { ' (the list number shows "' + $m.RLabel + '" here, "' + $m.OLabel + '" in the original)' } else { '' })) }
-            }
-            elseif (-not $m.Allowed -and [math]::Abs($a[2] - $b[2]) -gt 1) { $why += ('text starts ' + [math]::Round([math]::Abs($a[2] - $b[2]), 1) + ' pt more to the ' + $(if ($b[2] -gt $a[2]) { 'right' } else { 'left' })) }
-            if (-not $why.Count -and -not $m.Allowed -and ($ae[0] -ne $be[0] -or [math]::Abs($ae[1] - $be[1]) -gt 1)) { $why += 'its last line sits in a different place (the lines break differently)' }
-            if ($why.Count) {
-                $ob = & $boxOf $info[0].Doc $po $a $ae; $rb = & $boxOf $info[1].Doc $pr $b $be
-                $res.bad += , [pscustomobject]@{ OMain = [int]$m.OMain; RMain = [int]$m.RMain; Page = $a[0]; RPage = $b[0]; Why = ($why -join '; '); Text = [string]$m.Text; OBox = $ob; RBox = $rb; List = $listWrong; OLvl = [int]$m.OLvl; RLvl = [int]$m.RLvl; OLabel = [string]$m.OLabel; RLabel = [string]$m.RLabel }
-            }
-            if (((Get-Date) - $t0).TotalSeconds -gt 300) { throw 'the page check took too long' }
-        }
-        $res.diff = @($res.bad | ForEach-Object { $_.Page } | Sort-Object -Unique)
-        $res.ran = $true
-        # ---- pictures of the pages that differ (original page n beside remediated page n), for the page view
-        try {
-            Add-Type -AssemblyName System.Drawing -ErrorAction Stop
-            $base = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { [IO.Path]::GetTempPath() }
-            $pvRoot = Join-Path (Join-Path $base 'S4C_Tools') 'PageView'
-            if (-not (Test-Path -LiteralPath $pvRoot)) { [void](New-Item -ItemType Directory -Path $pvRoot -Force) }
-            # pictures older than 7 days are cleared
-            foreach ($old in @(Get-ChildItem -LiteralPath $pvRoot -Directory -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-7) })) { try { Remove-Item -LiteralPath $old.FullName -Recurse -Force -ErrorAction SilentlyContinue } catch { } }
-            $key = [guid]::NewGuid().ToString('N')
-            $dir = Join-Path $pvRoot $key; [void](New-Item -ItemType Directory -Path $dir -Force)
-            $pages = @()
-            # the page is drawn from Word's own page picture (vector), large enough to stay sharp when zoomed
-            $shot = {
-                param([int]$s, [int]$n, [string]$file)
-                return (Save-PagePicture $info[$s].Doc $n $file 4)
-            }
-            foreach ($n in @($res.diff | Select-Object -First 25)) {
-                $pg = [ordered]@{ n = [int]$n; w = 612; h = 792; o = ''; r = ''; issues = @() }
-                try { $wh = & $shot 0 $n (Join-Path $dir ('o-' + $n + '.png')); $pg.o = 'o-' + $n + '.png'; $pg.w = [math]::Round($wh[0], 1); $pg.h = [math]::Round($wh[1], 1) } catch { }
-                if ($n -le $info[1].Pages) { try { [void](& $shot 1 $n (Join-Path $dir ('r-' + $n + '.png'))); $pg.r = 'r-' + $n + '.png' } catch { } }
-                foreach ($b in @($res.bad | Where-Object { $_.Page -eq $n })) {
-                    $pg.issues += , [ordered]@{ box = @($b.OBox); rbox = $(if ($b.RPage -eq $n) { @($b.RBox) } else { $null }); what = ($b.Why.Substring(0, 1).ToUpper() + $b.Why.Substring(1)); text = $b.Text; list = [bool]$b.List; rmain = [int]$b.RMain; lvl = [int]$b.RLvl + 1; olvl = [int]$b.OLvl + 1; olabel = $b.OLabel; rlabel = $b.RLabel }
-                }
-                $pages += , $pg
-                if (((Get-Date) - $t0).TotalSeconds -gt 360) { break }
-            }
-            if (@($pages | Where-Object { $_.o }).Count) { $res.view = [ordered]@{ key = $key; pages = $pages } } else { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
-        } catch { }
-    } catch { $res.why = [string]$_.Exception.Message; $res.ran = $false }
-    finally {
-        foreach ($d in $docs) { try { $d.Close(0) } catch { } ; try { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($d) } catch { } }
-        if ($word) { if ($own) { try { $word.Quit(0) } catch { } }; try { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($word) } catch { } }
-        foreach ($f in $tmp) { try { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } catch { } }
-        [GC]::Collect(); [GC]::WaitForPendingFinalizers()
-    }
-    $res.secs = [math]::Round(((Get-Date) - $t0).TotalSeconds, 1)
-    return $res
 }
 
 function Invoke-LookCheck([string]$orig, [string]$fixed, [switch]$NoPageCheck) {
@@ -2918,17 +2812,7 @@ function Invoke-LookCheck([string]$orig, [string]$fixed, [switch]$NoPageCheck) {
     $nRounds = @($rounds | Where-Object { $_.Fixed -gt 0 }).Count
     if ($put -gt 0) { Write-Host ('  Look check: ' + $put + ' difference(s) from the original put back in ' + $nRounds + ' round(s) (text, spacing, fonts, indents, list numbers)') }
     else { Write-Host '  Look check: the remediated file already matched the original (only headings and list levels differ)' }
-    # ---- page check in Word
-    $pc = $null
-    if (-not $NoPageCheck) {
-        Write-Host 'Step: 6/6'
-        Write-Host '  Page check: opening both files in Word to compare every page...'
-        $pc = Invoke-PageCheck $orig $fixed @($r.Map)
-        if ($pc.ran) {
-            if ($pc.bad.Count -eq 0 -and $pc.pagesO -eq $pc.pagesR) { Write-Host ('  Page check: all ' + $pc.pagesO + ' page(s) match the original (' + $pc.secs + ' s)') }
-            else { Write-Host ('  CHECK: page check - ' + $pc.diff.Count + ' page(s) differ from the original (pages ' + ($pc.diff -join ', ') + '); the original has ' + $pc.pagesO + ' page(s), the remediated file ' + $pc.pagesR) -ForegroundColor Yellow }
-        } else { Write-Host ('  Page check could not run: ' + $pc.why) -ForegroundColor Yellow }
-    }
+    $pc = $null   # (the page check in Word was removed in version 5.4)
     $pageOf = if ($pc -and $pc.ran) { $pc.pageOf } else { @{} }
     $whereOf = { param($d) if ($d.OMain -ge 0 -and $pageOf.ContainsKey([int]$d.OMain)) { 'Page ' + $pageOf[[int]$d.OMain] } elseif ($d.Part -and $d.Part -ne 'word/document.xml') { ($d.Part -replace '^word/', '' -replace '\.xml$', '' -replace '\d+$', '') } elseif ($d.OIndex -ge 0) { 'Paragraph ' + ($d.OIndex + 1) } else { 'Paragraph' } }
     # ---- what is still different
@@ -2952,14 +2836,12 @@ function Invoke-LookCheck([string]$orig, [string]$fixed, [switch]$NoPageCheck) {
     if ($r.ListItems) { Write-Host ('Result: Document|List levels set|Fixed|' + $r.ListItems + ' list item(s), the numbers shown stay the same') }
     if ($put -gt 0) { Write-Host ('Result: Document|Look check: put back to match the original|Fixed|' + $put + ' difference(s) in text, spacing, fonts, indents or list numbers put back in ' + $nRounds + ' round(s)') }
     else { Write-Host 'Result: Document|Look check: matches the original|Fixed|Only headings and list levels differ' }
-    if ($pc -and $pc.ran) { Write-Host ('Result: Document|Page check in Word|' + $(if ($pc.diff.Count) { 'Needs review' } else { 'Fixed' }) + '|' + ($pc.pagesO - $pc.diff.Count) + ' of ' + $pc.pagesO + ' page(s) match the original') }
-    elseif ($pc) { Write-Host ('Result: Document|Page check in Word could not run|Needs review|' + ($pc.why -replace '[|\r\n]', ' ')) }
     foreach ($l in ($left | Select-Object -First 60)) { Write-Host ('Result: ' + $l.Where + '|Still different from the original|Needs review|' + (($l.What + ' - kept as is; check by hand') -replace '[|\r\n]', ' ')) }
     $look = [ordered]@{
         secs = [math]::Round(((Get-Date) - $t0).TotalSeconds, 0)
         file = $fixed
         rounds = @($rounds | ForEach-Object { [ordered]@{ found = $_.Found; fixed = $_.Fixed } })
-        pages = $(if ($pc -and $pc.ran) { [ordered]@{ ran = $true; total = $pc.pagesR; orig = $pc.pagesO; diff = @($pc.diff); view = $pc.view } } else { [ordered]@{ ran = $false; why = $(if ($pc) { $pc.why } else { 'not run' }) } })
+        pages = $(if ($pc -and $pc.ran) { [ordered]@{ ran = $true; total = $pc.pagesR; orig = $pc.pagesO; diff = @($pc.diff); view = $pc.view } } else { [ordered]@{ ran = $false; why = 'removed' } })
         left = @($left | Select-Object -First 60 | ForEach-Object { [ordered]@{ where = $_.Where; what = $_.What } })
         allowed = $allowed
     }
@@ -2974,8 +2856,7 @@ function Invoke-LookCheck([string]$orig, [string]$fixed, [switch]$NoPageCheck) {
         $n = 0
         foreach ($d in @($r.Log)) { $n++; if ($n -gt 3000) { break }; [void]$sb.AppendLine((@($n, (& $whereOf $d), (& $cl $d.Kind), (& $cl $d.Orig), (& $cl $d.Rem), $d.Round, $d.Status, (& $cl $d.Where)) -join "`t")) }
         foreach ($d in @($r.Left)) { $n++; [void]$sb.AppendLine((@($n, (& $whereOf $d), (& $cl $d.Kind), (& $cl $d.Orig), (& $cl $d.Rem), '-', 'Still different - check by hand', (& $cl $d.Where)) -join "`t")) }
-        if ($pc -and $pc.ran) { foreach ($b in $pc.bad) { $n++; [void]$sb.AppendLine((@($n, ('Page ' + $b.Page), 'Layout (page check in Word)', '', (& $cl $b.Why), '-', 'Still different - check by hand', (& $cl $b.Text)) -join "`t")) } }
-        $sum = @('#summary', ('Rounds: ' + (@($rounds | ForEach-Object { [string]$_.Found + ' found / ' + [string]$_.Fixed + ' put back' }) -join ', ')), ('Still different: ' + $left.Count), $(if ($pc -and $pc.ran) { 'Page check: ' + ($pc.pagesO - $pc.diff.Count) + ' of ' + $pc.pagesO + ' page(s) match' } elseif ($pc) { 'Page check could not run: ' + $pc.why } else { 'Page check: not run' })) -join "`t"
+        $sum = @('#summary', ('Rounds: ' + (@($rounds | ForEach-Object { [string]$_.Found + ' found / ' + [string]$_.Fixed + ' put back' }) -join ', ')), ('Still different: ' + $left.Count)) -join "`t"
         [void]$sb.AppendLine($sum)
         [IO.File]::WriteAllText($sc.Path, $sb.ToString(), (New-Object Text.UTF8Encoding($false)))
     } catch { } }
@@ -4497,13 +4378,13 @@ try {
     foreach ($f in $files) {
         $f = [IO.Path]::GetFullPath($f)
         Write-Host ('Fixing: ' + [IO.Path]::GetFileName($f))
-        Write-Host 'Step: 1/6'
+        Write-Host 'Step: 1/5'
         try {
             $out = [IO.Path]::Combine([IO.Path]::GetDirectoryName($f), [IO.Path]::GetFileNameWithoutExtension($f) + $(if ($env:S4C_AUTO -eq '1') { ' Remediated.docx' } else { ' Fixed.docx' }))
             $rep = Repair-Docx $f $out
             foreach ($l in $rep) { if ($l.StartsWith('CHECK')) { Write-Host ('  ' + $l) -ForegroundColor Yellow } else { Write-Host ('  ' + $l) } }
             # the remediated file must look exactly like the original (only headings and list levels differ): compare, put back, check again
-            Write-Host 'Step: 5/6'
+            Write-Host 'Step: 5/5'
             $script:ToolReport = @($rep)
             Invoke-LookCheck $f $out
             Write-Host ('  Saved: ' + $out) -ForegroundColor Green

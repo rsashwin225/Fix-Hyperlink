@@ -1,5 +1,5 @@
 # S4C HUB SCRIPT - the S4C Tools window. Runs a small page on this PC only (http://localhost) and opens it
-# S4C-FILE-VERSION: 5.7
+# S4C-FILE-VERSION: 5.8
 # in the browser. From the page you pick a tool, it checks GitHub for that one tool, then opens the tool
 # in its own window exactly as before. Close this window to close S4C Tools.
 $ErrorActionPreference = 'Stop'
@@ -239,80 +239,6 @@ function Read-Status([string]$text) {
     return [ordered]@{ status = $st; message = $msg; reason = $reason }
 }
 
-# ---------------------------------------------------------------- page view: set the list level of chosen paragraphs and save a NEW file (the Remediated file is never changed)
-function Set-ListLevels([string]$src, $items) {
-    $r = [ordered]@{ ok = $false; error = ''; file = ''; changed = 0 }
-    try {
-        Add-Type -AssemblyName System.IO.Compression -ErrorAction SilentlyContinue; Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
-        $base = [regex]::Replace($src, '(?i) Remediated( \d+)?\.docx$', ''); $n = 2; $dst = $base + ' Remediated 2.docx'
-        while (Test-Path -LiteralPath $dst) { $n++; $dst = $base + ' Remediated ' + $n + '.docx' }
-        Copy-Item -LiteralPath $src -Destination $dst -Force
-        try { Set-ItemProperty -LiteralPath $dst -Name IsReadOnly -Value $false } catch { }
-        $W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
-        $want = @{}; foreach ($it in @($items)) { $want[[int]$it.main] = [math]::Max(0, [math]::Min(8, [int]$it.level - 1)) }
-        $zip = [IO.Compression.ZipFile]::Open($dst, 'Update')
-        try {
-            $rd = { param($nm) $e = $zip.GetEntry($nm); if (-not $e) { return $null }; $sr = New-Object IO.StreamReader($e.Open(), [Text.Encoding]::UTF8); try { return $sr.ReadToEnd() } finally { $sr.Close() } }
-            $docXml = & $rd 'word/document.xml'; if (-not $docXml) { throw 'word/document.xml is missing' }
-            $doc = New-Object Xml.XmlDocument; $doc.PreserveWhitespace = $true; $doc.LoadXml($docXml)
-            # the numbering a style gives (when a paragraph has no list of its own)
-            $styXml = & $rd 'word/styles.xml'; $sty = $null; if ($styXml) { $sty = New-Object Xml.XmlDocument; $sty.LoadXml($styXml) }
-            $styNum = { param($id)
-                $seen = @{}
-                while ($id -and -not $seen[$id] -and $sty) {
-                    $seen[$id] = 1; $node = $null
-                    foreach ($st in $sty.GetElementsByTagName('style', $W)) { if ($st.GetAttribute('styleId', $W) -eq $id) { $node = $st; break } }
-                    if (-not $node) { return $null }
-                    foreach ($c in $node.GetElementsByTagName('numId', $W)) { return $c.GetAttribute('val', $W) }
-                    $bo = $null; foreach ($c in $node.ChildNodes) { if ($c.LocalName -eq 'basedOn') { $bo = $c.GetAttribute('val', $W) } }
-                    $id = $bo
-                }
-                return $null }
-            $later = @('suppressLineNumbers', 'pBdr', 'shd', 'tabs', 'suppressAutoHyphens', 'kinsoku', 'wordWrap', 'overflowPunct', 'topLinePunct', 'autoSpaceDE', 'autoSpaceDN', 'bidi', 'adjustRightInd', 'snapToGrid', 'spacing', 'ind', 'contextualSpacing', 'mirrorIndents', 'suppressOverlap', 'jc', 'textDirection', 'textAlignment', 'textboxTightWrap', 'outlineLvl', 'divId', 'cnfStyle', 'rPr', 'sectPr', 'pPrChange')
-            $kid = { param($par, $nm) foreach ($c in $par.ChildNodes) { if ($c.NodeType -eq 'Element' -and $c.LocalName -eq $nm -and $c.NamespaceURI -eq $W) { return $c } }; return $null }
-            $main = 0
-            foreach ($p in @($doc.GetElementsByTagName('p', $W))) {
-                $skip = $false; $inTx = $false
-                for ($x = $p.ParentNode; $x -ne $null; $x = $x.ParentNode) {
-                    if ($x.LocalName -eq 'Fallback') { $skip = $true }
-                    if ($x.NamespaceURI -eq $W -and ($x.LocalName -eq 'del' -or $x.LocalName -eq 'moveFrom')) { $skip = $true }
-                    if ($x.LocalName -eq 'txbxContent') { $inTx = $true }
-                }
-                if ($skip) { continue }
-                if ($inTx) { continue }
-                $idx = $main; $main++
-                if (-not $want.ContainsKey($idx)) { continue }
-                $pPr = & $kid $p 'pPr'
-                if (-not $pPr) { $pPr = $doc.CreateElement('w', 'pPr', $W); [void]$p.InsertBefore($pPr, $p.FirstChild) }
-                $np = & $kid $pPr 'numPr'; $numId = $null
-                if ($np) { $ni = & $kid $np 'numId'; if ($ni) { $numId = $ni.GetAttribute('val', $W) } }
-                if (-not $numId) { $ps = & $kid $pPr 'pStyle'; $numId = & $styNum $(if ($ps) { $ps.GetAttribute('val', $W) } else { $null }) }
-                if (-not $numId -or $numId -eq '0') { continue }
-                if (-not $np) {
-                    $np = $doc.CreateElement('w', 'numPr', $W); $ref = $null
-                    foreach ($c in $pPr.ChildNodes) { if ($c.NodeType -eq 'Element' -and ($later -contains $c.LocalName)) { $ref = $c; break } }
-                    if ($ref) { [void]$pPr.InsertBefore($np, $ref) } else { [void]$pPr.AppendChild($np) }
-                }
-                $il = & $kid $np 'ilvl'
-                if (-not $il) { $il = $doc.CreateElement('w', 'ilvl', $W); [void]$np.InsertBefore($il, $np.FirstChild) }
-                $il.SetAttribute('val', $W, [string]$want[$idx])
-                $ni = & $kid $np 'numId'
-                if (-not $ni) { $ni = $doc.CreateElement('w', 'numId', $W); [void]$np.AppendChild($ni) }
-                $ni.SetAttribute('val', $W, [string]$numId)
-                # the level's own indent applies: a direct indent left from before would hide the new level
-                $ind = & $kid $pPr 'ind'; if ($ind) { [void]$pPr.RemoveChild($ind) }
-                $r.changed++
-            }
-            if ($r.changed -gt 0) {
-                $e = $zip.GetEntry('word/document.xml'); $bytes = (New-Object Text.UTF8Encoding($false)).GetBytes($doc.OuterXml)
-                $st = $e.Open(); try { $st.SetLength(0); $st.Write($bytes, 0, $bytes.Length) } finally { $st.Close() }
-            }
-        } finally { $zip.Dispose() }
-        if ($r.changed -eq 0) { Remove-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue; $r.error = 'None of these paragraphs is in a list that can be changed.'; return $r }
-        $r.ok = $true; $r.file = $dst
-    } catch { $r.error = $_.Exception.Message }
-    return $r
-}
 # ---------------------------------------------------------------- jobs: GitHub check, then the tool in its own window
 $jobs = @{}
 $script:ghCache = @{}
@@ -479,6 +405,8 @@ function Read-XlsxRows([string]$path) {
 $hubVerRx = '# S4C-FILE-VERSION: ([0-9.]+)'
 function Get-HubVer { try { $m = [regex]::Match([IO.File]::ReadAllText($PSCommandPath), $hubVerRx); if ($m.Success) { return [version]$m.Groups[1].Value } } catch {}; return $null }
 $startVer = Get-HubVer
+# the page pictures of the old page check (removed in Word Tool 5.4) are not used any more
+try { $pvOld = Join-Path (Get-StateDir) 'PageView'; if (Test-Path -LiteralPath $pvOld -PathType Container) { Remove-Item -LiteralPath $pvOld -Recurse -Force -ErrorAction SilentlyContinue } } catch {}
 function Get-FileSig([string]$f) { try { return (([IO.File]::ReadAllText($f, [Text.Encoding]::UTF8) -replace '\s+', ' ').Trim()).GetHashCode().ToString() + ':' + ([IO.File]::ReadAllText($f, [Text.Encoding]::UTF8)).Length } catch { return '' } }
 $startSig = Get-FileSig $PSCommandPath
 $script:servedSig = ''
@@ -896,37 +824,6 @@ while ($listener.IsListening -and -not $quit) {
                     if ($full -match '(?i) Integrity Report\.xlsx$' -and (Test-Path -LiteralPath $full -PathType Leaf)) { Send $res 200 'application/json; charset=utf-8' (ToJson (Read-XlsxRows $full)) $null; $okk = $true }
                 } catch {}
                 if (-not $okk) { Send $res 404 'text/plain' 'not found' $null }
-            }
-            '/api/listfix' {
-                # page view: set the list level of chosen paragraphs of a Remediated file and save a new file
-                $out = [ordered]@{ ok = $false; error = ''; file = ''; changed = 0 }
-                try {
-                    $b = (Read-Body $req) | ConvertFrom-Json
-                    $full = [IO.Path]::GetFullPath([string]$b.file)
-                    if ($full -notmatch '(?i) Remediated( \d+)?\.docx$' -or -not (Test-Path -LiteralPath $full -PathType Leaf)) { throw 'The remediated file was not found.' }
-                    $its = @($b.items | Where-Object { $_ })
-                    if ($its.Count -eq 0) { throw 'Nothing to fix.' }
-                    $out = Set-ListLevels $full $its
-                } catch { $out.error = $_.Exception.Message }
-                Send $res 200 'application/json; charset=utf-8' (ToJson $out) $null
-            }
-            '/api/pageclear' {
-                # the page pictures of one run, deleted when the person leaves its results
-                $k = [string]$q['k']; $gone = $false
-                if ($k -match '^[0-9a-f]{32}$') {
-                    $dp = Join-Path (Join-Path (Get-StateDir) 'PageView') $k
-                    if (Test-Path -LiteralPath $dp -PathType Container) { try { Remove-Item -LiteralPath $dp -Recurse -Force -ErrorAction Stop; $gone = $true } catch { } }
-                }
-                Send $res 200 'application/json; charset=utf-8' (ToJson ([ordered]@{ ok = $gone })) $null
-            }
-            '/api/pageimg' {
-                # a page picture saved by the Word Tool's page check (only files inside the S4C_Tools\PageView folder)
-                $k = [string]$q['k']; $f = [string]$q['f']; $ok = $false
-                if ($k -match '^[0-9a-f]{32}$' -and $f -match '^[or]-\d{1,4}\.png$') {
-                    $fp = Join-Path (Join-Path (Join-Path (Get-StateDir) 'PageView') $k) $f
-                    if (Test-Path -LiteralPath $fp -PathType Leaf) { try { Send $res 200 'image/png' ([IO.File]::ReadAllBytes($fp)) $null; $ok = $true } catch { } }
-                }
-                if (-not $ok) { Send $res 404 'text/plain' 'not found' $null }
             }
             '/api/getfile' {
                 # sends back a finished file from the S4C Output folder, so the page can save it into the folder the person chose in the browser
