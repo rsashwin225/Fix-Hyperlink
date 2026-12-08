@@ -21,7 +21,7 @@
 # sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow, list numbers and their look) and puts
 # back anything that changed, again and again until nothing is left (up to 5 rounds). Only the heading styles and the list levels
 # differ from the original. Paragraphs are never joined. (Version 5.4: the page check in Word was removed.)
-$WF_VERSION = '5.4'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '5.6'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -82,6 +82,24 @@ function WAttr($el, [string]$name) { if ($null -eq $el) { return $null }; $a = $
 function Set-WAttr($el, [string]$name, [string]$val) { [void]$el.SetAttribute($name, $NS_W, $val) }
 function New-W($doc, [string]$name) { return $doc.CreateElement('w', $name, $NS_W) }
 function Get-ParaText($p, $nsm) { return (($p.SelectNodes('.//w:t', $nsm) | ForEach-Object { $_.InnerText }) -join '') }
+# true when the first tab of the paragraph sits right after the first $len characters of its text (e.g. "a.<tab>12 to 20": the number is typed, then a tab)
+function Test-TabAfter($p, $nsm, [int]$len) {
+    $acc = 0
+    foreach ($n in $p.SelectNodes('.//*[self::w:t or self::w:tab]', $nsm)) {
+        if ($n.LocalName -eq 'tab') { if ($acc -eq $len) { return $true }; if ($acc -gt $len) { return $false } }
+        else { $acc += $n.InnerText.Length }
+    }
+    return $false
+}
+# the typed number (i. / ii. / b. / 3.) at the start of the next paragraph that has text, or $null
+function Get-NextMarker($p, $nsm) {
+    $q = $p.NextSibling
+    while ($q) {
+        if ($q.LocalName -eq 'p') { $tx = Get-ParaText $q $nsm; if ($tx.Trim()) { $m = [regex]::Match($tx, '^\s*\(?([0-9]{1,3}|[A-Za-z]{1,6})[\.\)]'); if ($m.Success) { return $m.Groups[1].Value }; return $null } }
+        $q = $q.NextSibling
+    }
+    return $null
+}
 
 # ----------------------------------------------------------------- styles
 function Get-StyleInfo($stylesDoc, $nsm) {
@@ -1447,7 +1465,7 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
         $typedSegs = New-Object System.Collections.Generic.List[object]
         $isRealItem = { param($p) $n0 = WAttr (SSN $p 'w:pPr/w:numPr/w:numId' $nsm) 'val'; if ($n0) { return ($n0 -ne '0') }; return [bool](Get-StyleChainValue $info (& $pStyleOf $p) 'numPr') }
         $typedOf = {
-            param($p)
+            param($p, $allowTab)
             if ($p.SelectSingleNode('ancestor::w:tbl|ancestor::w:txbxContent', $nsm)) { return $null }
             if (& $isRealItem $p) { return $null }
             $s0 = & $pStyleOf $p; if ($info.ContainsKey($s0) -and ((Test-BuiltinHeading $info[$s0].name) -or $info[$s0].name -ieq 'Title')) { return $null }
@@ -1455,16 +1473,20 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
             $m = [regex]::Match($t, '^(\s*(\d{1,3})[\.\)](?:\s+|(?=[^\d\s])))(?=\S)')
             if ($m.Success) { return @{ kind = 'decimal'; value = [int]$m.Groups[2].Value; len = $m.Groups[1].Length } }
             $m = [regex]::Match($t, '^(\s*([A-Z])[\.\)]\s+)(?=\S)')
+            if (-not $m.Success -and $allowTab) { $m = [regex]::Match($t, '^(\s*([A-Z])[\.\)])(?=\S)'); if ($m.Success -and -not (Test-TabAfter $p $nsm $m.Groups[1].Length)) { $m = [regex]::Match('', 'x') } }
             if ($m.Success) { return @{ kind = 'upperLetter'; value = ([int][char]$m.Groups[2].Value - 64); len = $m.Groups[1].Length } }
             $m = [regex]::Match($t, '^(\s*([a-z])[\.\)]\s+)(?=\S)')
             if ($m.Success) { return @{ kind = 'lowerLetter'; value = ([int][char]$m.Groups[2].Value - 96); len = $m.Groups[1].Length } }
             return $null
         }
-        $cur = $null
+        $cur = $null; $afterHead = $false
         foreach ($p in $paras) {
             $t = (Get-ParaText $p $nsm).Trim()
             if (-not $t) { continue }   # empty lines do not break a typed list
-            $tn = & $typedOf $p
+            # LOUT Format 2: "A.<tab>text" typed right after a heading (and the lines that carry it on) is a list too
+            $s9 = & $pStyleOf $p
+            $tn = & $typedOf $p ($script:Format -eq 'LOUT2' -and ($afterHead -or ($cur -and $cur.open)))
+            $afterHead = ($info.ContainsKey($s9) -and (Test-BuiltinHeading $info[$s9].name))
             if ($tn -and $cur -and $cur.kind -eq $tn.kind -and $tn.value -eq $cur.last + 1 -and (& $pStyleOf $p) -eq $cur.style -and $cur.open) {
                 $cur.items.Add(@{ p = $p; tn = $tn }); $cur.last = $tn.value; continue
             }
@@ -1683,6 +1705,11 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                     # LOUT Format 2: every line of the outline has its number typed by hand (A. / 1. / a. / i. / (a) / (i)): read the number
                     if (-not $mem -and $script:Format -eq 'LOUT2' -and $null -ne $cur) {
                         $mk2 = [regex]::Match($t, '^\s*(\()?([0-9]{1,3}|[A-Za-z]{1,6})([\.\)])(?:\s+|(?=[^\s\d\.\)]))(?=\S)')
+                        if (-not $mk2.Success) {
+                            # "a.<tab>12 to 20 ...": the text after the typed number starts with a digit - fine when a tab follows the number
+                            $mk3 = [regex]::Match($t, '^\s*(\()?([0-9]{1,3}|[A-Za-z]{1,6})([\.\)])(?=\S)')
+                            if ($mk3.Success -and (Test-TabAfter $p $nsm $mk3.Length)) { $mk2 = $mk3 }
+                        }
                         if ($mk2.Success -and -not ($mk2.Groups[1].Success -and $mk2.Groups[3].Value -ne ')')) {
                             $g2 = $mk2.Groups[2].Value; $par2 = $mk2.Groups[1].Success; $kd2 = $null; $vl2 = 0
                             if ($g2 -match '^\d+$') { $kd2 = if ($par2 -or $mk2.Groups[3].Value -eq ')') { 'pDecimal' } else { 'decimal' }; $vl2 = [int]$g2 }
@@ -1691,6 +1718,11 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                                 $isRom = ($g2 -cmatch '^[ivxlc]+$')
                                 $asLet = ($g2.Length -eq 1) -and ([int]$typLast['lowerLetter'] + 1 -eq ([int][char]$g2 - 96))
                                 $asRom = $isRom -and (((ConvertFrom-Roman $g2.ToUpperInvariant()) -eq 1) -or ((ConvertFrom-Roman $g2.ToUpperInvariant()) -eq [int]$typLast['lowerRoman'] + 1))
+                                # "i." after "h." is the next letter - unless the next line is "ii." (then it is the first Roman number of a sub-list)
+                                if ($asLet -and $asRom -and ($g2 -ceq 'i' -or $g2 -ceq 'v' -or $g2 -ceq 'x')) {
+                                    $nx = Get-NextMarker $p $nsm
+                                    if ($nx -and $nx -cmatch '^[ivxlc]+$' -and (ConvertFrom-Roman $nx.ToUpperInvariant()) -eq (ConvertFrom-Roman $g2.ToUpperInvariant()) + 1) { $asLet = $false }
+                                }
                                 if ($asLet -and -not ($asRom -and $g2 -ne 'i' -and $g2 -ne 'v' -and $g2 -ne 'x')) { $kd2 = 'lowerLetter'; $vl2 = [int][char]$g2 - 96 }
                                 elseif ($asRom) { $kd2 = 'lowerRoman'; $vl2 = ConvertFrom-Roman $g2.ToUpperInvariant() }
                                 elseif ($g2.Length -eq 1) { $kd2 = 'lowerLetter'; $vl2 = [int][char]$g2 - 96 }
@@ -1709,6 +1741,21 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                     if (-not $en) { $sp1 = Get-ChainProps $info $snsm (& $pStyleOf $p) 'pPr'; if ($sp1.ContainsKey('ind')) { $en = $sp1['ind'] } }
                     $mem.effNode = if ($en) { $en.CloneNode($true) } else { $null }
                     $mem.eff = & $indOfNode $en
+                    if (-not $mem.real -and $en -and $script:Format -eq 'LOUT2') {
+                        # LOUT Format 2: a typed line can start with a tab ("<tab>i.<tab>Thorax") - the tab pushes the number one step to the right, which is how
+                        # the sub-level was drawn. The tab goes away with the typed number, so the indent takes over the same position.
+                        $lead = 0
+                        foreach ($tn0 in $p.SelectNodes('.//*[self::w:t or self::w:tab]', $nsm)) { if ($tn0.LocalName -eq 'tab') { $lead++ } elseif ($tn0.InnerText.Length -gt 0) { break } }
+                        if ($lead -gt 0) {
+                            $iL = [int](WAttr $en 'left'); if (-not $iL) { $iL = [int](WAttr $en 'start') }; $iH = [int](WAttr $en 'hanging')
+                            $pos = $iL - $iH
+                            for ($k0 = 0; $k0 -lt $lead; $k0++) { if ($pos -lt $iL) { $pos = $iL } else { $pos = ([math]::Floor($pos / 720) + 1) * 720 } }
+                            $wd = 0; foreach ($ch0 in ([string]$t.Substring(0, [math]::Min($mem.len, $t.Length))).Trim().ToCharArray()) { if ($ch0 -ceq 'i' -or $ch0 -ceq 'l' -or $ch0 -ceq 'j') { $wd += 67 } elseif ($ch0 -eq '.' -or $ch0 -eq ',') { $wd += 60 } elseif ($ch0 -eq '(' -or $ch0 -eq ')') { $wd += 80 } elseif ($ch0 -cmatch '[A-Z]') { $wd += 160 } else { $wd += 120 } }
+                            $tp = ([math]::Floor(($pos + $wd) / 720) + 1) * 720; if ($iL -gt ($pos + $wd) -and $iL -lt $tp) { $tp = $iL }
+                            $ni0 = New-W $doc 'ind'; Set-WAttr $ni0 'left' ([string][int]$tp); Set-WAttr $ni0 'hanging' ([string][int]($tp - $pos))
+                            $mem.effNode = $ni0; $mem.eff = & $indOfNode $ni0
+                        }
+                    }
                     if ($mem.typedAny -or $mem.kind -eq 'upperRoman') {
                         $ixK = [array]::IndexOf($ladderKinds, $mem.kind)
                         foreach ($kk in @($typLast.Keys)) { if ([array]::IndexOf($ladderKinds, $kk) -gt $ixK) { $typLast[$kk] = 0 } }
@@ -1790,7 +1837,7 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                     $nTab = 0; $nSp = 0; $nNo = 0
                     foreach ($x in $mine) {
                         if ($x.real) { if ((WAttr (SSN $x.node 'w:suff' $nnsm) 'val') -eq 'space') { $nSp++ } else { $nTab++ } }
-                        else { $tt = Get-ParaText $x.p $nsm; $ch = if ($x.len -gt 0 -and $x.len -le $tt.Length) { $tt[$x.len - 1] } else { ' ' }; if ($ch -eq [char]9) { $nTab++ } elseif ($ch -eq ' ') { $nSp++ } else { $nNo++ } }
+                        else { $tt = Get-ParaText $x.p $nsm; $ch = if ($x.len -gt 0 -and $x.len -le $tt.Length) { $tt[$x.len - 1] } else { ' ' }; if ($ch -eq [char]9) { $nTab++ } elseif ($ch -eq ' ') { $nSp++ } elseif (Test-TabAfter $x.p $nsm $x.len) { $nTab++ } else { $nNo++ } }
                     }
                     $sfx = if ($nNo -gt $nSp -and $nNo -gt $nTab) { 'nothing' } elseif ($nSp -gt $nTab) { 'space' } elseif ($nTab -gt 0) { 'tab' } elseif ($hang -gt 0) { 'tab' } else { 'space' }
                     $jc = 'left'; if ($tpl) { $jv = WAttr (SSN $tpl.node 'w:lvlJc' $nnsm) 'val'; if ($jv) { $jc = $jv } }
@@ -2060,6 +2107,12 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                     [void]$pPr.AppendChild($pn); Sort-Kids $pPr $PPR_ORDER
                     if ($mp[$u.q.il] -ne $u.q.il) { $genMoved++ }
                 }
+                # a list whose first line now sits on a deeper level: the levels above it start at 1 (so the first line on level 1 shows 1.)
+                $firstLv = [int]$mp[$gUse[$nid][0].q.il]
+                for ($lo = 0; $lo -lt $firstLv; $lo++) {
+                    if ($g2n[$nid].SelectSingleNode('w:lvlOverride[@w:ilvl="' + $lo + '"]', $nnsm)) { continue }
+                    $lov = New-W $num 'lvlOverride'; Set-WAttr $lov 'ilvl' ([string]$lo); $sov = New-W $num 'startOverride'; Set-WAttr $sov 'val' '1'; [void]$lov.AppendChild($sov); [void]$g2n[$nid].AppendChild($lov)
+                }
             }
             if ($genMoved) { $report.Add("Lists: $genMoved list line(s) after a heading put on the right level (the first list after a heading is level 1, each sublist one level deeper - numbers and bullets look the same)") }
         }
@@ -2165,6 +2218,7 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
             if ($vb -ne $va) { $changedLabels += ("'" + ((Get-ParaText $p $nsm).Trim() -replace '^(.{60}).+$', '$1...') + "': shown as '" + ([string]$labelsBefore[$p] + ' ' + $(if ($script:TypedRemoved.ContainsKey($p)) { $script:TypedRemoved[$p].Trim() } else { '' })).Trim() + "' before, '" + ([string]$labelsAfter[$p]).Trim() + "' now") }
         }
         if ($changedLabels.Count -eq 0) { $report.Add('Safety check: all text is unchanged, and every list number and bullet looks exactly as before.') }
+        elseif ($script:Format -eq 'LOUT2') { $report.Add('Safety check: all text is unchanged. ' + $changedLabels.Count + ' list number(s) are set back to the typed numbers by the look check below.') }
         else {
             $report.Add('Safety check: all text is unchanged. ' + $changedLabels.Count + ' list number(s) / bullet(s) look different now:')
             foreach ($c in ($changedLabels | Select-Object -First 40)) { $report.Add('CHECK: ' + $c) }
@@ -2273,6 +2327,35 @@ function Invoke-TeamFormat($doc, $nsm, $sty, $snsm, $numRef, $nnsmRef, $info, [s
         }
     }
 
+    # ---- LOUT Format 2 (learned from the team's corrected file): both title lines (chapter number + chapter title) are Title, a
+    #      "LO_1_B" line is a Heading 2 like the "LO_1_A" lines, and "Instructor Directions" is a Heading 2
+    if ($script:Format -eq 'LOUT2') {
+        $titleDone = 0
+        foreach ($p in $all) {
+            $t = (Get-ParaText $p $nsm).Trim(); if (-not $t) { continue }
+            if ($titleDone -ge 2) { break }
+            $cn = & $styName (& $pStyleId $p); $on = if ($script:OrigStyleName.ContainsKey($p)) { [string]$script:OrigStyleName[$p] } else { '' }
+            if (($cn -match '^(?i)chapter[_\s]?(number|title|ttl)') -or ($on -match '^(?i)chapter[_\s]?(number|title|ttl)')) {
+                $tId = Use-BuiltinStyle $sty $snsm $info 'Title' 'Title' $null $usedIds
+                if ((& $pStyleId $p) -ne $tId) { Set-StyleKeepLook $p $nsm $info $snsm $sty (& $pStyleId $p) $tId $defStyle; $nHead++ }
+                $titleDone++
+            } else { break }
+        }
+        $prevHeadText = ''
+        foreach ($p in $all) {
+            $t = (Get-ParaText $p $nsm).Trim(); if (-not $t -or $t.Length -gt 150) { continue }
+            if ($p.SelectSingleNode('ancestor::w:tbl|ancestor::w:txbxContent', $nsm)) { continue }
+            $on = if ($script:OrigStyleName.ContainsKey($p)) { [string]$script:OrigStyleName[$p] } else { '' }
+            $isLo1B = ($on -match '^(?i)LO[_\s]?1[_\s]?B$')
+            $isInstr = (($t -replace '[:\s]+$', '') -ieq 'Instructor Directions' -and $prevHeadText -ieq 'You are the Provider' -and (& $styName (& $pStyleId $p)) -match '^(?i)heading [1-9]$')
+            if ((& $styName (& $pStyleId $p)) -match '^(?i)heading [1-9]$') { $prevHeadText = ($t -replace '[:\s]+$', '') }
+            if ($isLo1B -or $isInstr) {
+                $h2 = Use-BuiltinStyle $sty $snsm $info 'heading 2' 'Heading2' $null $usedIds 1
+                if ((& $pStyleId $p) -ne $h2) { Set-StyleKeepLook $p $nsm $info $snsm $sty (& $pStyleId $p) $h2 $defStyle; $nHead++ }
+            }
+        }
+    }
+
     # ---- list definitions are added to numbering.xml when needed
     if (-not $num) {
         $num = New-XmlDoc ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering xmlns:w="' + $NS_W + '"/>'); $nnsm = New-Ns $num; $script:NewNumbering = $true
@@ -2355,6 +2438,7 @@ function Invoke-TeamFormat($doc, $nsm, $sty, $snsm, $numRef, $nnsmRef, $info, [s
         $kv = $cnt[$a][$d]
         $sid = & $pStyleId $p
         if ((& $styName $sid) -notmatch $TEAM_LIST_STYLE_RX) { $prevItem.Remove($nid); continue }
+        if ($script:Format -eq 'LOUT2' -and $d -eq 0 -and (& $styName $sid) -match '^(?i)LO[_\s]?1[_\s]?A$') { $prevItem.Remove($nid); continue }   # a typed A. / B. list outside the outline keeps its book style (as in the team's file)
         if (-not $lpId) {
             $lpId = Use-BuiltinStyle $sty $snsm $info 'List Paragraph' 'ListParagraph' $null $usedIds
             $ls = $info[$lpId].node
@@ -2406,7 +2490,8 @@ function Invoke-TeamFormat($doc, $nsm, $sty, $snsm, $numRef, $nnsmRef, $info, [s
     if ($nHead) { $report.Add("Team format: $nHead heading(s) set to the team's levels (Heading 1 for the main sections, no skipped levels)") }
     if ($nBul) { $report.Add("Team format: $nBul typed bullet(s) turned into real bullet lists") }
     if ($nList) { $report.Add("Team format: $nList lecture-outline line(s) turned into List Paragraph items (one list per parent item, numbering restarts correctly)") }
-    if ($bad.Count) { $report.Add('Team format: ' + $bad.Count + ' line(s) show a different number or bullet than before:'); foreach ($b in ($bad | Select-Object -First 30)) { $report.Add('CHECK: ' + $b) } }
+    if ($bad.Count -and $script:Format -eq 'LOUT2') { $report.Add('Team format: ' + $bad.Count + ' line(s) get their numbers set back to the typed ones by the look check below.') }
+    elseif ($bad.Count) { $report.Add('Team format: ' + $bad.Count + ' line(s) show a different number or bullet than before:'); foreach ($b in ($bad | Select-Object -First 30)) { $report.Add('CHECK: ' + $b) } }
     elseif ($nHead + $nBul + $nList) { $report.Add('Team format: all text, numbers and bullets look exactly as before.') }
 }
 
@@ -3866,13 +3951,19 @@ namespace S4CLook
                 if (pb != null) list.Add(pb);
             }
             // ---- paragraph settings
+            var oPP = o.PP;
+            if (o.NumId == null && r.NumId != null)
+            {
+                var adj = TypedTabInd(O, o);
+                if (adj != null) { oPP = new Dictionary<string, string>(o.PP); oPP["ind.l"] = adj[0]; oPP["ind.fl"] = adj[1]; }
+            }
             var bad = new List<string>();
-            foreach (var k in PKeys) if (k != "sp.b" && k != "sp.a" && k != "contextualSpacing" && k != "sp.ba" && k != "sp.aa" && k != "sp.bl" && k != "sp.al" && o.PP[k] != r.PP[k]) bad.Add(k);
+            foreach (var k in PKeys) if (k != "sp.b" && k != "sp.a" && k != "contextualSpacing" && k != "sp.ba" && k != "sp.aa" && k != "sp.bl" && k != "sp.al" && oPP[k] != r.PP[k]) bad.Add(k);
             if (o.PP["eff.b"] != r.PP["eff.b"] || o.PP["eff.a"] != r.PP["eff.a"]) bad.Add("eff");
             // ind: when the list number moved to Word numbering, the numbers' own indent is replaced by the paragraph's: write it on the paragraph always
             if (bad.Count > 0)
             {
-                var oo = o; var rr = r; var want = o.PP; var keys = bad.ToList();
+                var oo = o; var rr = r; var want = oPP; var keys = bad.ToList();
                 var rawO = new Dictionary<string, XmlElement>();
                 ResolveP(O, new PInfo { P = o.P, Style = o.Style, NumId = o.NumId, Ilvl = o.Ilvl, NumFromStyle = o.NumFromStyle }, rawO);
                 var groups = keys.Select(PName).Distinct().ToList();
@@ -3911,8 +4002,8 @@ namespace S4CLook
                 else if (o.NumId == null && o.Chars.Count > 0)
                 {
                     // the number was typed: its look is the look of the typed characters
-                    var lead = LabelRx.Match(o.Text);
-                    if (lead.Success && lead.Length > 0) { src = Kid(o.Chars[0].Run, "rPr"); wantR = ResolveR(O, o.Style, src, null); }
+                    var lead = LabelRx.Match(o.Text.TrimStart(' ', '\t'));
+                    if (lead.Success && lead.Length > 0) { int ws0 = 0; while (ws0 < o.Text.Length - 1 && (o.Text[ws0] == ' ' || o.Text[ws0] == '\t')) ws0++; src = Kid(o.Chars[Math.Min(ws0, o.Chars.Count - 1)].Run, "rPr"); wantR = ResolveR(O, o.Style, src, null); }
                 }
                 if (wantR != null)
                 {
@@ -4046,6 +4137,33 @@ namespace S4CLook
             return new Problem { Kind = HasPunct(ov, rv) ? "Punctuation" : "Text", Orig = Short(ov), Rem = Short(rv), Fix = null };
         }
         static string TakeWs(string s) { int i = 0; while (i < s.Length && (s[i] == ' ' || s[i] == '\t')) i++; return s.Substring(0, i); }
+        // approximate width (twips, 12 pt serif) of a typed number such as "viii." - only used to find the next tab stop after it
+        static int LabelWidth(string s) { int w = 0; foreach (char c in s) { if (c == 'i' || c == 'l' || c == 'j') w += 67; else if (c == '.' || c == ',') w += 60; else if (c == '(' || c == ')') w += 80; else if (c >= 'A' && c <= 'Z') w += 160; else w += 120; } return w; }
+        // LOUT Format 2: a typed line can start with a tab ("<tab>i.<tab>Thorax"): the tab moves the number one tab stop to the right. When the number becomes a list
+        // number, that position is the paragraph's indent: returns { left, firstLine } for it, or null when the line has no such tab
+        static string[] TypedTabInd(Pkg O, PInfo o)
+        {
+            string tx = o.Text; int i = 0, lead = 0;
+            while (i < tx.Length && (tx[i] == ' ' || tx[i] == '\t')) { if (tx[i] == '\t') lead++; i++; }
+            if (lead == 0) return null;
+            string ln = LeadNumber(tx.Substring(i)); if (ln == null) return null;
+            int after = i + ln.Length; if (after >= tx.Length || tx[after] != '\t') return null;
+            int L = Int(o.PP["ind.l"]), fl = Int(o.PP["ind.fl"]);
+            var custom = new List<int>(); foreach (var kv in o.TabsInherited) if (kv.Value.StartsWith("left") || kv.Value.StartsWith("start")) custom.Add(kv.Key);
+            int dt = O.DefaultTab > 0 ? O.DefaultTab : 720; int maxC = custom.Count > 0 ? custom.Max() : 0;
+            Func<int, int> next = pos =>
+            {
+                int best = int.MaxValue;
+                foreach (int c in custom) if (c > pos && c < best) best = c;
+                if (fl < 0 && L > pos && L < best) best = L;
+                int d = (Math.Max(pos, maxC) / dt + 1) * dt; if (d < best) best = d;
+                return best;
+            };
+            int p0 = L + fl;
+            for (int k = 0; k < lead; k++) p0 = next(p0);
+            int tp = next(p0 + LabelWidth(ln));
+            return new string[] { tp.ToString(), (-(tp - p0)).ToString() };
+        }
         static string LeadNumber(string s) { var m = System.Text.RegularExpressions.Regex.Match(s, @"^\(?(?:[IVXLCDM]+|[ivxlcdm]+|[A-Za-z]{1,2}|\d{1,3})[.)]"); return m.Success ? m.Value : null; }
         static bool HasPunct(string a, string b)
         {
