@@ -1,5 +1,5 @@
 # S4C SELFUPDATE SCRIPT - keeps the S4C Tools page files up to date from the 'updated-hub' branch on GitHub.
-# S4C-FILE-VERSION: 5.3
+# S4C-FILE-VERSION: 5.4
 # Started in the background by S4C_Hub.ps1. A file is replaced whenever the copy on GitHub is different from the copy on this PC
 # (no version number needed) and the downloaded file is complete. The tool scripts are not touched here (each tool is checked when it is run).
 param([switch]$CheckOnly)
@@ -107,6 +107,21 @@ try {
         $cold = if (Test-Path -LiteralPath $cl) { [IO.File]::ReadAllText($cl) } else { '' }
         if ($o.message -and ([string]$o.message.text).Length -gt 400) { $okNames = $false }
         if ($okNames -and (-not $CheckOnly) -and (($cnew -replace '\s', '') -ne ($cold -replace '\s', ''))) { [IO.File]::WriteAllText($cl, $cnew, (New-Object Text.UTF8Encoding($false))); $updated += 'S4C_Config.json updated' }
+    }
+} catch {}
+# the format profiles file (the rules per book format for the Word Tool): a plain data file, replaced only when GitHub has a valid, different one
+try {
+    $pl = Join-Path $PSScriptRoot 'S4C_Profiles.json'; $pnew = $null
+    if ($reached -and -not (Test-Same $man 'S4C_Profiles.json' $pl)) { $pnew = Get-GhText 'S4C_Profiles.json' }
+    if ($pnew) {
+        $pnew = $pnew.TrimStart([char]0xFEFF)
+        $po = $pnew | ConvertFrom-Json
+        $okP = ([int]$po.schema -eq 1 -and $po.profiles -and $pnew.Length -lt 200000)
+        $pold = if (Test-Path -LiteralPath $pl) { [IO.File]::ReadAllText($pl) } else { '' }
+        if ($okP -and (-not $CheckOnly) -and (($pnew -replace '\s', '') -ne ($pold -replace '\s', ''))) {
+            if ($pold) { [IO.File]::WriteAllText(($pl + '.bak'), $pold, (New-Object Text.UTF8Encoding($false))) }
+            [IO.File]::WriteAllText($pl, $pnew, (New-Object Text.UTF8Encoding($false))); $updated += 'S4C_Profiles.json updated'
+        }
     }
 } catch {}
 if ($env:S4C_SELF_STATUS) {

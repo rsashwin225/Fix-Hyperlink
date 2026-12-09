@@ -21,7 +21,7 @@
 # sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow, list numbers and their look) and puts
 # back anything that changed, again and again until nothing is left (up to 5 rounds). Only the heading styles and the list levels
 # differ from the original. Paragraphs are never joined. (Version 5.4: the page check in Word was removed.)
-$WF_VERSION = '5.7'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '5.9'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -50,6 +50,10 @@ function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
         [IO.File]::AppendAllText((Join-Path $dir 'worklog.tsv'), $line + "`r`n", (New-Object Text.UTF8Encoding($false)))
     } catch { }
 }
+#
+# Version 5.9: "Edit list levels" and "Fix" on the S4C Tools page. WF_FORMAT=OUTLINE lists the headings and list lines of a remediated file;
+# WF_FORMAT=APPLY (WF_EDITS = a JSON file) sets the list level, number style, typed number or plain text and (if asked) the words of chosen lines,
+# keeps the earlier file as "<name> (before level edits).docx" and checks that no text changed except what was renamed.
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
@@ -407,6 +411,230 @@ function Get-WfFormat([string]$path) {
     return 'STD'
 }
 
+# ----------------------------------------------------------------- format profiles (the rules per book format live in S4C_Profiles.json)
+# Order: the built-in copy below (always there), then S4C_Profiles.json next to this script (delivered by the updater), then
+# S4C_Profiles.local.json (made on this PC by "learn from a corrected file"). A profile is used only when it is valid; otherwise the
+# next one down stays in force, so a broken file can never stop the tool.
+$script:BuiltinProfiles = @'
+{
+  "note": "Format profiles for the Word Tool. Edit or add a profile here; the Word Tool reads it on every run. Delivered by the updater like the other files.",
+  "schema": 1,
+  "version": "1.0",
+  "profiles": {
+    "LOUT": {
+      "name": "LOUT - Lecture Outline",
+      "teamBook": true,
+      "ladder": ["upperRoman", "upperLetter", "decimal", "lowerLetter", "lowerRoman", "pLowerLetter", "pLowerRoman", "pDecimal"],
+      "listStyleRx": "^(?i)LO[_\\s]"
+    },
+    "LOUT2": {
+      "name": "LOUT - Lecture Outline (Format 2)",
+      "teamBook": true,
+      "ladder": ["upperRoman", "upperLetter", "decimal", "lowerLetter", "lowerRoman", "pLowerLetter", "pLowerRoman", "pDecimal"],
+      "listStyleRx": "^(?i)LO[_\\s]",
+      "titles": { "styleRx": "^(?i)chapter[_\\s]?(number|title|ttl)", "count": 2 },
+      "headingRules": [
+        { "origStyleRx": "^(?i)LO[_\\s]?1[_\\s]?B$", "level": 2 },
+        { "textEq": "Instructor Directions", "afterHeadingEq": "You are the Provider", "level": 2 }
+      ],
+      "keepLevel0StyleRx": "^(?i)LO[_\\s]?1[_\\s]?A$"
+    },
+    "LPxx": {
+      "name": "LPxx - Lesson Plan",
+      "teamBook": true,
+      "lessonPlan": true,
+      "ladder": ["upperRoman", "upperLetter", "decimal", "lowerLetter", "lowerRoman", "pLowerLetter", "pLowerRoman", "pDecimal"],
+      "listStyleRx": "^(?i)LO[_\\s]"
+    },
+    "LPLN": {
+      "name": "LPLN - Lesson Plan (Lecture Notes)",
+      "ladder": ["upperRoman", "upperLetter", "decimal", "lowerLetter", "lowerRoman", "pLowerLetter", "pLowerRoman", "pDecimal"],
+      "listStyleRx": "^(?i)LO[_\\s]"
+    }
+  }
+}
+'@
+function Read-WfProfileFile([string]$json, [string]$src) {
+    try {
+        $o = $json.TrimStart([char]0xFEFF) | ConvertFrom-Json
+        if (-not $o -or [int]$o.schema -ne 1 -or -not $o.profiles) { return $null }
+        $o | Add-Member -NotePropertyName src -NotePropertyValue $src -Force
+        return $o
+    } catch { return $null }
+}
+function Get-WfProfile([string]$fmt) {
+    $dir = $PSScriptRoot; if (-not $dir) { $dir = Split-Path -Parent $MyInvocation.MyCommand.Path }
+    $srcs = @(); $srcs += , (Read-WfProfileFile $script:BuiltinProfiles 'built-in')
+    foreach ($fn in @('S4C_Profiles.json', 'S4C_Profiles.local.json')) {
+        $fp = Join-Path $dir $fn
+        if (Test-Path -LiteralPath $fp) { $srcs += , (Read-WfProfileFile ([IO.File]::ReadAllText($fp)) $fn) }
+    }
+    $res = $null
+    foreach ($o in $srcs) {
+        if (-not $o) { continue }
+        $pp = $o.profiles.PSObject.Properties[$fmt]
+        if (-not $pp) { continue }
+        $v = $pp.Value; $h = @{ src = [string]$o.src; ver = [string]$o.version; name = [string]$v.name; teamBook = ($v.teamBook -eq $true); lessonPlan = ($v.lessonPlan -eq $true)
+            ladder = $null; listStyleRx = '^(?i)LO[_\s]'; titles = $null; headingRules = @(); keepLevel0StyleRx = $null }
+        if ($v.ladder) { $h.ladder = @($v.ladder | ForEach-Object { [string]$_ }) }
+        if ($v.listStyleRx) { try { [void][regex]::new([string]$v.listStyleRx); $h.listStyleRx = [string]$v.listStyleRx } catch {} }
+        if ($v.titles -and $v.titles.styleRx) { $h.titles = @{ styleRx = [string]$v.titles.styleRx; count = [int]$v.titles.count } }
+        if ($v.headingRules) { $h.headingRules = @($v.headingRules | ForEach-Object { @{ origStyleRx = [string]$_.origStyleRx; textEq = [string]$_.textEq; afterHeadingEq = [string]$_.afterHeadingEq; level = [int]$_.level; anyStyle = ($_.anyStyle -eq $true) } }) }
+        if ($v.keepLevel0StyleRx) { $h.keepLevel0StyleRx = [string]$v.keepLevel0StyleRx }
+        $res = $h
+    }
+    return $res
+}
+
+# ----------------------------------------------------------------- learn a profile from a corrected file
+# The original and the team's corrected file are compared (paragraphs are matched by their Word paragraph id). The tool's own result for
+# the original is the starting point; what the corrected file does differently becomes new rules for the chosen format profile.
+function Read-LearnDoc([string]$path) {
+    $W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'; $W14 = 'http://schemas.microsoft.com/office/word/2010/wordml'
+    $res = @{ list = (New-Object System.Collections.Generic.List[object]); byId = @{} }
+    $zip = [IO.Compression.ZipFile]::OpenRead($path); $xml = $null; $stx = $null
+    try {
+        foreach ($en in $zip.Entries) {
+            if ($en.FullName -eq 'word/document.xml' -or $en.FullName -eq 'word/styles.xml') {
+                $sr = New-Object IO.StreamReader($en.Open(), [Text.Encoding]::UTF8); $txt = $sr.ReadToEnd(); $sr.Close()
+                $dd = New-Object Xml.XmlDocument; $dd.XmlResolver = $null; $dd.LoadXml($txt)
+                if ($en.FullName -eq 'word/document.xml') { $xml = $dd } else { $stx = $dd }
+            }
+        }
+    } finally { $zip.Dispose() }
+    $styName = @{}; $styNum = @{}; $styIl = @{}
+    if ($stx) { foreach ($st in $stx.GetElementsByTagName('style', $W)) {
+        $id = $st.GetAttribute('styleId', $W); $nn = $st.GetElementsByTagName('name', $W); if ($nn.Count -gt 0) { $styName[$id] = $nn[0].GetAttribute('val', $W) }
+        $np = $st.GetElementsByTagName('numPr', $W); if ($np.Count -gt 0) { foreach ($c in $np[0].ChildNodes) { if ($c.LocalName -eq 'numId') { $styNum[$id] = $c.GetAttribute('val', $W) } elseif ($c.LocalName -eq 'ilvl') { $styIl[$id] = $c.GetAttribute('val', $W) } } } } }
+    $main = 0
+    foreach ($p in $xml.GetElementsByTagName('p', $W)) {
+        $skip = $false
+        for ($x = $p.ParentNode; $x -ne $null; $x = $x.ParentNode) { $ln = $x.LocalName; if ($ln -eq 'txbxContent' -or $ln -eq 'Fallback' -or $ln -eq 'del' -or $ln -eq 'moveFrom') { $skip = $true; break } }
+        if ($skip) { continue }
+        $sid = ''; $nid = ''; $il = ''
+        foreach ($c in $p.ChildNodes) { if ($c.LocalName -eq 'pPr') { foreach ($d in $c.ChildNodes) {
+            if ($d.LocalName -eq 'pStyle') { $sid = $d.GetAttribute('val', $W) }
+            elseif ($d.LocalName -eq 'numPr') { foreach ($e in $d.ChildNodes) { if ($e.LocalName -eq 'numId') { $nid = $e.GetAttribute('val', $W) } elseif ($e.LocalName -eq 'ilvl') { $il = $e.GetAttribute('val', $W) } } } } ; break } }
+        if (-not $nid -and $sid -and $styNum.ContainsKey($sid)) { $nid = $styNum[$sid] }
+        if (-not $il -and $sid -and $styIl.ContainsKey($sid)) { $il = $styIl[$sid] }
+        $sb = New-Object Text.StringBuilder; foreach ($n in $p.GetElementsByTagName('t', $W)) { [void]$sb.Append($n.InnerText) }
+        $nm = if ($sid -and $styName.ContainsKey($sid)) { [string]$styName[$sid] } else { 'Normal' }
+        $o = [pscustomobject]@{ Main = $main; Id = $p.GetAttribute('paraId', $W14); Style = $nm; Text = $sb.ToString(); Num = ($nid -and $nid -ne '0'); Lvl = $(if ($il) { [int]$il } else { 0 }) }
+        $res.list.Add($o); if ($o.Id -and -not $res.byId.ContainsKey($o.Id)) { $res.byId[$o.Id] = $o }; $main++
+    }
+    return $res
+}
+function Get-LearnPairs($a, $b, $c) {
+    # returns @( @{ A; B; C } ) for paragraphs present in all three (matched by paragraph id, or by position when the ids were lost)
+    $out = New-Object System.Collections.Generic.List[object]
+    $hit = 0; foreach ($o in $a.list) { if ($o.Id -and $b.byId.ContainsKey($o.Id) -and $c.byId.ContainsKey($o.Id)) { $hit++ } }
+    if ($a.list.Count -gt 0 -and $hit -ge 0.8 * $a.list.Count) {
+        foreach ($o in $a.list) { if ($o.Id -and $b.byId.ContainsKey($o.Id) -and $c.byId.ContainsKey($o.Id)) { $out.Add(@{ A = $o; B = $b.byId[$o.Id]; C = $c.byId[$o.Id] }) } }
+    } elseif ($a.list.Count -eq $c.list.Count -and $a.list.Count -eq $b.list.Count) {
+        for ($i = 0; $i -lt $a.list.Count; $i++) { $out.Add(@{ A = $a.list[$i]; B = $b.list[$i]; C = $c.list[$i] }) }
+    }
+    return , $out
+}
+function Get-LearnDiffs($pairs) {
+    $heads = @(); $lists = @(); $prevHead = ''
+    foreach ($pr in $pairs) {
+        $cH = ($pr.C.Style -match '^(?i)(Title|Heading [1-9])$'); $bH = ($pr.B.Style -match '^(?i)(Title|Heading [1-9])$')
+        if ($pr.B.Style -ne $pr.C.Style -and $cH) { $heads += , @{ a = $pr.A; b = $pr.B; c = $pr.C; prev = $prevHead } }
+        elseif ($pr.B.Style -ne $pr.C.Style -and $bH -and -not $cH) { $heads += , @{ a = $pr.A; b = $pr.B; c = $pr.C; prev = $prevHead; lost = $true } }
+        if ($pr.B.Num -and $pr.C.Num -and $pr.B.Lvl -ne $pr.C.Lvl) { $lists += , @{ a = $pr.A; b = $pr.B; c = $pr.C } }
+        elseif ($pr.B.Num -ne $pr.C.Num) { $lists += , @{ a = $pr.A; b = $pr.B; c = $pr.C; kind = 'numbered' } }
+        if ($cH) { $prevHead = ($pr.C.Text.Trim() -replace '[:\s]+$', '') }
+    }
+    return @{ heads = $heads; lists = $lists }
+}
+function Invoke-Learn([string]$origPath, [string]$corrPath, [bool]$save) {
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) 'S4C_Learn'; if (-not (Test-Path -LiteralPath $tmp)) { [void](New-Item -ItemType Directory -Path $tmp -Force) }
+    Write-Host ('Learning from: ' + [IO.Path]::GetFileName($corrPath))
+    $savedEnv = $env:WF_FORMAT; $env:WF_FORMAT = ''
+    $det = Get-WfFormat $origPath; $env:WF_FORMAT = $savedEnv
+    $cands = @(); if ([string]$env:WF_LEARN_BASE) { $cands = @([string]$env:WF_LEARN_BASE) } elseif ($det -eq 'LOUT') { $cands = @('LOUT2', 'LOUT') } elseif ($det -ne 'STD') { $cands = @($det) }
+    if ($cands.Count -eq 0) { Write-Host '  Could not tell the book format from the file name (it needs _LOUT_, _LPxx_ ...). Nothing was learned.' -ForegroundColor Yellow; return }
+    $a = Read-LearnDoc $origPath; $c = Read-LearnDoc $corrPath; $best = $null
+    foreach ($fm in $cands) {
+        Write-Host ('Step: ' + $fm + ' (trying this format as the starting point)')
+        $env:WF_FORMAT = $fm; $bp = Join-Path $tmp ('base_' + $fm + '.docx'); if (Test-Path -LiteralPath $bp) { Remove-Item -LiteralPath $bp -Force }
+        $null = Repair-Docx $origPath $bp
+        $env:WF_FORMAT = $savedEnv
+        $b = Read-LearnDoc $bp; $pairs = Get-LearnPairs $a $b $c
+        if ($pairs.Count -eq 0) { Write-Host '  The two files could not be matched paragraph by paragraph (are they the same chapter?).' -ForegroundColor Yellow; continue }
+        $d = Get-LearnDiffs $pairs; $score = $d.heads.Count + $d.lists.Count
+        Write-Host ('  ' + $fm + ': ' + $d.heads.Count + ' heading difference(s), ' + $d.lists.Count + ' list difference(s) against the corrected file')
+        if (-not $best -or $score -lt $best.score) { $best = @{ fmt = $fm; d = $d; score = $score; pairs = $pairs } }
+    }
+    if (-not $best) { return }
+    $fmt = $best.fmt; $d = $best.d
+    $env:WF_FORMAT = $fmt; $base = Get-WfProfile $fmt; $env:WF_FORMAT = $savedEnv
+    # ---- rules from the heading differences
+    $newTitles = $null; $newRules = New-Object System.Collections.Generic.List[object]; $ask = New-Object System.Collections.Generic.List[string]; $plain = New-Object System.Collections.Generic.List[string]
+    $byStyle = @{}; foreach ($h in $d.heads) { if ($h.lost) { $ask.Add('Heading removed in the corrected file: "' + $h.c.Text.Trim() + '" (was ' + $h.b.Style + ', now ' + $h.c.Style + '). A rule for removing headings is not learned automatically.'); continue }; $k = $h.a.Style; if (-not $byStyle.ContainsKey($k)) { $byStyle[$k] = @() }; $byStyle[$k] += , $h }
+    $titleStyles = @(); $titleCount = 0
+    foreach ($k in @($byStyle.Keys)) {
+        $hs = @($byStyle[$k]); $targets = @($hs | ForEach-Object { $_.c.Style } | Select-Object -Unique)
+        if ($targets.Count -eq 1 -and $targets[0] -match '^(?i)Title$') {
+            $titleStyles += [regex]::Escape($k); $titleCount += $hs.Count
+            $plain.Add('The first ' + $hs.Count + ' line(s) in style "' + $k + '" become Title.'); continue
+        }
+        if ($targets.Count -eq 1 -and $targets[0] -match '^(?i)Heading ([1-9])$') {
+            $lv = [int]$Matches[1]
+            # the same original style may also stay something else elsewhere in the corrected file
+            $others = @($best.pairs | Where-Object { $_.A.Style -eq $k -and $_.C.Style -ne $targets[0] }).Count
+            if ($others -eq 0) { $newRules.Add(@{ origStyleRx = '^(?i)' + [regex]::Escape($k) + '$'; textEq = ''; afterHeadingEq = ''; level = $lv }); $plain.Add('Every line in style "' + $k + '" becomes Heading ' + $lv + ' (' + $hs.Count + ' line(s) in this chapter).'); continue }
+        }
+        foreach ($h in $hs) {
+            $tl = ($h.c.Text.Trim() -replace '[:\s]+$', ''); if (-not $tl -or $tl.Length -gt 150 -or $h.c.Style -notmatch '^(?i)Heading ([1-9])$') { $ask.Add('Line "' + $h.c.Text.Trim() + '" (style "' + $k + '") becomes ' + $h.c.Style + ' but other "' + $k + '" lines do not - decide by hand.'); continue }
+            $lv2 = [int]$Matches[1]
+            $newRules.Add(@{ origStyleRx = ''; textEq = $tl; afterHeadingEq = [string]$h.prev; level = $lv2; anyStyle = ($h.b.Style -notmatch '^(?i)Heading [1-9]$') })
+            $plain.Add('The line "' + $tl + '"' + $(if ($h.prev) { ' (after the heading "' + $h.prev + '")' } else { '' }) + ' becomes Heading ' + $lv2 + ' - only this exact line, because other "' + $k + '" lines are not made headings.')
+        }
+    }
+    if ($titleStyles.Count) { $newTitles = @{ styleRx = '^(?i)(' + ($titleStyles -join '|') + ')$'; count = $titleCount } }
+    # ---- the draft profile = the current profile + the new rules
+    $prof = [ordered]@{ name = [string]$base.name; teamBook = [bool]$base.teamBook }
+    if ($base.lessonPlan) { $prof.lessonPlan = $true }
+    if ($base.ladder) { $prof.ladder = @($base.ladder) }
+    $prof.listStyleRx = [string]$base.listStyleRx
+    $titles = if ($newTitles) { $newTitles } else { $base.titles }
+    if ($titles) { $prof.titles = [ordered]@{ styleRx = [string]$titles.styleRx; count = [int]$titles.count } }
+    $rules = @(); foreach ($r in @($base.headingRules)) { $rules += , $r }
+    foreach ($r in $newRules) { $dup = $false; foreach ($x in $rules) { if ([string]$x.origStyleRx -eq [string]$r.origStyleRx -and [string]$x.textEq -eq [string]$r.textEq -and [string]$x.afterHeadingEq -eq [string]$r.afterHeadingEq -and [int]$x.level -eq [int]$r.level) { $dup = $true } }; if (-not $dup) { $rules += , $r } }
+    if ($rules.Count) { $prof.headingRules = @($rules | ForEach-Object { $o = [ordered]@{}; if ($_.origStyleRx) { $o.origStyleRx = [string]$_.origStyleRx }; if ($_.textEq) { $o.textEq = [string]$_.textEq }; if ($_.afterHeadingEq) { $o.afterHeadingEq = [string]$_.afterHeadingEq }; if ($_.anyStyle) { $o.anyStyle = $true }; $o.level = [int]$_.level; $o }) }
+    if ($base.keepLevel0StyleRx) { $prof.keepLevel0StyleRx = [string]$base.keepLevel0StyleRx }
+    $prof.learnedFrom = @([IO.Path]::GetFileName($corrPath))
+    $dirOut = [IO.Path]::GetDirectoryName($corrPath)
+    $stem = [IO.Path]::GetFileNameWithoutExtension($corrPath)
+    $draftPath = Join-Path $dirOut ($stem + ' - learned profile.json')
+    $doc = [ordered]@{ note = 'Draft made by the Word Tool from a corrected file. Not used until saved.'; schema = 1; version = ('learned ' + (Get-Date -Format 'yyyy-MM-dd HH:mm')); profiles = [ordered]@{ $fmt = $prof } }
+    [IO.File]::WriteAllText($draftPath, ($doc | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding($false)))
+    # ---- plain-words summary
+    Write-Host ''
+    Write-Host ('LEARNED: Format ' + $fmt + ' (' + [string]$base.name + ')') -ForegroundColor Cyan
+    if ($plain.Count -eq 0) { Write-Host '  No new heading rule is needed: the tool already makes the headings the same as the corrected file.' }
+    foreach ($l in $plain) { Write-Host ('  RULE: ' + $l) }
+    foreach ($l in $ask) { Write-Host ('  ASK: ' + $l) -ForegroundColor Yellow }
+    if ($d.lists.Count -gt 0) {
+        Write-Host ('  LISTS: ' + $d.lists.Count + ' line(s) have a different list level (or list) than the corrected file. The level ladder is fixed, so no rule is made for these. First ones:') -ForegroundColor Yellow
+        $n = 0; foreach ($l in $d.lists) { if ($n -ge 8) { break }; Write-Host ('    "' + $l.c.Text.Trim().Substring(0, [Math]::Min(50, $l.c.Text.Trim().Length)) + '": tool level ' + ($l.b.Lvl + 1) + $(if (-not $l.b.Num) { ' (not a list)' } else { '' }) + ', corrected file level ' + ($l.c.Lvl + 1) + $(if (-not $l.c.Num) { ' (not a list)' } else { '' })) -ForegroundColor Yellow; $n++ }
+    } else { Write-Host '  LISTS: every list level already matches the corrected file.' }
+    Write-Host ('  Draft saved: ' + $draftPath)
+    # ---- save (only when asked): into the local profile file; the shared one on GitHub is not touched
+    if ($save) {
+        $dir = $PSScriptRoot; if (-not $dir) { $dir = Split-Path -Parent $MyInvocation.MyCommand.Path }
+        $lp = Join-Path $dir 'S4C_Profiles.local.json'; $existing = $null
+        if (Test-Path -LiteralPath $lp) { Copy-Item -LiteralPath $lp -Destination ($lp + '.bak') -Force; $existing = Read-WfProfileFile ([IO.File]::ReadAllText($lp)) 'local' }
+        $profs = [ordered]@{}
+        if ($existing) { foreach ($pp in $existing.profiles.PSObject.Properties) { if ($pp.Name -ne $fmt) { $profs[$pp.Name] = $pp.Value } } }
+        $profs[$fmt] = $prof
+        $out = [ordered]@{ note = 'Rules learned on this PC from corrected files. Delete this file to go back to the shared rules.'; schema = 1; version = ('local ' + (Get-Date -Format 'yyyy-MM-dd HH:mm')); profiles = $profs }
+        [IO.File]::WriteAllText($lp, ($out | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding($false)))
+        Write-Host ('  SAVED: the rules are now used for every ' + $fmt + ' file on this PC (file: S4C_Profiles.local.json). To go back, delete that file.') -ForegroundColor Green
+    } else { Write-Host '  Nothing is saved yet. Choose "Learn and save the rules" with the same two files to use these rules.' }
+}
+
 # ----------------------------------------------------------------- the fix
 function Repair-Docx([string]$inPath, [string]$outPath) {
     $script:RenumTexts = @()
@@ -430,6 +658,7 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
         $pStyleOf = { param($p) $v = WAttr (SSN $p 'w:pPr/w:pStyle' $nsm) 'val'; if ($v) { $v } else { $defStyle } }
         $usedIds = @{}; foreach ($p in $paras) { $usedIds[(& $pStyleOf $p)] = $true }
         $script:Format = Get-WfFormat $inPath
+        $script:Prof = Get-WfProfile $script:Format
         $report.Add('Format: ' + $WF_FORMAT_NAMES[$script:Format] + $(if ([string]$env:WF_FORMAT -and [string]$env:WF_FORMAT -ine 'AUTO') { ' (chosen on the page)' } elseif ($script:Format -ne 'STD') { ' (found from the file name)' } else { '' }) + $(if ($script:Format -eq 'EXLP' -or $script:Format -eq 'DCxx') { ' - no special rules for this format yet, the standard fix is used' } else { '' }))
         if ($script:Format -eq 'SESx') {
             # skill sheet: only the skill title line (SKILL_TTL) becomes Heading 1; everything else keeps its style
@@ -456,8 +685,8 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
         $loCount = 0; foreach ($p in $paras) { $sid0 = & $pStyleOf $p; if ($info.ContainsKey($sid0) -and ([string]$info[$sid0].name) -match '(?i)lect_?outln\d') { $loCount++ } }
         if ($script:LessonPlan -or $loCount -ge 10) { $script:TeamBook = $true }
         # a format chosen on the page (or found in the file name) decides the team layout; otherwise the document is read as before
-        if ($script:Format -eq 'LPxx') { $script:LessonPlan = $true; $script:TeamBook = $true }
-        elseif ($script:Format -eq 'LOUT' -or $script:Format -eq 'LOUT2') { $script:TeamBook = $true }
+        if ($script:Prof -and $script:Prof.lessonPlan) { $script:LessonPlan = $true }
+        if ($script:Prof -and $script:Prof.teamBook) { $script:TeamBook = $true }
         $joined = 0; $levelFixes = 0
 
         Write-Host ('    ' + 'Reading the document and finding headings...') -ForegroundColor DarkGray
@@ -1656,8 +1885,8 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
         #      I = level 1, A = level 2, 1 = level 3, a = level 4, i = level 5, (a) = level 6, (i) = level 7.
         #      The numbers and indents the reader sees stay the same.
         $fixedOut = 0; $fixedTyped = 0; $outMember = @{}
-        if (@('LOUT', 'LOUT2', 'LPLN', 'LPxx') -contains $script:Format -and $num) {
-            $ladderKinds = @('upperRoman', 'upperLetter', 'decimal', 'lowerLetter', 'lowerRoman', 'pLowerLetter', 'pLowerRoman', 'pDecimal')
+        if ($script:Prof -and $script:Prof.ladder -and $num) {
+            $ladderKinds = @($script:Prof.ladder)
             $n2a = @{}; foreach ($n in $num.SelectNodes('/w:numbering/w:num', $nnsm)) { $n2a[(WAttr $n 'numId')] = $n }
             $a2n = @{}; foreach ($a in $num.SelectNodes('/w:numbering/w:abstractNum', $nnsm)) { $a2n[(WAttr $a 'abstractNumId')] = $a }
             $lvlOf = {
@@ -1884,7 +2113,7 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
         #      the numbered items are list level 1 and the bullets right under a numbered item are level 2 (LOUT / LPLN / LPxx).
         #      Only the level changes: every number and bullet looks the same.
         $qaNum = 0; $qaBul = 0
-        if (@('LOUT', 'LOUT2', 'LPLN', 'LPxx') -contains $script:Format -and $num) {
+        if ($script:Prof -and $script:Prof.ladder -and $num) {
             $q2n = @{}; foreach ($n in $num.SelectNodes('/w:numbering/w:num', $nnsm)) { $q2n[(WAttr $n 'numId')] = $n }
             $q2a = @{}; foreach ($a in $num.SelectNodes('/w:numbering/w:abstractNum', $nnsm)) { $q2a[(WAttr $a 'abstractNumId')] = $a }
             $qNumOf = {
@@ -2267,7 +2496,7 @@ $LP_SECTIONS = @{ 'chapter overview' = 1; 'objectives and resources' = 1; 'teach
     'learning objectives' = 2; 'support materials' = 3; 'reading and preparation' = 2; 'purpose' = 2; 'instructor directions' = 2; 'review questions' = 2; 'discussion questions' = 2; 'applying the key terms' = 2
     'knowledge objectives' = 3; 'skills objectives' = 3; 'additional nfpa standards' = 3 }
 $TEAM_TOP_SECTIONS = @('unit summary', 'national ems education standard competencies', 'knowledge objectives', 'skills objectives', 'readings and preparation', 'support materials', 'enhancements', 'teaching tips', 'unit activities', 'pre-lecture', 'lecture', 'post-lecture')
-$TEAM_LIST_STYLE_RX = '^(?i)LO[_\s]'
+$TEAM_LIST_STYLE_RX = '^(?i)LO[_\s]'   # default; a profile can set its own (listStyleRx)
 $TEAM_BULLET_CHARS = -join ([char[]](0x2022, 0xB7, 0x25CF, 0x25AA, 0x25E6, 0x2023, 0xF0B7))   # typed bullet characters (kept as numbers so the file stays plain ASCII)
 $TEAM_BULLET_RX = '^[' + $TEAM_BULLET_CHARS + ']\s*'
 function Invoke-TeamFormat($doc, $nsm, $sty, $snsm, $numRef, $nnsmRef, $info, [string]$defStyle, $report) {
@@ -2329,31 +2558,39 @@ function Invoke-TeamFormat($doc, $nsm, $sty, $snsm, $numRef, $nnsmRef, $info, [s
         }
     }
 
-    # ---- LOUT Format 2 (learned from the team's corrected file): both title lines (chapter number + chapter title) are Title, a
+    # ---- profile rules: title lines and extra heading rules (LOUT Format 2 was learned from the team's corrected file): both title lines (chapter number + chapter title) are Title, a
     #      "LO_1_B" line is a Heading 2 like the "LO_1_A" lines, and "Instructor Directions" is a Heading 2
-    if ($script:Format -eq 'LOUT2') {
-        $titleDone = 0
-        foreach ($p in $all) {
-            $t = (Get-ParaText $p $nsm).Trim(); if (-not $t) { continue }
-            if ($titleDone -ge 2) { break }
-            $cn = & $styName (& $pStyleId $p); $on = if ($script:OrigStyleName.ContainsKey($p)) { [string]$script:OrigStyleName[$p] } else { '' }
-            if (($cn -match '^(?i)chapter[_\s]?(number|title|ttl)') -or ($on -match '^(?i)chapter[_\s]?(number|title|ttl)')) {
-                $tId = Use-BuiltinStyle $sty $snsm $info 'Title' 'Title' $null $usedIds
-                if ((& $pStyleId $p) -ne $tId) { Set-StyleKeepLook $p $nsm $info $snsm $sty (& $pStyleId $p) $tId $defStyle; $nHead++ }
-                $titleDone++
-            } else { break }
+    if ($script:Prof -and ($script:Prof.titles -or $script:Prof.headingRules.Count)) {
+        if ($script:Prof.titles) {
+            $titleDone = 0; $tRx = [string]$script:Prof.titles.styleRx; $tMax = [int]$script:Prof.titles.count
+            foreach ($p in $all) {
+                $t = (Get-ParaText $p $nsm).Trim(); if (-not $t) { continue }
+                if ($titleDone -ge $tMax) { break }
+                $cn = & $styName (& $pStyleId $p); $on = if ($script:OrigStyleName.ContainsKey($p)) { [string]$script:OrigStyleName[$p] } else { '' }
+                if (($cn -match $tRx) -or ($on -match $tRx)) {
+                    $tId = Use-BuiltinStyle $sty $snsm $info 'Title' 'Title' $null $usedIds
+                    if ((& $pStyleId $p) -ne $tId) { Set-StyleKeepLook $p $nsm $info $snsm $sty (& $pStyleId $p) $tId $defStyle; $nHead++ }
+                    $titleDone++
+                } else { break }
+            }
         }
-        $prevHeadText = ''
-        foreach ($p in $all) {
-            $t = (Get-ParaText $p $nsm).Trim(); if (-not $t -or $t.Length -gt 150) { continue }
-            if ($p.SelectSingleNode('ancestor::w:tbl|ancestor::w:txbxContent', $nsm)) { continue }
-            $on = if ($script:OrigStyleName.ContainsKey($p)) { [string]$script:OrigStyleName[$p] } else { '' }
-            $isLo1B = ($on -match '^(?i)LO[_\s]?1[_\s]?B$')
-            $isInstr = (($t -replace '[:\s]+$', '') -ieq 'Instructor Directions' -and $prevHeadText -ieq 'You are the Provider' -and (& $styName (& $pStyleId $p)) -match '^(?i)heading [1-9]$')
-            if ((& $styName (& $pStyleId $p)) -match '^(?i)heading [1-9]$') { $prevHeadText = ($t -replace '[:\s]+$', '') }
-            if ($isLo1B -or $isInstr) {
-                $h2 = Use-BuiltinStyle $sty $snsm $info 'heading 2' 'Heading2' $null $usedIds 1
-                if ((& $pStyleId $p) -ne $h2) { Set-StyleKeepLook $p $nsm $info $snsm $sty (& $pStyleId $p) $h2 $defStyle; $nHead++ }
+        if ($script:Prof.headingRules.Count) {
+            $prevHeadText = ''
+            foreach ($p in $all) {
+                $t = (Get-ParaText $p $nsm).Trim(); if (-not $t -or $t.Length -gt 150) { continue }
+                if ($p.SelectSingleNode('ancestor::w:tbl|ancestor::w:txbxContent', $nsm)) { continue }
+                $on = if ($script:OrigStyleName.ContainsKey($p)) { [string]$script:OrigStyleName[$p] } else { '' }
+                $isHd = ((& $styName (& $pStyleId $p)) -match '^(?i)heading [1-9]$')
+                $tl = ($t -replace '[:\s]+$', ''); $wantLvl = 0
+                foreach ($hr in $script:Prof.headingRules) {
+                    if ($hr.origStyleRx -and (($on -match $hr.origStyleRx) -or ((& $styName (& $pStyleId $p)) -match $hr.origStyleRx))) { $wantLvl = $hr.level; break }
+                    if ($hr.textEq -and ($tl -ieq ($hr.textEq -replace '[:\s]+$', '')) -and ($isHd -or $hr.anyStyle) -and (-not $hr.afterHeadingEq -or $prevHeadText -ieq $hr.afterHeadingEq)) { $wantLvl = $hr.level; break }
+                }
+                if ($isHd) { $prevHeadText = $tl }
+                if ($wantLvl -ge 1 -and $wantLvl -le 9) {
+                    $hN = Use-BuiltinStyle $sty $snsm $info ('heading ' + $wantLvl) ('Heading' + $wantLvl) $null $usedIds ($wantLvl - 1)
+                    if ((& $pStyleId $p) -ne $hN) { Set-StyleKeepLook $p $nsm $info $snsm $sty (& $pStyleId $p) $hN $defStyle; $nHead++ }
+                }
             }
         }
     }
@@ -2439,8 +2676,8 @@ function Invoke-TeamFormat($doc, $nsm, $sty, $snsm, $numRef, $nnsmRef, $info, [s
         foreach ($k in @($cnt[$a].Keys)) { if ($k -gt $d) { [void]$cnt[$a].Remove($k) } }
         $kv = $cnt[$a][$d]
         $sid = & $pStyleId $p
-        if ((& $styName $sid) -notmatch $TEAM_LIST_STYLE_RX) { $prevItem.Remove($nid); continue }
-        if ($script:Format -eq 'LOUT2' -and $d -eq 0 -and (& $styName $sid) -match '^(?i)LO[_\s]?1[_\s]?A$') { $prevItem.Remove($nid); continue }   # a typed A. / B. list outside the outline keeps its book style (as in the team's file)
+        if ((& $styName $sid) -notmatch $(if ($script:Prof) { $script:Prof.listStyleRx } else { $TEAM_LIST_STYLE_RX })) { $prevItem.Remove($nid); continue }
+        if ($script:Prof -and $script:Prof.keepLevel0StyleRx -and $d -eq 0 -and (& $styName $sid) -match $script:Prof.keepLevel0StyleRx) { $prevItem.Remove($nid); continue }   # a typed A. / B. list outside the outline keeps its book style (as in the team's file)
         if (-not $lpId) {
             $lpId = Use-BuiltinStyle $sty $snsm $info 'List Paragraph' 'ListParagraph' $null $usedIds
             $ls = $info[$lpId].node
@@ -2945,7 +3182,7 @@ function Get-ListReview($lk, [string]$orig, [string]$fixed) {
         $hd = ''; if ($rm -ge 0 -and $nearHead.ContainsKey([int]$rm)) { $hd = $nearHead[[int]$rm] }
         $short = ($txt.Trim() -replace '\s+', ' '); if ($short.Length -gt 60) { $short = $short.Substring(0, 57) + '...' }
         $hd2 = ($hd -replace '\s+', ' '); if ($hd2.Length -gt 40) { $hd2 = $hd2.Substring(0, 37) + '...' }
-        $out.Add([pscustomobject]@{ Page = $pg; Heading = $hd2; Kind = $kind; Why = $why; Text = $short; Order = $out.Count })
+        $out.Add([pscustomobject]@{ Page = $pg; Heading = $hd2; Kind = $kind; Why = $why; Text = $short; Order = $out.Count; Main = [int]$rm })
     }
     $ladder = { param([string]$lb)
         if ($lb -cmatch '^[IVXLC]{2,}\.$') { return @(0) }
@@ -3042,7 +3279,7 @@ function Invoke-LookCheck([string]$orig, [string]$fixed, [switch]$NoPageCheck) {
     foreach ($v in @($review | Sort-Object -Property Order)) {
         $canGroup = ($v.Kind -eq 'List not defined' -or $v.Kind -eq 'List level')
         if ($gl -and $canGroup -and $gl.Kind -eq $v.Kind -and [string]$gl.Page -eq [string]$v.Page -and $gl.Heading -eq $v.Heading) { $gl.More++ ; continue }
-        $gl = [pscustomobject]@{ Page = $v.Page; Heading = $v.Heading; Kind = $v.Kind; Why = $v.Why; Text = $v.Text; Order = $grouped.Count; More = 0 }
+        $gl = [pscustomobject]@{ Page = $v.Page; Heading = $v.Heading; Kind = $v.Kind; Why = $v.Why; Text = $v.Text; Order = $grouped.Count; More = 0; Main = $v.Main }
         $grouped.Add($gl)
     }
     foreach ($v in $grouped) { if ($v.More -gt 0) { $v.Why = ($v.Why + ' - and ' + $v.More + ' more line(s) like it on this page') } }
@@ -3066,7 +3303,7 @@ function Invoke-LookCheck([string]$orig, [string]$fixed, [switch]$NoPageCheck) {
         rounds = @($rounds | ForEach-Object { [ordered]@{ found = $_.Found; fixed = $_.Fixed } })
         pages = $(if ($pc -and $pc.ran) { [ordered]@{ ran = $true; total = $pc.pagesR; orig = $pc.pagesO; diff = @($pc.diff); view = $pc.view } } else { [ordered]@{ ran = $false; why = 'removed' } })
         left = @($left | Select-Object -First 60 | ForEach-Object { [ordered]@{ where = $_.Where; what = $_.What } })
-        review = @($review | Sort-Object @{ Expression = { if ($null -eq $_.Page) { 99999 } else { [int]$_.Page } } }, Order | Select-Object -First 150 | ForEach-Object { [ordered]@{ page = $_.Page; heading = $_.Heading; kind = $_.Kind; text = $_.Text; why = $_.Why } })
+        review = @($review | Sort-Object @{ Expression = { if ($null -eq $_.Page) { 99999 } else { [int]$_.Page } } }, Order | Select-Object -First 150 | ForEach-Object { [ordered]@{ page = $_.Page; heading = $_.Heading; kind = $_.Kind; text = $_.Text; why = $_.Why; main = $_.Main } })
         allowed = $allowed
     }
     Write-Host ('Look: ' + (ConvertTo-Json -InputObject $look -Depth 9 -Compress))
@@ -3084,6 +3321,242 @@ function Invoke-LookCheck([string]$orig, [string]$fixed, [switch]$NoPageCheck) {
         [void]$sb.AppendLine($sum)
         [IO.File]::WriteAllText($sc.Path, $sb.ToString(), (New-Object Text.UTF8Encoding($false)))
     } catch { } }
+}
+
+# ----------------------------------------------------------------- edit list levels (5.9)
+# OUTLINE: lists the headings and list lines of a remediated file (page, level, number shown, number style) for the S4C Tools page.
+# APPLY: sets the list level / number style / typed number / plain text and (optionally) the text of chosen lines, keeping a backup.
+$script:StyDefs = @(@('upperRoman', '%L.'), @('upperLetter', '%L.'), @('decimal', '%L.'), @('lowerLetter', '%L.'), @('lowerRoman', '%L.'), @('lowerLetter', '(%L)'), @('lowerRoman', '(%L)'), @('decimal', '(%L)'))
+function Get-MainNodes($doc) {
+    $res = New-Object System.Collections.Generic.List[object]
+    foreach ($p in $doc.GetElementsByTagName('p', $NS_W)) {
+        $skip = $false
+        for ($x = $p.ParentNode; $x -ne $null; $x = $x.ParentNode) { $ln = $x.LocalName; if ($ln -eq 'txbxContent' -or $ln -eq 'Fallback' -or $ln -eq 'del' -or $ln -eq 'moveFrom') { $skip = $true; break } }
+        if (-not $skip) { $res.Add($p) }
+    }
+    return ,$res.ToArray()
+}
+function Get-LvlStyleIdx($lvNode, $nnsm) {
+    if (-not $lvNode) { return -1 }
+    $f = WAttr (SSN $lvNode 'w:numFmt' $nnsm) 'val'; $t = [string](WAttr (SSN $lvNode 'w:lvlText' $nnsm) 'val'); $par = $t.StartsWith('(')
+    switch ($f) { 'upperRoman' { return 0 } 'upperLetter' { return 1 } 'decimal' { if ($par) { return 7 } else { return 2 } } 'lowerLetter' { if ($par) { return 5 } else { return 3 } } 'lowerRoman' { if ($par) { return 6 } else { return 4 } } default { return -1 } }
+}
+function Read-NumMaps($num, $nnsm) {
+    $m = @{ numToAbs = @{}; abs = @{} }
+    if (-not $num) { return $m }
+    foreach ($n in $num.SelectNodes('/w:numbering/w:num', $nnsm)) { $m.numToAbs[(WAttr $n 'numId')] = WAttr (SSN $n 'w:abstractNumId' $nnsm) 'val' }
+    foreach ($a in $num.SelectNodes('/w:numbering/w:abstractNum', $nnsm)) { $m.abs[(WAttr $a 'abstractNumId')] = $a }
+    return $m
+}
+function Get-ParaNumInfo($p, $nsm, $info, [string]$defStyle) {
+    $pPr = $p.SelectSingleNode('w:pPr', $nsm); $sid = $null; $pn = $null
+    if ($pPr) { $sid = WAttr (SSN $pPr 'w:pStyle' $nsm) 'val'; $pn = SSN $pPr 'w:numPr' $nsm }
+    if (-not $sid) { $sid = $defStyle }
+    $sn = Get-StyleChainValue $info $sid 'numPr'
+    $nid = $null; $il = $null
+    if ($pn) { $nid = WAttr (SSN $pn 'w:numId' $nsm) 'val'; $il = WAttr (SSN $pn 'w:ilvl' $nsm) 'val' }
+    if (-not $nid -and $sn) { $nid = WAttr (SSN $sn 'w:numId' $nsm) 'val' }
+    if (-not $il -and $sn -and -not $nid) { $il = WAttr (SSN $sn 'w:ilvl' $nsm) 'val' }
+    if (-not $il -and $sn) { $il = WAttr (SSN $sn 'w:ilvl' $nsm) 'val' }
+    if (-not $il) { $il = '0' }
+    return @{ nid = $nid; il = [int]$il }
+}
+function Get-TypedMarker([string]$text) {
+    $m = [regex]::Match($text, '^\s*(\(([ivxlc]+|[a-z]|\d{1,3})\)|([IVXLC]+|[ivxlc]+|[A-Za-z]|\d{1,3})\.)\s*')
+    if (-not $m.Success) { return $null }
+    $core = if ($m.Groups[2].Success) { $m.Groups[2].Value } else { $m.Groups[3].Value }
+    $par = $m.Groups[2].Success
+    $sty = 2
+    if ($core -match '^\d+$') { $sty = $(if ($par) { 7 } else { 2 }) }
+    elseif ($par) { $sty = $(if ($core -cmatch '^[ivx]+$') { 6 } else { 5 }) }
+    elseif ($core -cmatch '^[IVX]+$') { $sty = 0 }
+    elseif ($core -cmatch '^[A-Z]$') { $sty = 1 }
+    elseif ($core -cmatch '^[ivx]+$') { $sty = 4 }
+    elseif ($core -cmatch '^[a-z]$') { $sty = 3 }
+    else { return $null }
+    return @{ len = $m.Length; text = $m.Value.Trim(); sty = $sty }
+}
+function Get-OutlineData([string]$path) {
+    $mp = Read-MainParas $path
+    $zip = [IO.Compression.ZipFile]::OpenRead($path)
+    try {
+        $doc = New-XmlDoc (Read-Entry $zip 'word/document.xml'); $nsm = New-Ns $doc
+        $sty = New-XmlDoc (Read-Entry $zip 'word/styles.xml'); $snsm = New-Ns $sty
+        $nx = Read-Entry $zip 'word/numbering.xml'
+    } finally { $zip.Dispose() }
+    $num = $null; $nnsm = $null; if ($nx) { $num = New-XmlDoc $nx; $nnsm = New-Ns $num }
+    $info = Get-StyleInfo $sty $snsm; $defStyle = Get-DefaultParaStyle $sty $snsm
+    $paras = Get-MainNodes $doc
+    $labels = Get-ListLabels $paras $nsm $sty $snsm $num $nnsm $defStyle $info
+    $maps = Read-NumMaps $num $nnsm
+    $lines = New-Object System.Collections.Generic.List[object]; $seq = 0
+    $extra = @{}; foreach ($x in ([string]$env:WF_EXTRA -split ',')) { if ($x -match '^\d+$') { $extra[[int]$x] = $true } }
+    for ($i = 0; $i -lt $paras.Count; $i++) {
+        $p = $paras[$i]
+        $txt = Get-ParaText $p $nsm
+        if ($txt.Trim() -eq '') { continue }
+        $k = Get-ParaKind $p $nsm $info $defStyle
+        $pg = $null; if ($mp.hasPages -and $i -lt $mp.paras.Count) { $pg = $mp.paras[$i].Page }
+        $short = $txt; $cut = $false; if ($short.Length -gt 400) { $short = $short.Substring(0, 400); $cut = $true }
+        if ($k.k -eq 'head' -or $k.k -eq 'title') {
+            $lines.Add([ordered]@{ m = $i; h = $(if ($k.k -eq 'title') { 0 } else { [int]$k.n }); t = $short; pg = $pg }); continue
+        }
+        if ($k.k -ne 'list') {
+            $mk = Get-TypedMarker $txt
+            if (($mk -and $k.k -eq 'normal' -and $txt.Length -lt 500) -or $extra.ContainsKey($i)) {
+                if (-not $mk) { $mk = @{ len = 0; text = ''; sty = -1 } }
+                $lines.Add([ordered]@{ m = $i; q = $seq; t = $short; cut = $cut; pg = $pg; lvl = -1; lab = $mk.text; ml = [int]$mk.len; sty = $mk.sty; num = ''; typed = $true; tbl = [bool]$p.SelectSingleNode('ancestor::w:tbl', $nsm) }); $seq++
+            }
+            continue
+        }
+        $ni = Get-ParaNumInfo $p $nsm $info $defStyle
+        $lb = [string]$labels[$p]
+        $sIdx = -1
+        if ($ni.nid -and $maps.numToAbs.ContainsKey($ni.nid)) { $an = $maps.abs[$maps.numToAbs[$ni.nid]]; if ($an) { $sIdx = Get-LvlStyleIdx (SSN $an ("w:lvl[@w:ilvl='" + $ni.il + "']") $nnsm) $nnsm } }
+        $inTbl = [bool]$p.SelectSingleNode('ancestor::w:tbl', $nsm)
+        $lines.Add([ordered]@{ m = $i; q = $seq; t = $short; cut = $cut; pg = $pg; lvl = $ni.il; lab = $lb; sty = $sIdx; num = [string]$ni.nid; tbl = $inTbl }); $seq++
+    }
+    $us = [ordered]@{}
+    foreach ($ln in $lines) { if ($ln.Contains('num') -and $ln.num -and -not $us.Contains([string]$ln.num) -and $maps.numToAbs.ContainsKey([string]$ln.num)) { $an = $maps.abs[$maps.numToAbs[[string]$ln.num]]; $arr = @(); for ($k = 0; $k -le 8; $k++) { $arr += (Get-LvlStyleIdx (SSN $an ("w:lvl[@w:ilvl='" + $k + "']") $nnsm) $nnsm) }; $us[[string]$ln.num] = $arr } }
+    return [ordered]@{ file = $path; name = [IO.Path]::GetFileName($path); pages = [bool]$mp.hasPages; lines = $lines.ToArray(); us = $us }
+}
+function Set-ParaNumPrDirect($doc, $p, $nsm, [string]$il, [string]$nid) {
+    $pPr = $p.SelectSingleNode('w:pPr', $nsm); if (-not $pPr) { $pPr = New-W $doc 'pPr'; [void]$p.PrependChild($pPr) }
+    foreach ($x in @($pPr.SelectNodes('w:numPr', $nsm))) { [void]$pPr.RemoveChild($x) }
+    $np = New-W $doc 'numPr'; $i1 = New-W $doc 'ilvl'; Set-WAttr $i1 'val' $il; $n1 = New-W $doc 'numId'; Set-WAttr $n1 'val' $nid
+    [void]$np.AppendChild($i1); [void]$np.AppendChild($n1); [void]$pPr.AppendChild($np); Sort-Kids $pPr $PPR_ORDER
+}
+function Add-TypedLabelRun($doc, $p, $nsm, [string]$label) {
+    $first = $null; foreach ($r in $p.SelectNodes('w:r', $nsm)) { if ($r.SelectSingleNode('w:t', $nsm)) { $first = $r; break } }
+    $nr = New-W $doc 'r'
+    if ($first) { $rp = $first.SelectSingleNode('w:rPr', $nsm); if ($rp) { [void]$nr.AppendChild($rp.CloneNode($true)) } }
+    $t = New-W $doc 't'; $t.InnerText = $label
+    $a = $doc.CreateAttribute('xml', 'space', 'http://www.w3.org/XML/1998/namespace'); $a.Value = 'preserve'; [void]$t.Attributes.Append($a)
+    [void]$nr.AppendChild($t); [void]$nr.AppendChild((New-W $doc 'tab'))
+    if ($first) { [void]$first.ParentNode.InsertBefore($nr, $first) } else { [void]$p.AppendChild($nr) }
+}
+function Set-ParaTextOnly($p, $nsm, [string]$newText) {
+    $ts = @($p.SelectNodes('.//w:t', $nsm)); if ($ts.Count -eq 0) { return $false }
+    $ts[0].InnerText = $newText
+    $a = $ts[0].Attributes['xml:space']; if (-not $a) { $a = $ts[0].OwnerDocument.CreateAttribute('xml', 'space', 'http://www.w3.org/XML/1998/namespace'); $a.Value = 'preserve'; [void]$ts[0].Attributes.Append($a) } else { $a.Value = 'preserve' }
+    for ($k = 1; $k -lt $ts.Count; $k++) { $ts[$k].InnerText = '' }
+    return $true
+}
+function Invoke-ApplyEdits([string]$path, [string]$editsPath) {
+    $spec = (Get-Content -LiteralPath $editsPath -Raw -Encoding UTF8) | ConvertFrom-Json
+    $edits = @($spec.edits | Sort-Object { [int]$_.q })
+    if ($edits.Count -eq 0) { return [ordered]@{ ok = $false; error = 'No changes were sent.' } }
+    $dir = [IO.Path]::GetDirectoryName($path); $base = [IO.Path]::GetFileNameWithoutExtension($path)
+    $bk = Join-Path $dir ($base + ' (before level edits).docx'); $bn = 2
+    while (Test-Path -LiteralPath $bk) { $bk = Join-Path $dir ($base + ' (before level edits ' + $bn + ').docx'); $bn++ }
+    Copy-Item -LiteralPath $path -Destination $bk
+    $skipped = New-Object System.Collections.Generic.List[string]; $done = 0
+    $before = $null
+    try {
+        $zip = [IO.Compression.ZipFile]::Open($path, 'Update')
+        try {
+            $doc = New-XmlDoc (Read-Entry $zip 'word/document.xml'); $nsm = New-Ns $doc
+            $sty = New-XmlDoc (Read-Entry $zip 'word/styles.xml'); $snsm = New-Ns $sty
+            $nx = Read-Entry $zip 'word/numbering.xml'; if (-not $nx) { throw 'The file has no list definitions.' }
+            $num = New-XmlDoc $nx; $nnsm = New-Ns $num
+            $info = Get-StyleInfo $sty $snsm; $defStyle = Get-DefaultParaStyle $sty $snsm
+            $paras = Get-MainNodes $doc
+            $before = @($paras | ForEach-Object { Get-ParaText $_ $nsm })
+            $maps = Read-NumMaps $num $nnsm
+            $numRoot = $num.DocumentElement
+            $maxA = 0; foreach ($k in $maps.abs.Keys) { if ([int]$k -gt $maxA) { $maxA = [int]$k } }
+            $maxN = 0; foreach ($k in $maps.numToAbs.Keys) { if ([int]$k -gt $maxN) { $maxN = [int]$k } }
+            $lastAbs = @($num.SelectNodes('/w:numbering/w:abstractNum', $nnsm)) | Select-Object -Last 1
+            $grp = $null; $prevQ = -99
+            $expect = @{}
+            foreach ($e in $edits) {
+                $i = [int]$e.m
+                if ($i -lt 0 -or $i -ge $paras.Count) { $skipped.Add('A line number was outside the file'); $grp = $null; continue }
+                $p = $paras[$i]; $cur = Get-ParaText $p $nsm
+                $t0 = [string]$e.t0
+                if ($t0 -and -not $cur.Trim().StartsWith($t0.Trim(), [StringComparison]::Ordinal)) { $skipped.Add('"' + $t0 + '": the file changed since it was listed, line left as it was'); $grp = $null; continue }
+                $lv = [string]$e.lvl
+                $newTxt = $null; if ($null -ne $e.text -and [string]$e.text -ne $cur) { $newTxt = [string]$e.text }
+                $prefix = ''
+                if ($lv -eq 'none' -or $lv -eq 'typed') {
+                    Set-ParaNumPrDirect $doc $p $nsm '0' '0'
+                    if ($null -ne $newTxt) { if (Set-ParaTextOnly $p $nsm $newTxt) { $cur = $newTxt } }
+                    if ($lv -eq 'typed' -and [string]$e.label) { Add-TypedLabelRun $doc $p $nsm ([string]$e.label); $prefix = [string]$e.label }
+                    $grp = $null; $prevQ = [int]$e.q; $expect[$i] = $prefix + $cur; $done++; continue
+                }
+                $L = [int]$lv; if ($L -lt 0 -or $L -gt 8) { $skipped.Add('"' + $t0 + '": level out of range'); $grp = $null; continue }
+                $ni = Get-ParaNumInfo $p $nsm $info $defStyle
+                $joined = $false; $mkLen = 0
+                if (-not $ni.nid -or $ni.nid -eq '0' -or -not $maps.numToAbs.ContainsKey($ni.nid)) {
+                    # typed by hand: it joins the list just above it (or, when there is none, a new list of the nearest list before it) and its typed number is removed
+                    $prev = $null; $prevNi = $null
+                    for ($j = $i - 1; $j -ge [math]::Max(0, $i - 8); $j--) { if ((Get-ParaText $paras[$j] $nsm).Trim()) { $prev = $paras[$j]; break } }
+                    if ($prev) { $pn2 = Get-ParaNumInfo $prev $nsm $info $defStyle; if ($pn2.nid -and $pn2.nid -ne '0' -and $maps.numToAbs.ContainsKey($pn2.nid)) { $prevNi = $pn2 } else { $prev = $null } }
+                    $startNew = $false
+                    if (-not $prev) {
+                        for ($j = $i - 1; $j -ge 0; $j--) { $pn2 = Get-ParaNumInfo $paras[$j] $nsm $info $defStyle; if ($pn2.nid -and $pn2.nid -ne '0' -and $maps.numToAbs.ContainsKey($pn2.nid)) { $prev = $paras[$j]; $prevNi = $pn2; break } }
+                        $startNew = $true
+                    }
+                    if (-not $prev) { $skipped.Add('"' + $t0 + '": there is no list before this line to join, so it keeps its place'); $grp = $null; continue }
+                    $mk = Get-TypedMarker $cur
+                    if ($mk) { $mkLen = $mk.len }
+                    $useId = [string]$prevNi.nid
+                    if ($startNew) {
+                        $maxN++; $nn = New-W $num 'num'; Set-WAttr $nn 'numId' ([string]$maxN)
+                        $ai = New-W $num 'abstractNumId'; Set-WAttr $ai 'val' ([string]$maps.numToAbs[$useId]); [void]$nn.AppendChild($ai)
+                        $ov = New-W $num 'lvlOverride'; Set-WAttr $ov 'ilvl' ([string][int]$lv); $so = New-W $num 'startOverride'; Set-WAttr $so 'val' '1'; [void]$ov.AppendChild($so); [void]$nn.AppendChild($ov)
+                        [void]$numRoot.AppendChild($nn); $maps.numToAbs[[string]$maxN] = $maps.numToAbs[$useId]; $useId = [string]$maxN
+                    }
+                    $psid = WAttr (SSN $prev 'w:pPr/w:pStyle' $nsm) 'val'
+                    Remove-ParaDirect $p $nsm @('numPr', 'outlineLvl')
+                    if ($psid) { Set-ParaStyle $p $nsm $psid } else { Remove-ParaDirect $p $nsm @('pStyle') }
+                    $ni = @{ nid = $useId; il = [int]$lv }; $joined = $true
+                }
+                $aid = $maps.numToAbs[$ni.nid]; $an = $maps.abs[$aid]
+                $usual = Get-LvlStyleIdx (SSN $an ("w:lvl[@w:ilvl='" + $L + "']") $nnsm) $nnsm
+                $want = -1; if ($null -ne $e.sty -and [string]$e.sty -ne '') { $want = [int]$e.sty }
+                $useNid = [string]$ni.nid
+                if ($want -ge 0 -and $want -ne $usual) {
+                    $key = $useNid + '|' + $L + '|' + $want
+                    if ($grp -and $grp.key -eq $key -and [int]$e.q -eq ($prevQ + 1)) { $useNid = $grp.nid }
+                    else {
+                        $clone = $an.CloneNode($true); $maxA++; $maxN++
+                        Set-WAttr $clone 'abstractNumId' ([string]$maxA)
+                        $ns1 = SSN $clone 'w:nsid' $nnsm; if ($ns1) { Set-WAttr $ns1 'val' ('{0:X8}' -f (Get-Random -Minimum 268435456 -Maximum 2147483647)) }
+                        foreach ($x in @($clone.SelectNodes('w:styleLink|w:numStyleLink|w:lvl/w:pStyle', $nnsm))) { [void]$x.ParentNode.RemoveChild($x) }
+                        $lv2 = SSN $clone ("w:lvl[@w:ilvl='" + $L + "']") $nnsm
+                        $nf = SSN $lv2 'w:numFmt' $nnsm; $lt = SSN $lv2 'w:lvlText' $nnsm
+                        $def = $script:StyDefs[$want]
+                        if ($nf) { Set-WAttr $nf 'val' $def[0] }
+                        if ($lt) { Set-WAttr $lt 'val' ($def[1] -replace '%L', ('%' + ($L + 1))) }
+                        [void]$numRoot.InsertAfter($clone, $lastAbs); $lastAbs = $clone
+                        $nn = New-W $num 'num'; Set-WAttr $nn 'numId' ([string]$maxN)
+                        $ai = New-W $num 'abstractNumId'; Set-WAttr $ai 'val' ([string]$maxA); [void]$nn.AppendChild($ai)
+                        $ov = New-W $num 'lvlOverride'; Set-WAttr $ov 'ilvl' ([string]$L); $so = New-W $num 'startOverride'; Set-WAttr $so 'val' '1'; [void]$ov.AppendChild($so); [void]$nn.AppendChild($ov)
+                        [void]$numRoot.AppendChild($nn); $maps.numToAbs[[string]$maxN] = [string]$maxA; $maps.abs[[string]$maxA] = $clone
+                        $grp = @{ key = $key; nid = [string]$maxN }; $useNid = [string]$maxN
+                    }
+                } else { $grp = $null }
+                Set-ParaNumPrDirect $doc $p $nsm ([string]$L) $useNid
+                if ($joined -and $mkLen -gt 0) { Remove-LeadingChars $p $nsm $mkLen; $cur = $cur.Substring($mkLen) }
+                if ($null -ne $newTxt) { if (Set-ParaTextOnly $p $nsm $newTxt) { $cur = $newTxt } }
+                $prevQ = [int]$e.q; $expect[$i] = $cur; $done++
+            }
+            Write-Entry $zip 'word/document.xml' $doc.OuterXml
+            Write-Entry $zip 'word/numbering.xml' $num.OuterXml
+        } finally { $zip.Dispose() }
+        # text check: nothing may differ except the renamed lines and the typed numbers that were added
+        $zc = [IO.Compression.ZipFile]::OpenRead($path)
+        try { $d2 = New-XmlDoc (Read-Entry $zc 'word/document.xml'); $n2 = New-Ns $d2; $null = New-XmlDoc (Read-Entry $zc 'word/numbering.xml') } finally { $zc.Dispose() }
+        $nodes2 = Get-MainNodes $d2; $after = @($nodes2 | ForEach-Object { Get-ParaText $_ $n2 })
+        $bad = 0; $cntNote = ''
+        if ($after.Count -ne $before.Count) { $bad = 999; $cntNote = ' (' + $after.Count + ' lines after, ' + $before.Count + ' before)' } else { for ($i = 0; $i -lt $after.Count; $i++) { $want2 = if ($expect.ContainsKey($i)) { $expect[$i] } else { $before[$i] }; if ($after[$i] -ne $want2) { $bad++ } } }
+        if ($bad -gt 0) { Copy-Item -LiteralPath $bk -Destination $path -Force; return [ordered]@{ ok = $false; error = ('The text check found ' + $bad + ' difference(s)' + $cntNote + ', so nothing was changed. The file is as it was.') } }
+        return [ordered]@{ ok = $true; changed = $done; skipped = @($skipped.ToArray()); backup = $bk; text = 'The text check passed: no words changed except the ones you renamed.' }
+    } catch {
+        try { Copy-Item -LiteralPath $bk -Destination $path -Force } catch { }
+        return [ordered]@{ ok = $false; error = ($_.Exception.Message + ' The file is as it was.') }
+    }
 }
 
 # the look check engine (C#, compiled by PowerShell when the tool starts; about a second)
@@ -4625,6 +5098,28 @@ try {
         if ($line) { $files = @([regex]::Matches($line, '"([^"]+)"|(\S+\.docx)') | ForEach-Object { if ($_.Groups[1].Success) { $_.Groups[1].Value } else { $_.Groups[2].Value } } | Where-Object { Test-Path -LiteralPath $_ }) }
     }
     if ($files.Count -eq 0) { Write-Host 'No file selected.' }
+    # "Edit list levels" / "Fix" (chosen on the page): list the lines of a remediated file, or apply the person's changes to it
+    $wfMode = ([string]$env:WF_FORMAT).ToUpperInvariant()
+    if ($wfMode -eq 'OUTLINE' -or $wfMode -eq 'APPLY') {
+        try {
+            $tf = [IO.Path]::GetFullPath([string]@($files)[0])
+            if ($wfMode -eq 'OUTLINE') { Write-Host ('Outline: ' + (ConvertTo-Json -InputObject (Get-OutlineData $tf) -Depth 6 -Compress)) }
+            else { Write-Host ('Applied: ' + (ConvertTo-Json -InputObject (Invoke-ApplyEdits $tf ([string]$env:WF_EDITS)) -Depth 6 -Compress)) }
+        } catch { Write-Host ('Failed: ' + ($_.Exception.Message -replace '[\r\n]', ' ')) }
+        $files = @()
+    }
+    # "Learn from a corrected file" (chosen on the page): two files = the original and the team's corrected file
+    if (@('LEARN', 'LEARNSAVE') -contains ([string]$env:WF_FORMAT).ToUpperInvariant()) {
+        $docs = @($files | ForEach-Object { [IO.Path]::GetFullPath($_) })
+        if ($docs.Count -ne 2) { Write-Host 'Learning needs exactly two files: the original and the corrected file.' -ForegroundColor Yellow }
+        else {
+            $corr = @($docs | Where-Object { [IO.Path]::GetFileName($_) -match '(?i)remediat|correct|fixed|final|draft' })
+            if ($corr.Count -eq 1) { $cf = $corr[0]; $of = @($docs | Where-Object { $_ -ne $cf })[0] } else { $of = $docs[0]; $cf = $docs[1] }
+            Write-Host ('Original: ' + [IO.Path]::GetFileName($of))
+            try { Invoke-Learn $of $cf (([string]$env:WF_FORMAT).ToUpperInvariant() -eq 'LEARNSAVE') } catch { Write-Host ('  FAILED: ' + $_.Exception.Message) -ForegroundColor Red }
+        }
+        $files = @()
+    }
     # started from the S4C Tools page (S4C_AUTO=1): the tool fixes and saves by itself, no review page
     $autoRun = ($env:WF_AUTO -eq '1' -or $env:S4C_AUTO -eq '1')
     if ($files.Count -gt 0 -and -not $autoRun) {

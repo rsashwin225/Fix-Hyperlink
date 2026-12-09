@@ -1,0 +1,37 @@
+{
+  "note": "Format profiles for the Word Tool. Edit or add a profile here; the Word Tool reads it on every run. Delivered by the updater like the other files.",
+  "schema": 1,
+  "version": "1.0",
+  "profiles": {
+    "LOUT": {
+      "name": "LOUT - Lecture Outline",
+      "teamBook": true,
+      "ladder": ["upperRoman", "upperLetter", "decimal", "lowerLetter", "lowerRoman", "pLowerLetter", "pLowerRoman", "pDecimal"],
+      "listStyleRx": "^(?i)LO[_\\s]"
+    },
+    "LOUT2": {
+      "name": "LOUT - Lecture Outline (Format 2)",
+      "teamBook": true,
+      "ladder": ["upperRoman", "upperLetter", "decimal", "lowerLetter", "lowerRoman", "pLowerLetter", "pLowerRoman", "pDecimal"],
+      "listStyleRx": "^(?i)LO[_\\s]",
+      "titles": { "styleRx": "^(?i)chapter[_\\s]?(number|title|ttl)", "count": 2 },
+      "headingRules": [
+        { "origStyleRx": "^(?i)LO[_\\s]?1[_\\s]?B$", "level": 2 },
+        { "textEq": "Instructor Directions", "afterHeadingEq": "You are the Provider", "level": 2 }
+      ],
+      "keepLevel0StyleRx": "^(?i)LO[_\\s]?1[_\\s]?A$"
+    },
+    "LPxx": {
+      "name": "LPxx - Lesson Plan",
+      "teamBook": true,
+      "lessonPlan": true,
+      "ladder": ["upperRoman", "upperLetter", "decimal", "lowerLetter", "lowerRoman", "pLowerLetter", "pLowerRoman", "pDecimal"],
+      "listStyleRx": "^(?i)LO[_\\s]"
+    },
+    "LPLN": {
+      "name": "LPLN - Lesson Plan (Lecture Notes)",
+      "ladder": ["upperRoman", "upperLetter", "decimal", "lowerLetter", "lowerRoman", "pLowerLetter", "pLowerRoman", "pDecimal"],
+      "listStyleRx": "^(?i)LO[_\\s]"
+    }
+  }
+}

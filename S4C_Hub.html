@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>S4C Tools</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="s4c-hub-version" content="4.6">
+<meta name="s4c-hub-version" content="4.8">
 <style>
 :root{--sans:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
 --bg:#f4f6fb;--bg2:#ffffff;--card:#ffffff;--card2:#eef1f8;--line:#dfe4ee;--fg:#152033;--fg2:#44506a;--fg3:#77839b;
@@ -275,6 +275,29 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 .row .vp{margin-left:10px}
 .flipTag{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:700;background:var(--wabg);color:var(--wa)}
 @media(max-width:1000px){.pv-main{grid-template-columns:1fr}.pv-side{border-left:0;border-top:1px solid var(--line)}}
+.edb{position:fixed;inset:0;background:rgba(15,23,42,.45);display:none;align-items:center;justify-content:center;z-index:95;padding:16px}.edb.open{display:flex}
+.ed{background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,.3);width:min(1120px,100%);height:min(780px,calc(100vh - 32px));display:flex;flex-direction:column;overflow:hidden}
+.ed-h{display:flex;align-items:center;gap:12px;padding:14px 18px;border-bottom:1px solid var(--line)}.ed-h h3{margin:0;font-size:17px}.ed-h small{color:var(--fg2)}
+.ed-t{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 18px;border-bottom:1px solid var(--line);background:var(--bg)}
+.ed-t input[type=text],.ed-t select{font:inherit;font-size:13.5px;padding:7px 10px;border:1.5px solid var(--line);border-radius:10px;background:var(--card);color:var(--fg)}
+.ed-t input[type=text]{min-width:210px}.ed-t label{display:flex;gap:6px;align-items:center;font-size:13px;font-weight:600;color:var(--fg2)}
+.ed-tabs{display:flex;gap:6px;padding:8px 18px 0}.ed-tabs button{border:1.5px solid var(--line);background:var(--card);color:var(--fg2);border-radius:999px;padding:5px 14px;font-weight:700;font-size:13px;cursor:pointer}.ed-tabs button.on{background:var(--a);border-color:var(--a);color:var(--ink)}
+.ed-bulk{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 18px;background:color-mix(in srgb,var(--a) 9%,var(--card));border-bottom:1px solid var(--line);font-size:13.5px;font-weight:600}
+.ed-b{flex:1;overflow:auto;padding:0 8px}
+.er{display:grid;grid-template-columns:26px 54px minmax(0,1fr) 200px 215px;gap:8px;align-items:center;padding:5px 10px;border-bottom:1px solid var(--line);font:14px/1.45 Georgia,serif}
+.er.h{font:700 12px var(--sans);color:var(--fg3);text-transform:uppercase;letter-spacing:.04em;position:sticky;top:0;background:var(--card);z-index:2;border-bottom:2px solid var(--line)}
+.er.hd{background:var(--card2);font:800 14px var(--sans)}.er.ch{background:color-mix(in srgb,var(--a) 8%,transparent)}.er.fl{outline:2px solid var(--a);outline-offset:-2px}
+.er .pg{font:600 12px var(--sans);color:var(--fg3)}
+.er .tx{display:flex;gap:8px;min-width:0}.er .lb{min-width:44px;color:var(--fg2);flex:none}.er .tt2{min-width:0}
+.er .was{font:600 11px var(--sans);color:#b45309;margin-left:6px}.er .st2{font:600 11px var(--sans);color:var(--fg3);margin-left:6px}
+.er .rnb{font:600 11px var(--sans);color:var(--a);background:none;border:0;cursor:pointer;margin-left:6px;padding:0}.er .rn{font:14px Georgia,serif;width:100%;padding:3px 6px;border:1.5px solid var(--a);border-radius:6px;background:var(--card);color:var(--fg)}
+.er select,.ed-bulk select{font:13px var(--sans);padding:5px 8px;border:1.5px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg);width:100%}
+.ed-bulk select{width:auto}.er.ch select{border-color:var(--a)}.er select:disabled{opacity:.45}.ed-bulk label{font:600 12px var(--sans);color:var(--fg2)}
+.ed-f{display:flex;gap:10px;align-items:center;padding:12px 18px;border-top:1px solid var(--line)}.ed-f .sp{flex:1}.ed-f span.s{color:var(--fg2);font-size:13px;font-weight:600}
+.cmp{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:10px}.cmp h5{margin:0 0 6px;font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:var(--fg3)}
+.cmp .pn{border:1px solid var(--line);border-radius:12px;background:var(--bg);padding:8px 10px;font:13.5px/1.7 Georgia,serif}.cmp .pn div{white-space:normal}.cmp .pn .c{background:color-mix(in srgb,var(--a) 14%,transparent);border-radius:6px;font-weight:700}
+.cmp .lb{display:inline-block;min-width:36px;color:var(--fg3)}
+.ed-note{margin:8px 18px;padding:8px 12px;border-radius:10px;background:var(--wabg);color:var(--wa);font-size:13px;font-weight:600}
 </style></head>
 <body>
 <div class="wrap">
@@ -315,7 +338,7 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 </div></section>
 
 <section id="res" class="hide">
- <div class="win glass" id="winBar"><div style="font-size:22px;font-weight:800;color:var(--ok);line-height:1" id="winIcon">&#10003;</div><div><b id="winTitle">Integrity check passed</b><span style="color:var(--fg2)" id="outNote"></span></div><div class="sp"></div><button class="btn sm hide" id="openIssue" onclick="openIssue()">Open issue report</button><button class="btn pri sm" id="openReport" onclick="openReport()">Open Excel report</button><button class="btn sm" id="openFolder" onclick="openFolder()">Open folder</button></div>
+ <div class="win glass" id="winBar"><div style="font-size:22px;font-weight:800;color:var(--ok);line-height:1" id="winIcon">&#10003;</div><div><b id="winTitle">Integrity check passed</b><span style="color:var(--fg2)" id="outNote"></span></div><div class="sp"></div><button class="btn sm hide" id="edBtn" onclick="edOpen()">Edit list levels</button><button class="btn sm hide" id="openIssue" onclick="openIssue()">Open issue report</button><button class="btn pri sm" id="openReport" onclick="openReport()">Open Excel report</button><button class="btn sm" id="openFolder" onclick="openFolder()">Open folder</button></div>
  <div class="stats" id="statsRow">
   <div class="stat glass g"><div class="n" id="n1">0</div><small id="n1l">Fixed</small></div>
   <div class="stat glass y"><div class="n" id="n2">0</div><small id="n2l">Needs review</small></div>
@@ -340,7 +363,7 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 /* ========== S4C Hub v2.0 — wired to real backend ========== */
 var TOKEN='__S4C_TOKEN__';
 var $=function(i){return document.getElementById(i)};
-var PAGE_VER='4.6';
+var PAGE_VER='4.8';
 
 /* ---- tool metadata ---- */
 var TOOLS=[
@@ -493,14 +516,16 @@ var WFMT={
  EXLP:{n:'EXLP - EMS Lesson Plan',rules:['No special rules for this format yet - the standard fix is used.'],ask:true},
  SESx:{n:'SESx - Skill Sheet',rules:['The skill title line (SKILL_TTL) becomes Heading 1.','Everything else keeps its style.']},
  DCxx:{n:'DCxx - Discussion Chapter',rules:['No special rules for this format yet - the standard fix is used.'],ask:true},
+ LEARN:{n:'Learn from a corrected file (show what it would learn)',rules:['Choose TWO files: the original chapter and the same chapter after your team corrected it by hand.','The tool compares them and writes the rules in plain words (heading rules and list differences). Nothing is saved yet and no file is changed.','The book format is taken from the file name (_LOUT_, _LPxx_ ...); for LOUT both LOUT and LOUT Format 2 are tried and the closer one is used.']},
+ LEARNSAVE:{n:'Learn from a corrected file and save the rules',rules:['Same as above (choose the original and the corrected file), and the new rules are saved on this PC for that book format. To go back, delete S4C_Profiles.local.json in the Tools folder.']},
  STD:{n:'Standard (no format)',rules:['The tool decides from the document: finds headings, fixes list levels, joins split paragraphs.']}
 };
-var WORDER=['LOUT','LOUT2','LPxx','LPLN','EXLP','SESx','DCxx','STD'],WSEL='AUTO';
+var WORDER=['LOUT','LOUT2','LPxx','LPLN','EXLP','SESx','DCxx','STD','LEARN','LEARNSAVE'],WSEL='AUTO';
 function wfDetect(name){var m=/_(LOUT|LPxx|LPLN|EXLP|SESx|DCxx)(?=[_.\s])/i.exec(name);if(m){return WORDER.filter(function(x){return x.toLowerCase()===m[1].toLowerCase()})[0]}return 'STD'}
 function wfFmt(name){return WSEL==='AUTO'?wfDetect(name):WSEL}
 function wfDraw(){var b=$('fmtBox'),t=(typeof cur==='number'&&cur!==null)?TOOLS[cur]:null;
  if(!t||t.file!=='Word_Fixer.ps1'||!fileOk||!chosenFiles||!chosenFiles.length){if(b)b.remove();return}
- var names=chosenFiles.map(function(f){return typeof f==='string'?f.split(/[\\/]/).pop():f.name}),first=wfFmt(names[0]),f=WFMT[first],many=names.length>1;
+ var names=chosenFiles.map(function(f){return typeof f==='string'?f.split(/[\\/]/).pop():f.name}),first=wfFmt(names[0]),f=WFMT[first],many=names.length>1&&WSEL.indexOf('LEARN')!==0;
  var opts='<option value="AUTO"'+(WSEL==='AUTO'?' selected':'')+'>Auto - from the file name</option>'+WORDER.map(function(k){return '<option value="'+k+'"'+(WSEL===k?' selected':'')+'>'+WFMT[k].n+'</option>'}).join('');
  var found=WSEL==='AUTO'&&wfDetect(names[0])!=='STD';
  var note=WSEL==='AUTO'?(many?'<span class="auto">Each file gets the format its name shows.</span>':(found?'<span class="auto"><b>&#10003; Found from the file name</b> ('+esc(names[0])+')</span>':'<span class="auto">The file name does not show a format, so the standard fix is used. You can choose one.</span>')):'<span class="auto">You chose this format for '+(many?'all files':'this file')+'.</span>';
@@ -594,7 +619,7 @@ function showResults(d){var t=TOOLS[cur],p=d.progress||{};if(PCREEP){clearInterv
  else{var results=p.results||[];var fx=results.filter(function(r){return r.status&&r.status.match(/fixed|set|added|moved/i)}).length;var rv=results.filter(function(r){return r.status&&r.status.match(/review|needs|check/i)}).length;var checked=t.file==='Issue_Fixer.ps1'?results.length:(p.units||p.done||p.total||0);$('n1l').textContent='Fixed';$('n2l').textContent='Needs review';animN('n1',fx);animN('n2',rv);animN('n3',checked);$('n3l').textContent=t.unit;animN('n4',flagged)}
  if(isBatch){$('btabs').classList.remove('hide');BVIEW=0;bView(0);$('retryBtn').classList.toggle('hide',!failed)}
  else{$('btabs').classList.add('hide');$('retryBtn').classList.add('hide');RGROUPS=groupResults(p.results||[]);var nr=RGROUPS.filter(function(g){return g.chip==='r'}).length;RFILT=nr?'r':'a';rRows()}
- var ck=(t.k==='word'||isSD)?t.after.map(function(x){return[x,0]}):PPT_CL.map(function(c){return[c[0],0,c[1]]});window.CK=ck;$('ck').classList.remove('open');$('ckTab').setAttribute('aria-expanded','false');drawCK();drawLook(t.k==='word'&&!isBatch?p.look:null);loadState()}
+ var ck=(t.k==='word'||isSD)?t.after.map(function(x){return[x,0]}):PPT_CL.map(function(c){return[c[0],0,c[1]]});window.CK=ck;$('ck').classList.remove('open');$('ckTab').setAttribute('aria-expanded','false');drawCK();drawLook(t.k==='word'&&!isBatch?p.look:null);if(window.edShow)edShow(p,t);loadState()}
 var RGROUPS=[],RFILT='a';
 function rngs(n){n=n.slice().sort(function(a,b){return a-b});var o=[],s=null,q=null;n.forEach(function(x){if(s===null){s=q=x}else if(x===q+1)q=x;else if(x!==q){o.push(s===q?''+s:s+'–'+q);s=q=x}});if(s!==null)o.push(s===q?''+s:s+'–'+q);return o.join(', ')}
 function groupResults(res){var g={},order=[];res.forEach(function(r){var m=/^(?:slides?\s+)?(\d+)$/i.exec(String(r.slide||'').trim()),chip=(r.status||'').match(/false/i)?'p':(r.status||'').match(/not\s+fixed|needs|review|manual|fail/i)?'r':(r.status||'').match(/fixed|set|added|moved/i)?'f':'r';var k=(m?'S':'D:'+r.slide)+'|'+r.issue+'|'+chip+'|'+(r.why||'');if(!g[k]){g[k]={slide:r.slide,issue:r.issue,why:r.why,chip:chip,nums:[],per:!!m};order.push(k)}if(m)g[k].nums.push(+m[1])});
@@ -696,7 +721,7 @@ function drawLook(L){var c=$('lookCard');if(!L||!L.rounds){c.classList.add('hide
  $('lkR').innerHTML=(work.length?work.map(function(r,i){return '<li><i>Round '+(i+1)+'</i><span><b>'+r.found+'</b> difference'+(r.found>1?'s':'')+' found, <b>'+r.fixed+'</b> put back</span></li>'}).join(''):'<li class="z"><i>Round 1</i><span><b>No differences</b> found</span></li>')+(left?'<li><i>Left</i><span>'+left+' could not be put back automatically (kept as is)</span></li>':(work.length?'<li class="z"><i>Round '+(work.length+1)+'</i><span><b>No differences</b> left</span></li>':''));
  $('lkA').innerHTML=(L.allowed||[]).map(function(a){return '<li>'+esc(a)+'</li>'}).join('')||'<li>None</li>';
  var oldV=$('lkV');if(oldV&&oldV.parentNode)oldV.parentNode.removeChild(oldV);
- var rv=L.review||[];if(rv.length){var dv=document.createElement('div');dv.id='lkV';dv.innerHTML='<p style="margin:12px 0 4px;font-weight:600">List review: '+rv.length+' place'+(rv.length>1?'s':'')+' to check by hand</p><ul>'+rv.slice(0,80).map(function(v){return '<li>'+(v.page!=null?'Page '+esc(String(v.page)):'Page unknown')+(v.heading?' (under &ldquo;'+esc(v.heading)+'&rdquo;)':'')+' - <b>'+esc(v.kind)+'</b>: &ldquo;'+esc(v.text)+'&rdquo; '+esc(v.why)+'</li>'}).join('')+'</ul>';$('lkA').parentNode.appendChild(dv)}
+ var rv=L.review||[];if(rv.length){var dv=document.createElement('div');dv.id='lkV';dv.innerHTML='<p style="margin:12px 0 4px;font-weight:600">List review: '+rv.length+' place'+(rv.length>1?'s':'')+' to check by hand</p><ul>'+rv.slice(0,80).map(function(v){return '<li>'+(v.page!=null?'Page '+esc(String(v.page)):'Page unknown')+(v.heading?' (under &ldquo;'+esc(v.heading)+'&rdquo;)':'')+' - <b>'+esc(v.kind)+'</b>: &ldquo;'+esc(v.text)+'&rdquo; '+esc(v.why)+(v.main!=null&&JP&&JP.savedFiles&&JP.savedFiles.length===1?' <button class="btn sm" onclick="edOpen('+v.main+')">Fix</button>':'')+'</li>'}).join('')+'</ul>';$('lkA').parentNode.appendChild(dv)}
  $('lkBtn').style.display=JP&&JP.integrityReport?'':'none'}
 function openLook(){repOpen('integrity','Look check')}
 
@@ -776,4 +801,104 @@ function loadWorkLog(){api('/api/state'+(DAY&&DAY!==TODAY?'?day='+encodeURICompo
 (function(){try{$('verPill').textContent='Hub v'+PAGE_VER}catch(e){}loadPrefs();loadState();setInterval(function(){if(JOB_POLL||window._updState)return;api('/api/hub',{quiet:true}).then(function(d){if(!d||!d.done)return;var newer=(d.version&&d.version!==PAGE_VER)||d.htmlChanged;if(!newer&&!d.restart)return;$('verPill').textContent='Hub v'+(d.version||PAGE_VER);
  if(d.restart&&!d.canRestart){if(!window._toldReopen){window._toldReopen=1;toast('A new version of S4C Tools is ready. Close it and open it again.')}return}
  applyHubUpdate({restart:d.restart,canRestart:d.canRestart,version:d.version})}).catch(function(){})},20000)})();
+</script><script>
+(function(){
+var LAB=['I.','A.','1.','a.','i.','(a)','(i)','(1)'],STYN=['I, II, III','A, B, C','1, 2, 3','a, b, c','i, ii, iii','(a), (b), (c)','(i), (ii), (iii)','(1), (2), (3)'];
+function rom(n){var r=[[10,'x'],[9,'ix'],[5,'v'],[4,'iv'],[1,'i']],o='';r.forEach(function(q){while(n>=q[0]){o+=q[1];n-=q[0]}});return o}
+function fmt(s,n){var L=String.fromCharCode(96+(n>26?26:(n<1?1:n)));switch(s){case 0:return rom(n).toUpperCase()+'.';case 1:return L.toUpperCase()+'.';case 2:return n+'.';case 3:return L+'.';case 4:return rom(n)+'.';case 5:return '('+L+')';case 6:return '('+rom(n)+')';case 7:return '('+n+')';default:return '•'}}
+var ED={file:'',data:null,L:[],NEW:{},ST:{},TX:{},SEL:{},TAB:0,FILT:'',HEAD:'all',ONLY:false,BUL:true,TYP:false,SAVED:null,EDIT:-1,FOCUS:-1,busy:false,US:{}};
+function e(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
+function g(id){return document.getElementById(id)}
+function isL(r){return r.h===undefined}
+function valOf(i){var r=ED.L[i];return ED.NEW.hasOwnProperty(i)?ED.NEW[i]:String(r.lvl)}
+function usual(r,l){var u=ED.US[r.num||r.jn];return u&&u[l]!==undefined?u[l]:-1}
+function styEff(i){var r=ED.L[i],v=ED.ST.hasOwnProperty(i)?ED.ST[i]:'';if(v==='')return r.sty;var val=valOf(i);if(v==='lvl')return /^\d$/.test(val)?usual(r,+val):r.sty;return +v}
+function txOf(i){return ED.TX.hasOwnProperty(i)?ED.TX[i]:baseTx(i)}
+function baseTx(i){var r=ED.L[i];return r.typed&&/^\d$/.test(valOf(i))?r.t.slice(r.ml||0):r.t}
+function changed(i){var r=ED.L[i];if(!isL(r))return false;return valOf(i)!==String(r.lvl)||(/^\d$/.test(valOf(i))&&styEff(i)!==r.sty)||(ED.TX.hasOwnProperty(i)&&ED.TX[i]!==baseTx(i))}
+function nCh(){var n=0;ED.L.forEach(function(r,i){if(isL(r)&&changed(i))n++});return n}
+function typedLab(i){var n=0;for(var k=i;k>=0;k--){var r=ED.L[k];if(!isL(r)){break}if(valOf(k)==='typed')n++}var v=ED.ST.hasOwnProperty(i)?ED.ST[i]:'';var s=(v===''||v==='lvl')?2:+v;return fmt(s,n)}
+/* numbers as Word would count them: per list, per level; a line moved to another look gets its own list that starts again at 1 */
+function sim(useNew){var c={},grp=null,prevQ=-99,out={};
+ ED.L.forEach(function(r,i){if(!isL(r))return;var v=useNew?valOf(i):String(r.lvl);
+  if(v==='-1'){grp=null;out[i]={lab:r.lab,lvl:-1,v:'-1'};prevQ=r.q;return}
+  if(v==='typed'||v==='none'){grp=null;out[i]={lab:v==='typed'?typedLab(i):'',lvl:-1,v:v};prevQ=r.q;return}
+  var l=+v,s=useNew?styEff(i):r.sty,u=usual(r,l),ov=useNew&&s>=0&&s!==u,cnt;
+  if(ov){var k=(r.num||r.jn)+'|'+l+'|'+s;if(grp&&grp.key===k&&r.q===prevQ+1)grp.n++;else grp={key:k,n:1};cnt=grp.n}
+  else{grp=null;var ck=r.num||r.jn||'new';if(!c[ck])c[ck]=[0,0,0,0,0,0,0,0,0];c[ck][l]++;for(var q=l+1;q<9;q++)c[ck][q]=0;cnt=c[ck][l]}
+  prevQ=r.q;var st=ov?s:u;out[i]={lab:st>=0?fmt(st,cnt):(l===r.lvl?r.lab:'•'),lvl:l,v:v}});return out}
+var LV=['Level 1','Level 2','Level 3','Level 4','Level 5','Level 6','Level 7','Level 8','Level 9'];
+function lvOpts(sel,r){var o='';if(r&&r.typed)o='<option value="-1"'+(sel==='-1'?' selected':'')+'>Typed by hand (not a list)</option>';for(var k=0;k<9;k++){o+='<option value="'+k+'"'+(String(k)===sel?' selected':'')+'>'+(r&&r.typed?'List item: ':'')+LV[k]+'</option>'}if(r&&r.typed)return o;return o+'<option value="typed"'+(sel==='typed'?' selected':'')+'>Not a list - keep typed number</option><option value="none"'+(sel==='none'?' selected':'')+'>Not a list - remove the number</option>'}
+function styOpts(r,sel){var cur=r&&r.sty>=0?STYN[r.sty]:(r?'bullet / as it is':'');if(r&&r.typed&&r.sty>=0)cur='typed '+STYN[r.sty];return '<option value=""'+(sel===''?' selected':'')+'>Keep as now'+(r?' ('+cur+')':'')+'</option><option value="lvl"'+(sel==='lvl'?' selected':'')+'>Usual style of the level</option>'+STYN.map(function(t,k){return '<option value="'+k+'"'+(sel===String(k)?' selected':'')+'>'+t+'</option>'}).join('')}
+function heads(){return ED.L.map(function(r,i){return {r:r,i:i}}).filter(function(x){return !isL(x.r)&&x.r.h<=2})}
+function headOf(i){for(var k=i;k>=0;k--){var r=ED.L[k];if(!isL(r)&&r.h<=2)return k}return -1}
+function isBul(r){return !r.typed&&r.sty===-1&&!/[A-Za-z0-9]/.test(r.lab)}
+function visible(){var out=[],q=ED.FILT.toLowerCase();
+ ED.L.forEach(function(r,i){
+  if(!isL(r)){if(r.h>2)return;if(ED.HEAD==='all'){if(!q&&!ED.ONLY&&!ED.TYP)out.push(i)}else if(ED.HEAD===String(i))out.push(i);return}
+  if(ED.HEAD!=='all'&&String(headOf(i))!==ED.HEAD)return;
+  if(i===ED.FOCUS){out.push(i);return}
+  if(ED.ONLY&&!changed(i))return;if(ED.TYP&&!r.typed)return;if(ED.BUL&&isBul(r)&&!changed(i))return;
+  if(q&&r.t.toLowerCase().indexOf(q)<0&&String(r.pg)!==q.replace(/page\s*/,''))return;out.push(i)});return out}
+function tools(){var hs=heads();g('edTools').innerHTML='<input type="text" id="edQ" placeholder="Search text or page number" value="'+e(ED.FILT)+'" oninput="edFilt(this.value)"><select id="edH" onchange="edHead(this.value)"><option value="all">All headings (top part of the chapter)</option>'+hs.map(function(x){return '<option value="'+x.i+'"'+(String(x.i)===ED.HEAD?' selected':'')+'>'+e((x.r.h===2?'  ':'')+x.r.t.slice(0,60))+'</option>'}).join('')+'</select><label><input type="checkbox" '+(ED.ONLY?'checked':'')+' onchange="edOnly(this.checked)"> Show only changed lines</label><label><input type="checkbox" '+(ED.TYP?'checked':'')+' onchange="edTyp(this.checked)"> Typed by hand only</label><label><input type="checkbox" '+(ED.BUL?'checked':'')+' onchange="edBul(this.checked)"> Hide bullets</label><span style="flex:1"></span><button class="btn sm" onclick="edSelVis(true)">Select visible lines</button><button class="btn sm" onclick="edSelVis(false)">Clear selection</button>'}
+function bulk(){var n=Object.keys(ED.SEL).filter(function(k){return ED.SEL[k]}).length;g('edBulk').innerHTML=n?'<div class="ed-bulk"><span>'+n+' line'+(n>1?'s':'')+' selected</span><label>Level</label><select id="edBV">'+lvOpts('',null)+'</select><label>Numbered as</label><select id="edBS">'+styOpts(null,'')+'</select><button class="btn pri sm" onclick="edApply()">Apply to selected</button><button class="btn sm" onclick="edSelVis(false)">Clear</button></div>':''}
+function body(){var A=sim(false),B=sim(true);
+ if(ED.TAB===1){var X='',Y='',idx=[];ED.L.forEach(function(r,i){if(isL(r)&&!(ED.BUL&&isBul(r)&&!changed(i)))idx.push(i)});
+   var chI=idx.filter(function(i){return changed(i)}),inc={},pos={};idx.forEach(function(i,k){pos[i]=k});
+   if(!chI.length){idx.slice(0,40).forEach(function(i){inc[i]=1})}else chI.forEach(function(i){for(var d=-4;d<=4;d++){var q=idx[pos[i]+d];if(q!==undefined)inc[q]=1}});
+   var lastShown=-2,hdPending=null;
+   ED.L.forEach(function(r,i){if(!isL(r)){if(r.h<=2)hdPending=r;return}if(!inc[i])return;
+    if(hdPending){var hh='<div style="font:800 13px var(--sans);margin-top:8px">'+e(hdPending.t)+'</div>';X+=hh;Y+=hh;hdPending=null}
+    if(pos[i]!==lastShown+1&&lastShown>=0){var gp='<div style="color:var(--fg3);padding:2px 0">...</div>';X+=gp;Y+=gp}lastShown=pos[i];
+    var o=A[i],n=B[i],ch=changed(i);
+    X+='<div class="'+(ch?'c':'')+'" style="padding-left:'+(Math.max(r.lvl,0)*20)+'px"><span class="lb">'+e(r.typed?'':r.lab)+'</span>'+e(r.t)+'</div>';
+    var labN=(!ch&&o.lab===n.lab)?r.lab:n.lab;
+    Y+='<div class="'+(ch?'c':'')+'" style="padding-left:'+(Math.max(n.lvl,0)*20)+'px"><span class="lb"'+(labN!==r.lab?' style="color:#b45309;font-weight:700"':'')+'>'+e(labN)+'</span>'+e(txOf(i))+(n.v==='none'?' <small style="color:var(--fg3)">(plain text)</small>':n.v==='typed'?' <small style="color:var(--fg3)">(typed number, not a list)</small>':'')+'</div>'});
+   g('edBody').innerHTML='<div class="cmp"><div><h5>Original (as saved)</h5><div class="pn">'+(X||'Nothing to show')+'</div></div><div><h5>After your changes (preview)</h5><div class="pn">'+(Y||'Nothing to show')+'</div></div></div>'+(chI.length?'':'<p style="padding:0 12px;color:var(--fg2);font-size:13px">No changes yet: the first lines of the chapter are shown. Changed lines appear here with the lines around them.</p>');g('edBody').scrollTop=0;return}
+ var V=visible(),cap=400,more=V.length>cap,st0=0;if(more){var pf=ED.FOCUS>=0?V.indexOf(ED.FOCUS):-1;if(pf>=cap-5)st0=Math.max(0,pf-30);V=V.slice(st0,st0+cap)}
+ g('edBody').innerHTML='<div class="er h"><span></span><span>Page</span><span>Line</span><span>List level</span><span>Numbered as</span></div>'+V.map(function(i){var r=ED.L[i];
+  if(!isL(r))return '<div class="er hd" id="er'+i+'"><span></span><span class="pg">'+(r.pg!=null?'p.'+r.pg:'')+'</span><span>'+e(r.t)+'</span><span></span><span></span></div>';
+  var ch=changed(i),v=valOf(i),n=B[i],o=A[i],labN=(!ch&&o.lab===n.lab)?r.lab:n.lab,lock=(v==='typed'||v==='none');
+  var txt=ED.EDIT===i?'<input class="rn" id="rn'+i+'" value="'+e(txOf(i))+'" onblur="edRen('+i+',this.value)" onkeydown="if(event.key===\'Enter\')this.blur()">':e(txOf(i));
+  return '<div class="er '+(ch?'ch':'')+(i===ED.FOCUS?' fl':'')+'" id="er'+i+'"><input type="checkbox" '+(ED.SEL[i]?'checked':'')+' onchange="edPick('+i+',this.checked)" aria-label="Select line"><span class="pg">'+(r.pg!=null?'p.'+r.pg:'')+'</span><span class="tx"><span class="lb"'+(labN!==r.lab?' style="color:#b45309;font-weight:700"':'')+' style="padding-left:'+(Math.max(n.lvl,0)*18)+'px">'+e((r.typed&&v==='-1')?'':labN)+'</span><span class="tt2">'+txt+(labN!==r.lab&&!lock&&!r.typed?'<span class="was">was '+e(r.lab)+'</span>':'')+(v==='none'?'<span class="st2">plain text, no number</span>':v==='typed'?'<span class="st2">typed number, not a list</span>':'')+(ED.EDIT!==i&&!r.cut?'<button class="rnb" onclick="edRename('+i+')">Rename</button>':'')+'</span></span><select aria-label="List level" onchange="edSet('+i+',this.value)">'+lvOpts(v,r)+'</select><select aria-label="Numbered as" '+''+' onchange="edSty('+i+',this.value)">'+styOpts(r,ED.ST.hasOwnProperty(i)?ED.ST[i]:'')+'</select></div>'}).join('')+(more?'<div style="padding:12px;color:var(--fg2);font:600 13px var(--sans)">Showing '+cap+' lines of this part. Use the search, the heading list or &ldquo;Typed by hand only&rdquo; to narrow it down.</div>':'')}
+function foot(){var n=nCh(),ls=ED.L.filter(isL).length;g('edS').textContent=(ED.data?ED.data.name+' - ':'')+ls+' list lines'+(n?' - '+n+' changed':'');
+ var warn=n&&ED.L.some(function(r,i){return isL(r)&&changed(i)&&(valOf(i)==='typed'||valOf(i)==='none')})?'<div class="ed-note">A line taken out of the list changes the numbers of the lines after it in the same list. The preview shows it; changed numbers are in orange.</div>':'';g('edNote').innerHTML=ED.SAVED?'':warn;
+ if(ED.SAVED){g('edF').innerHTML='<span class="sp"></span>'+(ED.SAVED.backup?'<button class="btn" onclick="edUndo()">Undo these changes</button>':'')+'<button class="btn pri" onclick="edClose()">Done</button>';return}
+ g('edF').innerHTML='<span class="s">'+(ED.busy?'Working...':(n?n+' change'+(n>1?'s':'')+' ready':'No changes yet'))+'</span><button class="btn sm" '+(n&&!ED.busy?'':'disabled')+' onclick="edReset()">Undo all changes</button><span class="sp"></span><button class="btn" onclick="edClose()">Cancel</button><button class="btn pri" '+(n&&!ED.busy?'':'disabled')+' id="edSave" onclick="edSave()">Save '+(n?n+' ':'')+'change'+(n===1?'':'s')+' to the file</button>'}
+function draw(){if(ED.SAVED){return foot()}tools();bulk();body();foot();g('edT1').className=ED.TAB?'':'on';g('edT2').className=ED.TAB?'on':''}
+function load(then){g('edS').textContent='Reading the file...';g('edBody').innerHTML='<p style="padding:18px;color:var(--fg2)">Reading the lists in the file...</p>';g('edTools').innerHTML='';g('edBulk').innerHTML='';g('edNote').innerHTML='';g('edF').innerHTML='';
+ api('/api/wfedit',{body:{mode:'OUTLINE',file:ED.file,extra:((window.JP&&JP.look&&JP.look.review)||[]).map(function(v){return v.main}).filter(function(x){return x!=null})}}).then(function(d){if(!d||!d.lines){g('edBody').innerHTML='<p style="padding:18px;color:var(--wa)">'+e((d&&d.error)||'The file could not be read.')+'</p>';return}
+  ED.data=d;ED.L=d.lines;ED.US=d.us||{};var lastN='';ED.L.forEach(function(r){if(r.h!==undefined)return;if(r.typed){r.jn=lastN}else if(r.num)lastN=r.num});ED.NEW={};ED.ST={};ED.TX={};ED.SEL={};ED.EDIT=-1;if(then)then();draw();if(ED.FOCUS>=0){var fx=g('er'+ED.FOCUS);if(fx)fx.scrollIntoView({block:'center'})}}).catch(function(){g('edBody').innerHTML='<p style="padding:18px;color:var(--wa)">The S4C Tools page could not reach the tool. Try again.</p>'})}
+function mainIdx(m){for(var i=0;i<ED.L.length;i++)if(ED.L[i].m===m)return i;return -1}
+window.edOpen=function(m){var f=(window.JP&&JP.savedFiles&&JP.savedFiles.length===1)?JP.savedFiles[0]:'';if(!f){toast('Edit list levels works on one saved file at a time');return}
+ ED.file=f;ED.SAVED=null;ED.TAB=0;ED.FILT='';ED.HEAD='all';ED.ONLY=false;ED.FOCUS=-1;g('edB').classList.add('open');
+ load(function(){if(m!==undefined&&m!==null){var i=mainIdx(m);if(i>=0){ED.FOCUS=i;ED.HEAD=String(headOf(i))}}});
+};
+window.edClose=function(){g('edB').classList.remove('open')};
+window.edTab=function(t){ED.TAB=t;draw()};window.edFilt=function(v){ED.FILT=v;body()};window.edHead=function(v){ED.HEAD=v;ED.FOCUS=-1;body()};window.edOnly=function(v){ED.ONLY=v;body()};window.edBul=function(v){ED.BUL=v;body()};window.edTyp=function(v){ED.TYP=v;body()};
+window.edPick=function(i,on){ED.SEL[i]=on;bulk()};
+window.edSelVis=function(on){if(!on)ED.SEL={};else visible().forEach(function(i){if(isL(ED.L[i]))ED.SEL[i]=true});draw()};
+function keep(f){var y=g('edBody').scrollTop;f();draw();g('edBody').scrollTop=y}
+window.edSet=function(i,v){keep(function(){if(v===String(ED.L[i].lvl))delete ED.NEW[i];else ED.NEW[i]=v})};
+window.edSty=function(i,v){keep(function(){if(v==='')delete ED.ST[i];else ED.ST[i]=v})};
+window.edRename=function(i){ED.EDIT=i;keep(function(){});var x=g('rn'+i);if(x){x.focus();x.select()}};
+window.edRen=function(i,v){ED.EDIT=-1;v=v.replace(/[\r\n]+/g,' ');if(v===baseTx(i)||!v.trim())delete ED.TX[i];else ED.TX[i]=v;keep(function(){})};
+window.edApply=function(){var v=g('edBV').value,sv=g('edBS').value;if(v===''&&sv===''){toast('Choose a level or a number style first');return}
+ Object.keys(ED.SEL).forEach(function(k){if(!ED.SEL[k])return;if(v!==''){if(v===String(ED.L[k].lvl))delete ED.NEW[k];else ED.NEW[k]=v}if(sv!==''||v!==''){if(sv===''||v==='typed'||v==='none'){if(sv==='')delete ED.ST[k]}else ED.ST[k]=sv}});ED.SEL={};draw()};
+window.edReset=function(){ED.NEW={};ED.ST={};ED.TX={};ED.SEL={};draw()};
+window.edSave=function(){var edits=[];
+ ED.L.forEach(function(r,i){if(!isL(r)||!changed(i))return;var v=valOf(i),o={m:r.m,q:r.q,t0:r.t.slice(0,30),lvl:v};
+  if(/^\d$/.test(v)){var s=styEff(i);o.sty=s>=0?String(s):''}
+  if(v==='typed')o.label=typedLab(i);
+  if(ED.TX.hasOwnProperty(i)&&ED.TX[i]!==baseTx(i))o.text=ED.TX[i];edits.push(o)});
+ if(!edits.length)return;ED.busy=true;foot();g('edSave').textContent='Saving and checking...';
+ api('/api/wfedit',{body:{mode:'APPLY',file:ED.file,edits:edits}}).then(function(d){ED.busy=false;
+  if(!d||!d.ok){foot();g('edNote').innerHTML='<div class="ed-note">'+e((d&&d.error)||'The changes could not be saved.')+'</div>';return}
+  ED.SAVED=d;g('edTools').innerHTML='';g('edBulk').innerHTML='';g('edNote').innerHTML='';
+  g('edBody').innerHTML='<div style="padding:18px"><div class="win glass" style="margin:6px 0"><div style="font-size:22px;font-weight:800;color:var(--ok)">&#10003;</div><div><b>Saved: '+e(ED.data.name)+'</b><span style="color:var(--fg2)">'+d.changed+' line'+(d.changed===1?'':'s')+' changed. '+e(d.text||'')+'</span></div></div>'+((d.skipped||[]).length?'<div class="ed-note">Left as they were: '+e(d.skipped.join('; '))+'</div>':'')+'<p style="color:var(--fg2);font-size:13.5px;margin:10px 4px">The earlier version was kept as &ldquo;'+e(String(d.backup||'').split(/[\\/]/).pop())+'&rdquo; in the same folder.</p></div>';
+  foot();g('edS').textContent='Finished'}).catch(function(){ED.busy=false;foot();toast('The S4C Tools page could not reach the tool')})};
+window.edUndo=function(){if(!ED.SAVED||!ED.SAVED.backup)return;api('/api/wfedit',{body:{mode:'UNDO',file:ED.file,backup:ED.SAVED.backup}}).then(function(d){if(d&&d.ok){toast('The earlier version was put back');ED.SAVED=null;edClose()}else toast((d&&d.error)||'Could not put the earlier version back')})};
+window.edShow=function(p,t){var b=g('edBtn');if(!b)return;b.classList.toggle('hide',!(t&&t.file==='Word_Fixer.ps1'&&p&&p.savedFiles&&p.savedFiles.length===1))};
+document.body.insertAdjacentHTML('beforeend','<div class="edb" id="edB" onclick="if(event.target===this)edClose()"><div class="ed" role="dialog" aria-modal="true" aria-labelledby="edT"><div class="ed-h"><div><h3 id="edT">Edit list levels</h3><small id="edS"></small></div><div style="flex:1"></div><button class="btn sm" onclick="edClose()">Close</button></div><div class="ed-tabs"><button id="edT1" class="on" onclick="edTab(0)">Edit lines</button><button id="edT2" onclick="edTab(1)">Compare: original and after</button></div><div class="ed-t" id="edTools"></div><div id="edBulk"></div><div id="edNote"></div><div class="ed-b" id="edBody"></div><div class="ed-f" id="edF"></div></div></div>');
+})();
 </script><div class="rv-back" id="rvBack" onclick="if(event.target===this)closeRep()"><div class="rv" role="dialog" aria-modal="true" aria-labelledby="rvT"><div class="rv-h"><div><h3 id="rvT">Issue report</h3><small id="rvS"></small></div><div class="sp"></div><button class="btn sm hide" id="rvD" onclick="downloadRep()"><span aria-hidden="true">&#8681;</span> Download Excel</button><button class="btn sm" id="rvX" onclick="closeRep()">Close</button></div><div class="rv-tabs" id="rvTabs"></div><div class="rv-tools" id="rvTools"></div><div class="rv-body" id="rvBody" tabindex="0"></div></div></div></body></html>
