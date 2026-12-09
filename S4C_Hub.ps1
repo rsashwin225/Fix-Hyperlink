@@ -1,5 +1,5 @@
 # S4C HUB SCRIPT - the S4C Tools window. Runs a small page on this PC only (http://localhost) and opens it
-# S4C-FILE-VERSION: 6.2
+# S4C-FILE-VERSION: 6.4
 # in the browser. From the page you pick a tool, it checks GitHub for that one tool, then opens the tool
 # in its own window exactly as before. Close this window to close S4C Tools.
 $ErrorActionPreference = 'Stop'
@@ -804,6 +804,35 @@ while ($listener.IsListening -and -not $quit) {
                 }
                 $id = Start-Job2 $f $true $jobFiles $envs $(if ($f -eq 'AltText_Tool.ps1' -or $f -eq 'Issue_Fixer.ps1') { 1 } else { $jobFiles.Count })
                 Send $res 200 'application/json' (ToJson @{ id = $id; skipped = @($skipped); skippedWhy = @($skippedWhy) }) $null
+            }
+            '/api/learned' {
+                # what the Word tool has learned from the person's changes (S4C_Learned.local.json, this PC only): see it, forget it, turn it off or on
+                $b = $null; try { $b = (Read-Body $req) | ConvertFrom-Json } catch { }
+                $lpath = Join-Path $here 'S4C_Learned.local.json'
+                $act = if ($b) { ([string]$b.action).ToLowerInvariant() } else { '' }
+                try {
+                    if ($act -eq 'clear') { if (Test-Path -LiteralPath $lpath) { Remove-Item -LiteralPath $lpath -Force } }
+                    elseif ($act -eq 'off' -or $act -eq 'on') {
+                        $o = $null; if (Test-Path -LiteralPath $lpath) { try { $o = (Get-Content -LiteralPath $lpath -Raw -Encoding UTF8) | ConvertFrom-Json } catch { } }
+                        if (-not $o) { $o = [pscustomobject]@{ version = 1; off = $false; rules = [pscustomobject]@{}; saves = 0; updated = '' } }
+                        $o.off = ($act -eq 'off')
+                        [IO.File]::WriteAllText($lpath, (ConvertTo-Json -InputObject $o -Depth 6), (New-Object Text.UTF8Encoding($false)))
+                    }
+                } catch { Write-HubLog ('learned: ' + $_.Exception.Message) }
+                $sure = 0; $seen = 0; $saves = 0; $off = $false
+                if (Test-Path -LiteralPath $lpath) {
+                    try {
+                        $o = (Get-Content -LiteralPath $lpath -Raw -Encoding UTF8) | ConvertFrom-Json
+                        $off = [bool]$o.off; $saves = [int]$o.saves
+                        foreach ($pr in $o.rules.PSObject.Properties) {
+                            $tot = 0; $bc = 0
+                            foreach ($qq in $pr.Value.PSObject.Properties) { $tot += [int]$qq.Value; if ($qq.Name -ne 'K' -and [int]$qq.Value -gt $bc) { $bc = [int]$qq.Value } }
+                            if ($bc -gt 0) { $seen++ }
+                            if ($bc -ge 3 -and ($bc * 4) -ge ($tot * 3)) { $sure++ }
+                        }
+                    } catch { }
+                }
+                Send $res 200 'application/json; charset=utf-8' (ToJson @{ ok = $true; sure = $sure; seen = $seen; saves = $saves; off = $off }) $null
             }
             '/api/wfedit' {
                 # "Edit list levels" / "Fix": the Word tool lists the lines of a remediated file or applies the person's changes to it (only files this page just saved)

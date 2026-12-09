@@ -21,7 +21,7 @@
 # sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow, list numbers and their look) and puts
 # back anything that changed, again and again until nothing is left (up to 5 rounds). Only the heading styles and the list levels
 # differ from the original. Paragraphs are never joined. (Version 5.4: the page check in Word was removed.)
-$WF_VERSION = '6.0'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '6.2'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -3374,7 +3374,12 @@ function Get-TypedMarker([string]$text) {
     elseif ($core -cmatch '^[ivx]+$') { $sty = 4 }
     elseif ($core -cmatch '^[a-z]$') { $sty = 3 }
     else { return $null }
-    return @{ len = $m.Length; text = $m.Value.Trim(); sty = $sty }
+    $val = 1
+    if ($core -match '^\d+$') { $val = [int]$core }
+    elseif ($sty -eq 0 -or $sty -eq 4 -or $sty -eq 6) { $val = ConvertFrom-Roman $core }
+    else { $val = [int][char]$core.ToUpperInvariant()[0] - 64 }
+    if ($val -lt 1) { $val = 1 }
+    return @{ len = $m.Length; text = $m.Value.Trim(); sty = $sty; val = $val }
 }
 function Get-OutlineData([string]$path) {
     $mp = Read-MainParas $path
@@ -3405,7 +3410,7 @@ function Get-OutlineData([string]$path) {
             $mk = Get-TypedMarker $txt
             if (($mk -and $k.k -eq 'normal' -and $txt.Length -lt 500) -or $extra.ContainsKey($i)) {
                 if (-not $mk) { $mk = @{ len = 0; text = ''; sty = -1 } }
-                $lines.Add([ordered]@{ m = $i; q = $seq; t = $short; cut = $cut; pg = $pg; lvl = -1; lab = $mk.text; ml = [int]$mk.len; sty = $mk.sty; num = ''; typed = $true; tbl = [bool]$p.SelectSingleNode('ancestor::w:tbl', $nsm) }); $seq++
+                $lines.Add([ordered]@{ m = $i; q = $seq; t = $short; cut = $cut; pg = $pg; lvl = -1; lab = $mk.text; ml = [int]$mk.len; mv = $(if ($mk.val) { [int]$mk.val } else { 1 }); sty = $mk.sty; num = ''; typed = $true; tbl = [bool]$p.SelectSingleNode('ancestor::w:tbl', $nsm) }); $seq++
             }
             continue
         }
@@ -3442,13 +3447,127 @@ function Set-ParaTextOnly($p, $nsm, [string]$newText) {
     for ($k = 1; $k -lt $ts.Count; $k++) { $ts[$k].InnerText = '' }
     return $true
 }
-function Invoke-ApplyEdits([string]$path, [string]$editsPath) {
+# ----------------------------------------------------------------- the tool learns from the person's changes (version 6.2)
+# Every time changes are saved from "Edit list levels", the tool remembers what was wrong and what the person chose, in
+# S4C_Learned.local.json next to this script (this PC only). On the next run it applies a correction only when the same kind of
+# line was changed the same way again and again (at least 3 times, and at least 3 of every 4 times that kind of line was seen).
+function Get-LearnPath { return (Join-Path $PSScriptRoot 'S4C_Learned.local.json') }
+function Read-Learned {
+    $lp = Get-LearnPath
+    $o = [ordered]@{ version = 1; off = $false; rules = [ordered]@{}; saves = 0; updated = '' }
+    if (Test-Path -LiteralPath $lp) {
+        try {
+            $j = (Get-Content -LiteralPath $lp -Raw -Encoding UTF8) | ConvertFrom-Json
+            if ($j.off) { $o.off = $true }
+            if ($j.saves) { $o.saves = [int]$j.saves }
+            foreach ($pr in $j.rules.PSObject.Properties) { $h = [ordered]@{}; foreach ($q in $pr.Value.PSObject.Properties) { $h[$q.Name] = [int]$q.Value }; $o.rules[$pr.Name] = $h }
+        } catch { }
+    }
+    return $o
+}
+function Save-Learned($o) {
+    $o.updated = (Get-Date).ToString('yyyy-MM-dd HH:mm')
+    [IO.File]::WriteAllText((Get-LearnPath), (ConvertTo-Json -InputObject $o -Depth 5), (New-Object Text.UTF8Encoding($false)))
+}
+# what a line looks like to the learner: its number style, its level now, and the level of the list line just above it
+function Get-LearnKeys($ol, [string]$fmt) {
+    $res = @{}; $prev = -1
+    foreach ($ln in $ol.lines) {
+        if (-not $ln.Contains('q')) { continue }
+        $typed = ($ln.Contains('typed') -and $ln.typed)
+        if ($typed) { $res[[int]$ln.m] = ($fmt + '|T|' + $ln.sty + '|' + $prev) }
+        else { $res[[int]$ln.m] = ($fmt + '|L|' + $ln.sty + '|' + $ln.lvl + '|' + $prev); $prev = [int]$ln.lvl }
+    }
+    return $res
+}
+function Add-LearnedFromEdits($ol, $edits, [string]$fmt) {
+    $keys = Get-LearnKeys $ol $fmt
+    $L = Read-Learned; $em = @{}
+    foreach ($e in $edits) { $em[[int]$e.m] = $e }
+    $n = 0
+    foreach ($ln in $ol.lines) {
+        if (-not $ln.Contains('q')) { continue }
+        $m = [int]$ln.m; if (-not $keys.ContainsKey($m)) { continue }
+        $k = $keys[$m]; if (-not $L.rules.Contains($k)) { $L.rules[$k] = [ordered]@{} }
+        $typed = ($ln.Contains('typed') -and $ln.typed)
+        $out = 'K'
+        if ($em.ContainsKey($m)) {
+            $e = $em[$m]; $lv = [string]$e.lvl
+            if ($lv -match '^[0-8]$') {
+                $s = 'u'
+                if ($null -ne $e.sty -and [string]$e.sty -ne '') {
+                    $usual = -2; if ($ln.Contains('num') -and $ln.num -and $ol.us.Contains([string]$ln.num)) { $usual = [int]@($ol.us[[string]$ln.num])[[int]$lv] }
+                    if ([int]$e.sty -ne $usual) { $s = 's' + [int]$e.sty }
+                }
+                $out = 'n' + $lv + ':' + $s
+                if (-not $typed -and [int]$lv -eq [int]$ln.lvl -and $s -eq 'u') { $out = 'K' }
+            } elseif ($lv -eq 'none' -and -not $typed) { $out = 'none' }
+            elseif ($lv -eq 'typed' -and -not $typed) { $out = 'typed' }
+            if ($out -ne 'K') { $n++ }
+        }
+        if (-not $L.rules[$k].Contains($out)) { $L.rules[$k][$out] = 0 }
+        $L.rules[$k][$out] = [int]$L.rules[$k][$out] + 1
+    }
+    if ($n -gt 0) { $L.saves = [int]$L.saves + 1; Save-Learned $L }
+    return $n
+}
+# the corrections the tool is sure about: key -> outcome
+function Get-LearnedSure($L) {
+    $sure = @{}
+    foreach ($k in $L.rules.Keys) {
+        $h = $L.rules[$k]; $tot = 0; foreach ($q in $h.Keys) { $tot += [int]$h[$q] }
+        $best = ''; $bc = 0; foreach ($q in $h.Keys) { if ($q -ne 'K' -and [int]$h[$q] -gt $bc) { $best = $q; $bc = [int]$h[$q] } }
+        if ($best -and $bc -ge 3 -and ($bc * 4) -ge ($tot * 3)) { $sure[$k] = $best }
+    }
+    return $sure
+}
+function Invoke-LearnedRules([string]$path) {
+    $L = Read-Learned
+    if ($L.off -or $L.rules.Count -eq 0) { return }
+    $sure = Get-LearnedSure $L
+    if ($sure.Count -eq 0) { return }
+    $fmt = Get-WfFormat $path
+    $ol = Get-OutlineData $path
+    $keys = Get-LearnKeys $ol $fmt
+    $edits = New-Object System.Collections.Generic.List[object]; $prevE = $null
+    foreach ($ln in $ol.lines) {
+        if (-not $ln.Contains('q')) { continue }
+        $m = [int]$ln.m; if (-not $keys.ContainsKey($m) -or -not $sure.ContainsKey($keys[$m])) { $prevE = $null; continue }
+        $o = [string]$sure[$keys[$m]]; $typed = ($ln.Contains('typed') -and $ln.typed)
+        $t0 = [string]$ln.t; if ($t0.Length -gt 30) { $t0 = $t0.Substring(0, 30) }
+        $e = [ordered]@{ m = $m; q = [int]$ln.q; t0 = $t0 }
+        if ($o -match '^n([0-8]):(u|s([0-7]))$') {
+            $nl = [int]$Matches[1]
+            if (-not $typed -and $nl -eq [int]$ln.lvl -and $Matches[2] -eq 'u') { $prevE = $null; continue }
+            $e.lvl = [string]$nl
+            if ($Matches[3]) { $e.sty = [int]$Matches[3] }
+            if ($typed) {
+                $adj = ($prevE -and [string]$prevE.lvl -eq [string]$nl -and [int]$prevE.q -eq ([int]$ln.q - 1) -and $prevE.typed)
+                if (-not $adj -and $ln.Contains('mv') -and [int]$ln.mv -gt 1) { $e.start = [int]$ln.mv }
+            }
+        } elseif ($o -eq 'none' -and -not $typed) { $e.lvl = 'none' }
+        elseif ($o -eq 'typed' -and -not $typed) { $e.lvl = 'typed'; $e.label = [string]$ln.lab }
+        else { $prevE = $null; continue }
+        $e.typed = $typed
+        $edits.Add($e); $prevE = $e
+    }
+    if ($edits.Count -eq 0) { return }
+    $tf = Join-Path ([IO.Path]::GetTempPath()) ('s4c_learn_' + [guid]::NewGuid().ToString('N') + '.json')
+    try {
+        [IO.File]::WriteAllText($tf, (ConvertTo-Json -InputObject ([ordered]@{ edits = @($edits.ToArray()) }) -Depth 5 -Compress), (New-Object Text.UTF8Encoding($false)))
+        $r = Invoke-ApplyEdits $path $tf -NoBackup -NoLearn
+        if ($r.ok) { Write-Host ('Result: Document|Learned from your earlier changes|Fixed|' + $r.changed + ' line(s) set the way you set them before. Open Edit list levels to change any of them') }
+        else { Write-Host ('  CHECK: the learned corrections were not applied: ' + $r.error) -ForegroundColor Yellow }
+    } finally { Remove-Item -LiteralPath $tf -Force -ErrorAction SilentlyContinue }
+}
+function Invoke-ApplyEdits([string]$path, [string]$editsPath, [switch]$NoBackup, [switch]$NoLearn) {
     $spec = (Get-Content -LiteralPath $editsPath -Raw -Encoding UTF8) | ConvertFrom-Json
     $edits = @($spec.edits | Sort-Object { [int]$_.q })
     if ($edits.Count -eq 0) { return [ordered]@{ ok = $false; error = 'No changes were sent.' } }
     $dir = [IO.Path]::GetDirectoryName($path); $base = [IO.Path]::GetFileNameWithoutExtension($path)
     $bk = Join-Path $dir ($base + ' (before level edits).docx'); $bn = 2
     while (Test-Path -LiteralPath $bk) { $bk = Join-Path $dir ($base + ' (before level edits ' + $bn + ').docx'); $bn++ }
+    $olBefore = $null; if (-not $NoLearn) { try { $olBefore = Get-OutlineData $path } catch { $olBefore = $null } }
     Copy-Item -LiteralPath $path -Destination $bk
     $skipped = New-Object System.Collections.Generic.List[string]; $done = 0
     $before = $null
@@ -3486,7 +3605,7 @@ function Invoke-ApplyEdits([string]$path, [string]$editsPath) {
                 }
                 $L = [int]$lv; if ($L -lt 0 -or $L -gt 8) { $skipped.Add('"' + $t0 + '": level out of range'); $grp = $null; continue }
                 $ni = Get-ParaNumInfo $p $nsm $info $defStyle
-                $joined = $false; $mkLen = 0
+                $joined = $false; $mkLen = 0; $startNew = $false
                 if (-not $ni.nid -or $ni.nid -eq '0' -or -not $maps.numToAbs.ContainsKey($ni.nid)) {
                     # typed by hand: it joins the list just above it (or, when there is none, a new list of the nearest list before it) and its typed number is removed
                     $prev = $null; $prevNi = $null
@@ -3501,12 +3620,6 @@ function Invoke-ApplyEdits([string]$path, [string]$editsPath) {
                     $mk = Get-TypedMarker $cur
                     if ($mk) { $mkLen = $mk.len }
                     $useId = [string]$prevNi.nid
-                    if ($startNew) {
-                        $maxN++; $nn = New-W $num 'num'; Set-WAttr $nn 'numId' ([string]$maxN)
-                        $ai = New-W $num 'abstractNumId'; Set-WAttr $ai 'val' ([string]$maps.numToAbs[$useId]); [void]$nn.AppendChild($ai)
-                        $ov = New-W $num 'lvlOverride'; Set-WAttr $ov 'ilvl' ([string][int]$lv); $so = New-W $num 'startOverride'; Set-WAttr $so 'val' '1'; [void]$ov.AppendChild($so); [void]$nn.AppendChild($ov)
-                        [void]$numRoot.AppendChild($nn); $maps.numToAbs[[string]$maxN] = $maps.numToAbs[$useId]; $useId = [string]$maxN
-                    }
                     $psid = WAttr (SSN $prev 'w:pPr/w:pStyle' $nsm) 'val'
                     Remove-ParaDirect $p $nsm @('numPr', 'outlineLvl')
                     if ($psid) { Set-ParaStyle $p $nsm $psid } else { Remove-ParaDirect $p $nsm @('pStyle') }
@@ -3516,12 +3629,16 @@ function Invoke-ApplyEdits([string]$path, [string]$editsPath) {
                 $usual = Get-LvlStyleIdx (SSN $an ("w:lvl[@w:ilvl='" + $L + "']") $nnsm) $nnsm
                 $want = -1; if ($null -ne $e.sty -and [string]$e.sty -ne '') { $want = [int]$e.sty }
                 $useNid = [string]$ni.nid
-                if ($want -ge 0 -and $want -ne $usual) {
-                    $key = $useNid + '|' + $L + '|' + $want
-                    if ($grp -and $grp.key -eq $key -and [int]$e.q -eq ($prevQ + 1)) { $useNid = $grp.nid }
-                    else {
-                        $clone = $an.CloneNode($true); $maxA++; $maxN++
-                        Set-WAttr $clone 'abstractNumId' ([string]$maxA)
+                $hasStart = ($null -ne $e.start -and [string]$e.start -ne '')
+                $stv = 1; if ($hasStart) { $stv = [int]$e.start }
+                $wantOv = ($want -ge 0 -and $want -ne $usual)
+                $key = $useNid + '|' + $L + '|' + $want
+                if ($grp -and $grp.key -eq $key -and [int]$e.q -eq ($prevQ + 1) -and -not $hasStart -and -not $startNew) { $useNid = $grp.nid }
+                elseif ($wantOv -or $hasStart -or $startNew) {
+                    $absId = [string]$aid; $maxN++
+                    if ($wantOv) {
+                        $clone = $an.CloneNode($true); $maxA++; $absId = [string]$maxA
+                        Set-WAttr $clone 'abstractNumId' $absId
                         $ns1 = SSN $clone 'w:nsid' $nnsm; if ($ns1) { Set-WAttr $ns1 'val' ('{0:X8}' -f (Get-Random -Minimum 268435456 -Maximum 2147483647)) }
                         foreach ($x in @($clone.SelectNodes('w:styleLink|w:numStyleLink|w:lvl/w:pStyle', $nnsm))) { [void]$x.ParentNode.RemoveChild($x) }
                         $lv2 = SSN $clone ("w:lvl[@w:ilvl='" + $L + "']") $nnsm
@@ -3529,13 +3646,13 @@ function Invoke-ApplyEdits([string]$path, [string]$editsPath) {
                         $def = $script:StyDefs[$want]
                         if ($nf) { Set-WAttr $nf 'val' $def[0] }
                         if ($lt) { Set-WAttr $lt 'val' ($def[1] -replace '%L', ('%' + ($L + 1))) }
-                        [void]$numRoot.InsertAfter($clone, $lastAbs); $lastAbs = $clone
-                        $nn = New-W $num 'num'; Set-WAttr $nn 'numId' ([string]$maxN)
-                        $ai = New-W $num 'abstractNumId'; Set-WAttr $ai 'val' ([string]$maxA); [void]$nn.AppendChild($ai)
-                        $ov = New-W $num 'lvlOverride'; Set-WAttr $ov 'ilvl' ([string]$L); $so = New-W $num 'startOverride'; Set-WAttr $so 'val' '1'; [void]$ov.AppendChild($so); [void]$nn.AppendChild($ov)
-                        [void]$numRoot.AppendChild($nn); $maps.numToAbs[[string]$maxN] = [string]$maxA; $maps.abs[[string]$maxA] = $clone
-                        $grp = @{ key = $key; nid = [string]$maxN }; $useNid = [string]$maxN
+                        [void]$numRoot.InsertAfter($clone, $lastAbs); $lastAbs = $clone; $maps.abs[$absId] = $clone
                     }
+                    $nn = New-W $num 'num'; Set-WAttr $nn 'numId' ([string]$maxN)
+                    $ai = New-W $num 'abstractNumId'; Set-WAttr $ai 'val' $absId; [void]$nn.AppendChild($ai)
+                    $ov = New-W $num 'lvlOverride'; Set-WAttr $ov 'ilvl' ([string]$L); $so = New-W $num 'startOverride'; Set-WAttr $so 'val' ([string]$stv); [void]$ov.AppendChild($so); [void]$nn.AppendChild($ov)
+                    [void]$numRoot.AppendChild($nn); $maps.numToAbs[[string]$maxN] = $absId
+                    $grp = @{ key = $key; nid = [string]$maxN }; $useNid = [string]$maxN
                 } else { $grp = $null }
                 Set-ParaNumPrDirect $doc $p $nsm ([string]$L) $useNid
                 if ($joined -and $mkLen -gt 0) { Remove-LeadingChars $p $nsm $mkLen; $cur = $cur.Substring($mkLen) }
@@ -3552,7 +3669,10 @@ function Invoke-ApplyEdits([string]$path, [string]$editsPath) {
         $bad = 0; $cntNote = ''
         if ($after.Count -ne $before.Count) { $bad = 999; $cntNote = ' (' + $after.Count + ' lines after, ' + $before.Count + ' before)' } else { for ($i = 0; $i -lt $after.Count; $i++) { $want2 = if ($expect.ContainsKey($i)) { $expect[$i] } else { $before[$i] }; if ($after[$i] -ne $want2) { $bad++ } } }
         if ($bad -gt 0) { Copy-Item -LiteralPath $bk -Destination $path -Force; return [ordered]@{ ok = $false; error = ('The text check found ' + $bad + ' difference(s)' + $cntNote + ', so nothing was changed. The file is as it was.') } }
-        return [ordered]@{ ok = $true; changed = $done; skipped = @($skipped.ToArray()); backup = $bk; text = 'The text check passed: no words changed except the ones you renamed.' }
+        $learnedN = 0
+        if ($olBefore) { try { $learnedN = Add-LearnedFromEdits $olBefore $edits (Get-WfFormat $path) } catch { $learnedN = 0 } }
+        if ($NoBackup) { Remove-Item -LiteralPath $bk -Force -ErrorAction SilentlyContinue; $bk = '' }
+        return [ordered]@{ ok = $true; changed = $done; skipped = @($skipped.ToArray()); backup = $bk; learned = $learnedN; text = 'The text check passed: no words changed except the ones you renamed.' }
     } catch {
         try { Copy-Item -LiteralPath $bk -Destination $path -Force } catch { }
         return [ordered]@{ ok = $false; error = ($_.Exception.Message + ' The file is as it was.') }
@@ -5141,6 +5261,7 @@ try {
             # the remediated file must look exactly like the original (only headings and list levels differ): compare, put back, check again
             Write-Host 'Step: 5/5'
             $script:ToolReport = @($rep)
+            try { Invoke-LearnedRules $out } catch { Write-Host ('  CHECK: learned corrections could not run: ' + $_.Exception.Message) -ForegroundColor Yellow }
             Invoke-LookCheck $f $out
             Write-Host ('  Saved: ' + $out) -ForegroundColor Green
             Add-WorkLog 'Word Fixer' $f $out
