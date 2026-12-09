@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>S4C Tools</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="s4c-hub-version" content="4.8">
+<meta name="s4c-hub-version" content="4.9">
 <style>
 :root{--sans:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
 --bg:#f4f6fb;--bg2:#ffffff;--card:#ffffff;--card2:#eef1f8;--line:#dfe4ee;--fg:#152033;--fg2:#44506a;--fg3:#77839b;
@@ -363,7 +363,7 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 /* ========== S4C Hub v2.0 — wired to real backend ========== */
 var TOKEN='__S4C_TOKEN__';
 var $=function(i){return document.getElementById(i)};
-var PAGE_VER='4.8';
+var PAGE_VER='4.9';
 
 /* ---- tool metadata ---- */
 var TOOLS=[
@@ -868,7 +868,7 @@ function foot(){var n=nCh(),ls=ED.L.filter(isL).length;g('edS').textContent=(ED.
 function draw(){if(ED.SAVED){return foot()}tools();bulk();body();foot();g('edT1').className=ED.TAB?'':'on';g('edT2').className=ED.TAB?'on':''}
 function load(then){g('edS').textContent='Reading the file...';g('edBody').innerHTML='<p style="padding:18px;color:var(--fg2)">Reading the lists in the file...</p>';g('edTools').innerHTML='';g('edBulk').innerHTML='';g('edNote').innerHTML='';g('edF').innerHTML='';
  api('/api/wfedit',{body:{mode:'OUTLINE',file:ED.file,extra:((window.JP&&JP.look&&JP.look.review)||[]).map(function(v){return v.main}).filter(function(x){return x!=null})}}).then(function(d){if(!d||!d.lines){g('edBody').innerHTML='<p style="padding:18px;color:var(--wa)">'+e((d&&d.error)||'The file could not be read.')+'</p>';return}
-  ED.data=d;ED.L=d.lines;ED.US=d.us||{};var lastN='';ED.L.forEach(function(r){if(r.h!==undefined)return;if(r.typed){r.jn=lastN}else if(r.num)lastN=r.num});ED.NEW={};ED.ST={};ED.TX={};ED.SEL={};ED.EDIT=-1;if(then)then();draw();if(ED.FOCUS>=0){var fx=g('er'+ED.FOCUS);if(fx)fx.scrollIntoView({block:'center'})}}).catch(function(){g('edBody').innerHTML='<p style="padding:18px;color:var(--wa)">The S4C Tools page could not reach the tool. Try again.</p>'})}
+  ED.data=d;ED.L=d.lines;ED.US=d.us||{};var lastN='';ED.L.forEach(function(r){if(r.h!==undefined)return;if(r.typed){r.jn=lastN}else if(r.num)lastN=r.num});ED.NEW={};ED.ST={};ED.TX={};ED.SEL={};ED.EDIT=-1;if(then)then();draw();if(ED.FOCUS>=0){var fx=g('er'+ED.FOCUS);if(fx)fx.scrollIntoView({block:'center'})}}).catch(function(err){g('edBody').innerHTML='<p style="padding:18px;color:var(--wa)">The list of lines could not be read ('+e((err&&err.message)||err)+'). Close this window and try again; if it happens again, send this message to Hari.</p>'})}
 function mainIdx(m){for(var i=0;i<ED.L.length;i++)if(ED.L[i].m===m)return i;return -1}
 window.edOpen=function(m){var f=(window.JP&&JP.savedFiles&&JP.savedFiles.length===1)?JP.savedFiles[0]:'';if(!f){toast('Edit list levels works on one saved file at a time');return}
  ED.file=f;ED.SAVED=null;ED.TAB=0;ED.FILT='';ED.HEAD='all';ED.ONLY=false;ED.FOCUS=-1;g('edB').classList.add('open');

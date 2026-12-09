@@ -1,5 +1,5 @@
 # S4C HUB SCRIPT - the S4C Tools window. Runs a small page on this PC only (http://localhost) and opens it
-# S4C-FILE-VERSION: 6.1
+# S4C-FILE-VERSION: 6.2
 # in the browser. From the page you pick a tool, it checks GitHub for that one tool, then opens the tool
 # in its own window exactly as before. Close this window to close S4C Tools.
 $ErrorActionPreference = 'Stop'
@@ -824,6 +824,7 @@ while ($listener.IsListening -and -not $quit) {
                     [IO.File]::WriteAllText($ef, (ConvertTo-Json -InputObject @{ edits = @($b.edits) } -Depth 6), (New-Object Text.UTF8Encoding($false)))
                 }
                 $lg = Join-Path ([IO.Path]::GetTempPath()) ('s4c_wfedit_' + [guid]::NewGuid().ToString('N') + '.log')
+                $oj = $lg + '.json'; $env:WF_OUT_JSON = $oj
                 $env:WF_FORMAT = $mode; $env:WF_FILES = $full; $env:S4C_AUTO = '1'; if ($ef) { $env:WF_EDITS = $ef }
                 if ($mode -eq 'OUTLINE' -and $b.extra) { $env:WF_EXTRA = (@($b.extra | Where-Object { "$_" -match '^\d+$' }) -join ',') }
                 $outLine = $null
@@ -833,9 +834,10 @@ while ($listener.IsListening -and -not $quit) {
                     $pr = Start-Process @sp
                     if (-not $pr.WaitForExit(240000)) { try { $pr.Kill() } catch { } }
                     foreach ($ln in ([IO.File]::ReadAllLines($lg, [Text.Encoding]::UTF8))) { if ($ln -match '^(Outline|Applied|Failed):\s*(.*)$') { $outLine = @{ k = $Matches[1]; v = $Matches[2] } } }
-                } catch { }
-                Remove-Item Env:WF_FORMAT, Env:WF_FILES, Env:S4C_AUTO, Env:WF_EDITS, Env:WF_EXTRA -ErrorAction SilentlyContinue
-                Remove-Item -LiteralPath $lg, ($lg + '.err') -ErrorAction SilentlyContinue; if ($ef) { Remove-Item -LiteralPath $ef -ErrorAction SilentlyContinue }
+                    if ($outLine -and $outLine.k -ne 'Failed' -and (Test-Path -LiteralPath $oj)) { $outLine.v = [IO.File]::ReadAllText($oj, [Text.Encoding]::UTF8) }
+                } catch { Write-HubLog ('wfedit: ' + $_.Exception.Message) }
+                Remove-Item Env:WF_FORMAT, Env:WF_FILES, Env:S4C_AUTO, Env:WF_EDITS, Env:WF_EXTRA, Env:WF_OUT_JSON -ErrorAction SilentlyContinue
+                Remove-Item -LiteralPath $lg, ($lg + '.err'), $oj -ErrorAction SilentlyContinue; if ($ef) { Remove-Item -LiteralPath $ef -ErrorAction SilentlyContinue }
                 if (-not $outLine) { Send $res 200 'application/json; charset=utf-8' (ToJson @{ ok = $false; error = 'The Word tool did not answer. Try again.' }) $null }
                 elseif ($outLine.k -eq 'Failed') { Send $res 200 'application/json; charset=utf-8' (ToJson @{ ok = $false; error = $outLine.v }) $null }
                 else { Send $res 200 'application/json; charset=utf-8' $outLine.v $null }

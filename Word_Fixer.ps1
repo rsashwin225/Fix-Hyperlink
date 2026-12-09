@@ -21,7 +21,7 @@
 # sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow, list numbers and their look) and puts
 # back anything that changed, again and again until nothing is left (up to 5 rounds). Only the heading styles and the list levels
 # differ from the original. Paragraphs are never joined. (Version 5.4: the page check in Word was removed.)
-$WF_VERSION = '5.9'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '6.0'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -5103,8 +5103,11 @@ try {
     if ($wfMode -eq 'OUTLINE' -or $wfMode -eq 'APPLY') {
         try {
             $tf = [IO.Path]::GetFullPath([string]@($files)[0])
-            if ($wfMode -eq 'OUTLINE') { Write-Host ('Outline: ' + (ConvertTo-Json -InputObject (Get-OutlineData $tf) -Depth 6 -Compress)) }
-            else { Write-Host ('Applied: ' + (ConvertTo-Json -InputObject (Invoke-ApplyEdits $tf ([string]$env:WF_EDITS)) -Depth 6 -Compress)) }
+            if ($wfMode -eq 'OUTLINE') { $js = ConvertTo-Json -InputObject (Get-OutlineData $tf) -Depth 6 -Compress; $tag = 'Outline: ' }
+            else { $js = ConvertTo-Json -InputObject (Invoke-ApplyEdits $tf ([string]$env:WF_EDITS)) -Depth 6 -Compress; $tag = 'Applied: ' }
+            # the answer goes to a file (UTF-8) so long lines and special characters cannot be cut or changed on the way to the page
+            if ($env:WF_OUT_JSON) { [IO.File]::WriteAllText([string]$env:WF_OUT_JSON, $js, (New-Object Text.UTF8Encoding($false))); Write-Host ($tag + 'file') }
+            else { Write-Host ($tag + $js) }
         } catch { Write-Host ('Failed: ' + ($_.Exception.Message -replace '[\r\n]', ' ')) }
         $files = @()
     }
