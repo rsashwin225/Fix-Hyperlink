@@ -3,7 +3,7 @@
 # Status / Owner / Comment columns. The text and objects of the deck are NEVER changed or added to.
 # Quick entry: instead of an issue sheet, the slide numbers and issue types can be typed in the hub page (env IF_LINES = a json file), and a new report is written.
 # S4C ISSUE FIXER SCRIPT
-$IF_VERSION = '2.7'   # shown at the start of the window; the updater compares this number with GitHub
+$IF_VERSION = '2.8'   # shown at the start of the window; the updater compares this number with GitHub
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -734,8 +734,17 @@ try {
                         if ($l1) { if ($l1.SelectSingleNode('a:buNone', $ln)) { $heading = $true }; if ($l1r -and $l1r.GetAttribute('sz') -match '^\d+$' -and [int]$l1r.GetAttribute('sz') -ge 3200) { $heading = $true } }
                         if ($heading) {
                             $q0.SetAttribute('type', 'title'); if ($q0.HasAttribute('sz')) { [void]$q0.Attributes.RemoveNamedItem('sz') }; if ($q0.HasAttribute('idx')) { [void]$q0.Attributes.RemoveNamedItem('idx') }
+                            # the position and size come from the layout placeholder; a title placeholder would take them from the master, so they are written onto the slide
+                            $spP = $c0.SelectSingleNode('p:spPr', $n); $lxf = $lph.SelectSingleNode('p:spPr/a:xfrm', $ln)
+                            if ($spP -and $lxf -and -not $spP.SelectSingleNode('a:xfrm', $n)) { $nxf = $d.ImportNode($lxf, $true); if ($spP.FirstChild) { [void]$spP.InsertBefore($nxf, $spP.FirstChild) } else { [void]$spP.AppendChild($nxf) } }
                             $bp = $c0.SelectSingleNode('p:txBody/a:bodyPr', $n); $lbp = $lph.SelectSingleNode('p:txBody/a:bodyPr', $ln)
                             if ($bp -and $lbp) { foreach ($at in @('anchor', 'anchorCtr', 'lIns', 'tIns', 'rIns', 'bIns')) { if ($lbp.HasAttribute($at) -and -not $bp.HasAttribute($at)) { $bp.SetAttribute($at, $lbp.GetAttribute($at)) } } }
+                            # the title style of the master has its own fill, margins and auto-fit: the look the layout gave (no fill, normal margins, no shrinking) is written onto the slide
+                            if ($spP -and -not $spP.SelectSingleNode('a:noFill|a:solidFill|a:gradFill|a:blipFill', $n)) { $nf = $d.CreateElement('a', 'noFill', $nsA); $gx = $spP.SelectSingleNode('a:prstGeom|a:custGeom', $n); if ($gx) { [void]$spP.InsertAfter($nf, $gx) } else { $xx = $spP.SelectSingleNode('a:xfrm', $n); if ($xx) { [void]$spP.InsertAfter($nf, $xx) } else { [void]$spP.AppendChild($nf) } } }
+                            if ($bp) {
+                                foreach ($at in @(@('lIns', '91440'), @('tIns', '45720'), @('rIns', '91440'), @('bIns', '45720'))) { if (-not $bp.HasAttribute($at[0])) { $bp.SetAttribute($at[0], $at[1]) } }
+                                if (-not $bp.SelectSingleNode('a:noAutofit|a:normAutofit|a:spAutoFit', $n)) { [void]$bp.AppendChild($d.CreateElement('a', 'noAutofit', $nsA)) }
+                            }
                             foreach ($pa in @($c0.SelectNodes('p:txBody/a:p', $n))) {
                                 $ppr = $pa.SelectSingleNode('a:pPr', $n)
                                 if (-not $ppr) { $ppr = $d.CreateElement('a', 'pPr', $nsA); if ($pa.FirstChild) { [void]$pa.InsertBefore($ppr, $pa.FirstChild) } else { [void]$pa.AppendChild($ppr) } }
@@ -747,6 +756,7 @@ try {
                             $rps = New-Object System.Collections.Generic.List[object]
                             foreach ($r0 in @($c0.SelectNodes('p:txBody/a:p/a:r', $n))) { $rp = $r0.SelectSingleNode('a:rPr', $n); if (-not $rp) { $rp = $d.CreateElement('a', 'rPr', $nsA); if ($r0.FirstChild) { [void]$r0.InsertBefore($rp, $r0.FirstChild) } else { [void]$r0.AppendChild($rp) } }; $rps.Add($rp) }
                             foreach ($e0 in @($c0.SelectNodes('p:txBody/a:p/a:endParaRPr', $n))) { $rps.Add($e0) }
+                            foreach ($e0 in @($c0.SelectNodes('p:txBody/a:p/a:br', $n))) { $rp = $e0.SelectSingleNode('a:rPr', $n); if (-not $rp) { $rp = $d.CreateElement('a', 'rPr', $nsA); [void]$e0.AppendChild($rp) }; $rps.Add($rp) }
                             foreach ($rp in $rps) {
                                 if ($l1r) {
                                     foreach ($at in @('sz', 'b', 'i')) { if ($l1r.HasAttribute($at) -and -not $rp.HasAttribute($at)) { $rp.SetAttribute($at, $l1r.GetAttribute($at)) } }
