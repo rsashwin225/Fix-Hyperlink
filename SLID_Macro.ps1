@@ -1,7 +1,7 @@
 # SLID Macro - numbers repeated slide titles (1 of 4), renames shapes, puts sideways photo credits under their picture (SDRS files only), fixes language tags.
 # Saves a remediated copy next to the original. (Self-updates from GitHub via SLID_Update.ps1.)
 # SLID MACRO SCRIPT
-$SLID_VERSION = '2.4'   # shown at the start of the window; the updater compares this number with GitHub
+$SLID_VERSION = '2.5'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -172,12 +172,25 @@ try {
         $e = $xf.SelectSingleNode('a:ext', $m); if (-not $e) { $e = $d.CreateElement('a', 'ext', $aNs); [void]$xf.AppendChild($e) }
         [void]$o.SetAttribute('x', [string][long]$g[0]); [void]$o.SetAttribute('y', [string][long]$g[1]); [void]$e.SetAttribute('cx', [string][long]$g[2]); [void]$e.SetAttribute('cy', [string][long]$g[3])
     }
-    function Set-RunLook($sp, $tx, [int]$size) {
+    # the schema order of the children of a run's properties: a new child goes where PowerPoint expects it (a wrong order makes PowerPoint ask to repair the file)
+    $rPrOrder = @('ln', 'noFill', 'solidFill', 'gradFill', 'blipFill', 'pattFill', 'grpFill', 'effectLst', 'effectDag', 'highlight', 'uLnTx', 'uLn', 'uFillTx', 'uFill', 'latin', 'ea', 'cs', 'sym', 'hlinkClick', 'hlinkMouseOver', 'rtl', 'extLst')
+    function Add-RPrChild($rp, $child) {
+        $ix = $rPrOrder.IndexOf($child.LocalName); $before = $null
+        foreach ($k in $rp.ChildNodes) { if ($k.NodeType -eq 'Element' -and $rPrOrder.IndexOf($k.LocalName) -gt $ix) { $before = $k; break } }
+        if ($before) { [void]$rp.InsertBefore($child, $before) } else { [void]$rp.AppendChild($child) }
+    }
+    function Get-RunSize($tx, $m) {
+        foreach ($r in @($tx.SelectNodes('a:p/a:r', $m))) { $rp = $r.SelectSingleNode('a:rPr', $m); if ($rp -and $rp.GetAttribute('sz') -match '^\d+$') { return [int]$rp.GetAttribute('sz') } }
+        return 0
+    }
+    function Set-RunLook($sp, $tx, [int]$size, $fill) {
         $m = $nss[$sp]; $d = $docs[$sp]; $aNs = 'http://schemas.openxmlformats.org/drawingml/2006/main'
         foreach ($r in @($tx.SelectNodes('a:p/a:r', $m))) {
             $rp = $r.SelectSingleNode('a:rPr', $m); if (-not $rp) { $rp = $d.CreateElement('a', 'rPr', $aNs); if ($r.FirstChild) { [void]$r.InsertBefore($rp, $r.FirstChild) } else { [void]$r.AppendChild($rp) } }
-            [void]$rp.SetAttribute('sz', [string]$size); [void]$rp.SetAttribute('b', '1')
-            if (-not $rp.SelectSingleNode('a:latin', $m)) { foreach ($tag in @('latin', 'cs')) { $f = $d.CreateElement('a', $tag, $aNs); [void]$f.SetAttribute('typeface', 'Arial'); [void]$rp.AppendChild($f) } }
+            if (-not $rp.HasAttribute('sz')) { [void]$rp.SetAttribute('sz', [string]$size) }
+            if (-not $rp.HasAttribute('b')) { [void]$rp.SetAttribute('b', '1') }
+            if ($fill -and -not $rp.SelectSingleNode('a:solidFill|a:noFill|a:gradFill', $m)) { Add-RPrChild $rp ($d.ImportNode($fill, $true)) }
+            foreach ($tag in @('latin', 'cs')) { if (-not $rp.SelectSingleNode('a:' + $tag, $m)) { $f = $d.CreateElement('a', $tag, $aNs); [void]$f.SetAttribute('typeface', 'Arial'); Add-RPrChild $rp $f } }
         }
     }
     if ($slideParts.Count -gt 0) {
@@ -190,13 +203,27 @@ try {
                 $gT = Get-EffGeom $s1 $tShape; $gS = Get-EffGeom $s1 $sShape
                 if ($gT -and $gS -and ($gT[1] -gt $gS[1])) {
                     $tBody = $tShape.SelectSingleNode('p:txBody', $m1); $sBody = $sShape.SelectSingleNode('p:txBody', $m1)
+                    # the look each text had stays with it: its own size (a long title is often smaller than the layout size), the layout line spacing and colour of the title
+                    $tSz0 = Get-RunSize $tBody $m1; $sSz0 = Get-RunSize $sBody $m1
+                    $tFill = $null; $tLnSpc = $null
+                    $lay1 = Get-RelTarget $s1 '/slideLayout'
+                    if ($lay1) { $lyd = Read-Part $lay1; $lym = New-Ns $lyd; $lt1 = $lyd.SelectSingleNode('//p:sp[p:nvSpPr/p:nvPr/p:ph[@type="ctrTitle" or @type="title"]]/p:txBody/a:lstStyle/a:lvl1pPr', $lym)
+                        if ($lt1) { $tFill = $lt1.SelectSingleNode('a:defRPr/a:solidFill', $lym); $tLnSpc = $lt1.SelectSingleNode('a:lnSpc', $lym) } }
+                    if ($tFill) { $tFill = $tFill.CloneNode($true) }; if ($tLnSpc) { $tLnSpc = $tLnSpc.CloneNode($true) }
+                    $tBodyPr = $tBody.SelectSingleNode('a:bodyPr', $m1).CloneNode($true); $sBodyPr = $sBody.SelectSingleNode('a:bodyPr', $m1).CloneNode($true)
                     $tPars = @($tBody.SelectNodes('a:p', $m1)); $sPars = @($sBody.SelectNodes('a:p', $m1))
                     foreach ($pp in $tPars) { [void]$tBody.RemoveChild($pp) }
                     foreach ($pp in $sPars) { [void]$sBody.RemoveChild($pp) }
                     foreach ($pp in $sPars) { [void]$tBody.AppendChild($pp) }
                     foreach ($pp in $tPars) { [void]$sBody.AppendChild($pp) }
                     Set-Geom $s1 $tShape $gS; Set-Geom $s1 $sShape $gT
-                    Set-RunLook $s1 $tBody 3200; Set-RunLook $s1 $sBody 6000
+                    $lblSz = if ($sSz0 -gt 0) { $sSz0 } else { 3200 }; $ttlSz = if ($tSz0 -gt 0) { $tSz0 } else { 6000 }
+                    Set-RunLook $s1 $tBody $lblSz $null; Set-RunLook $s1 $sBody $ttlSz $tFill
+                    # the margins and auto-fit of each shape go with its text
+                    $d1 = $docs[$s1]
+                    $ob = $tBody.SelectSingleNode('a:bodyPr', $m1); [void]$tBody.ReplaceChild($d1.ImportNode($sBodyPr, $true), $ob)
+                    $ob = $sBody.SelectSingleNode('a:bodyPr', $m1); [void]$sBody.ReplaceChild($d1.ImportNode($tBodyPr, $true), $ob)
+                    if ($tLnSpc) { foreach ($pa in @($sBody.SelectNodes('a:p', $m1))) { $pp = $pa.SelectSingleNode('a:pPr', $m1); if (-not $pp) { $pp = $d1.CreateElement('a', 'pPr', 'http://schemas.openxmlformats.org/drawingml/2006/main'); if ($pa.FirstChild) { [void]$pa.InsertBefore($pp, $pa.FirstChild) } else { [void]$pa.AppendChild($pp) } }; if (-not $pp.SelectSingleNode('a:lnSpc', $m1)) { [void]$pp.InsertBefore($d1.ImportNode($tLnSpc, $true), $pp.FirstChild) } } }
                     $chapterSwap = 'Slide 1: "' + $sText + '" moved into the Title (top) and "' + $tText + '" into the Subtitle (below it), so the reading order follows the slide'
                 }
             }
