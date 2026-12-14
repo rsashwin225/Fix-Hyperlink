@@ -23,6 +23,49 @@
 # a copy is kept for when there is no connection. Without an address, or without a connection, the version inside
 # this file is used. Nothing is sent to the address, the tool only reads from it.
 $LF_VERSION = 16
+# ---- zip repair: .NET Framework "Update" mode keeps the "data descriptor" flag of entries it copies but drops the descriptor itself,
+#      so PowerPoint/Word say the file is damaged and offer to repair it. This clears that flag again (header bytes only; no data is touched).
+function Repair-ZipFlags([string]$Path) {
+    try {
+        $fs = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+        try {
+            $len = $fs.Length; if ($len -lt 22) { return }
+            $tail = [Math]::Min([long]65557, $len); $buf = New-Object byte[] $tail
+            [void]$fs.Seek($len - $tail, [IO.SeekOrigin]::Begin); [void]$fs.Read($buf, 0, [int]$tail)
+            $eo = -1; for ($i = $tail - 22; $i -ge 0; $i--) { if ($buf[$i] -eq 0x50 -and $buf[$i + 1] -eq 0x4B -and $buf[$i + 2] -eq 5 -and $buf[$i + 3] -eq 6) { $eo = $i; break } }
+            if ($eo -lt 0) { return }
+            $count = [BitConverter]::ToUInt16($buf, $eo + 10); $cdOff = [long][BitConverter]::ToUInt32($buf, $eo + 16); $cdSize = [long][BitConverter]::ToUInt32($buf, $eo + 12)
+            if ($cdOff + $cdSize -gt $len -or $cdSize -le 0) { return }
+            $cd = New-Object byte[] $cdSize; [void]$fs.Seek($cdOff, [IO.SeekOrigin]::Begin); [void]$fs.Read($cd, 0, [int]$cdSize)
+            $p = 0; $fixed = 0; $four = New-Object byte[] 4; $lh = New-Object byte[] 30
+            for ($k = 0; $k -lt $count; $k++) {
+                if ($p + 46 -gt $cdSize -or [BitConverter]::ToUInt32($cd, $p) -ne 0x02014B50) { break }
+                $flag = [BitConverter]::ToUInt16($cd, $p + 8); $csz = [long][BitConverter]::ToUInt32($cd, $p + 20)
+                $nl = [BitConverter]::ToUInt16($cd, $p + 28); $el = [BitConverter]::ToUInt16($cd, $p + 30); $cl = [BitConverter]::ToUInt16($cd, $p + 32)
+                $lo = [long][BitConverter]::ToUInt32($cd, $p + 42)
+                if (($flag -band 8) -ne 0 -and $lo + 30 -le $len) {
+                    [void]$fs.Seek($lo, [IO.SeekOrigin]::Begin); [void]$fs.Read($lh, 0, 30)
+                    if ([BitConverter]::ToUInt32($lh, 0) -eq 0x04034B50) {
+                        $lflag = [BitConverter]::ToUInt16($lh, 6); $lcsz = [long][BitConverter]::ToUInt32($lh, 18)
+                        $dend = $lo + 30 + [BitConverter]::ToUInt16($lh, 26) + [BitConverter]::ToUInt16($lh, 28) + $csz
+                        $hasDesc = $false
+                        if ($dend + 4 -le $len) { [void]$fs.Seek($dend, [IO.SeekOrigin]::Begin); [void]$fs.Read($four, 0, 4); if ([BitConverter]::ToUInt32($four, 0) -eq 0x08074B50) { $hasDesc = $true } }
+                        if (-not $hasDesc -and $lcsz -eq $csz -and $csz -gt 0 -and ($lflag -band 8) -ne 0) {
+                            $nf = [uint16]($lflag -band (-bnot 8)); $b = [BitConverter]::GetBytes($nf)
+                            [void]$fs.Seek($lo + 6, [IO.SeekOrigin]::Begin); $fs.Write($b, 0, 2)
+                            $nc = [uint16]($flag -band (-bnot 8)); $b2 = [BitConverter]::GetBytes($nc)
+                            [void]$fs.Seek($cdOff + $p + 8, [IO.SeekOrigin]::Begin); $fs.Write($b2, 0, 2)
+                            $fixed++
+                        }
+                    }
+                }
+                $p += 46 + $nl + $el + $cl
+            }
+            if ($fixed -gt 0) { Write-Host ('Zip repair: cleared a stale flag on ' + $fixed + ' part(s) so Office opens the file without a repair prompt') }
+        } finally { $fs.Dispose() }
+    } catch { }
+}
+
 # ---- work log: notes each saved file (name, slides or pages) for the daily report in S4C Tools ----
 # Only reads the saved file; never changes it and never stops the tool if something goes wrong.
 function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
@@ -335,7 +378,7 @@ function Scan-File([string]$path, [bool]$apply, $texts, [string]$outPath, [int]$
         if ($ext -eq '.docx') { return (Scan-Docx $zip $apply $texts $fi) }
         elseif ($ext -eq '.pptx') { return (Scan-Pptx $zip $apply $texts $fi) }
         else { throw "Not a .docx or .pptx file: $path" }
-    } finally { $zip.Dispose() }
+    } finally { $zip.Dispose(); if ($apply) { Repair-ZipFlags $outPath } }
 }
 
 # ---------- lookup of a meaningful text for an address ----------
