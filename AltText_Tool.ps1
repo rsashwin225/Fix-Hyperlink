@@ -1,6 +1,6 @@
 # ALT TEXT TOOL SCRIPT
 # PPT Alt-Text Filler (S4Carlisle). Self-updates from GitHub through AltText_Update.ps1.
-$ALT_VERSION = '4.1'   # shown at the start of the window; the updater compares this number with GitHub
+$ALT_VERSION = '4.2'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- zip repair: .NET Framework "Update" mode keeps the "data descriptor" flag of entries it copies but drops the descriptor itself,
 #      so PowerPoint/Word say the file is damaged and offer to repair it. This clears that flag again (header bytes only; no data is touched).
 function Repair-ZipFlags([string]$Path) {
@@ -191,7 +191,7 @@ function Get-AltRows([string]$xlsx) {
             $grid = Read-Sheet $zip $sh.Part $strings
             foreach ($rn in ($grid.Keys | Sort-Object)) {
                 $vals = @($grid[$rn].Values | ForEach-Object { ([string]$_).ToLowerInvariant() -replace '[^a-z0-9]', '' })
-                if (($vals -contains 'elementnumber' -or $vals -contains 'imageid') -and ($vals -contains 'alttextshort' -or $vals -contains 'shortalttext' -or $vals -contains 'alttext')) { $best = @{ Grid = $grid; Header = $rn }; break }
+                if (($vals -contains 'elementnumber' -or $vals -contains 'imageid' -or $vals -contains 'imagename') -and ($vals -contains 'alttextshort' -or $vals -contains 'shortalttext' -or $vals -contains 'alttext')) { $best = @{ Grid = $grid; Header = $rn }; break }
             }
             if ($best) { break }
         }
@@ -200,7 +200,7 @@ function Get-AltRows([string]$xlsx) {
         $hdr = $best.Grid[$best.Header]
         $col = @{}
         # the column titles are matched by their words, so 'Alt Text - Short' and 'Short Alt Text' (and Long) both work
-        $canon = @{ 'elementnumber' = 'Element Number'; 'alttextshort' = 'Alt Text - Short'; 'shortalttext' = 'Alt Text - Short'; 'alttextlong' = 'Alt Text - Long'; 'longalttext' = 'Alt Text - Long'; 'chapternumber' = 'Chapter Number'; 'usage' = 'Usage'; 'decorative' = 'Decorative'; 'imageid' = 'Element Number'; 'chapter' = 'Chapter Number'; 'alttextdecor' = 'Decorative'; 'pagenumber' = 'Page' }
+        $canon = @{ 'elementnumber' = 'Element Number'; 'alttextshort' = 'Alt Text - Short'; 'shortalttext' = 'Alt Text - Short'; 'alttextlong' = 'Alt Text - Long'; 'longalttext' = 'Alt Text - Long'; 'chapternumber' = 'Chapter Number'; 'usage' = 'Usage'; 'decorative' = 'Decorative'; 'imageid' = 'Element Number'; 'imagename' = 'Element Number'; 'chapter' = 'Chapter Number'; 'alttextdecor' = 'Decorative'; 'pagenumber' = 'Page' }
         # a sheet with both AltText (the full text) and AltTextShort: AltText is the long one
         if (-not ($hdr.Values | Where-Object { (([string]$_).ToLowerInvariant() -replace '[^a-z0-9]', '') -eq 'alttextlong' })) { $canon['alttext'] = 'Alt Text - Long' } else { $canon['alttext'] = 'Alt Text - Short' }
         foreach ($k in $hdr.Keys) {
@@ -216,13 +216,19 @@ function Get-AltRows([string]$xlsx) {
             $row = $best.Grid[$rn]
             $id = (& $get $row 'Element Number').Trim()
             if (-not $id) { continue }
+            # a log that names its rows by image file (9781284240931_CH01_FIGF01.png): the book number and the extension are dropped, the chapter comes from CH01
+            $chapFromName = ''
+            if ($id -match '(?i)\.(png|jpe?g|gif|svg|tiff?|bmp)$') {
+                $id = ($id -replace '(?i)\.(png|jpe?g|gif|svg|tiff?|bmp)$', '') -replace '^\d{10,13}_', ''
+                $mcn = [regex]::Match($id, '(?i)(?:^|_)CH0*(\d+)(?:_|$)'); if ($mcn.Success) { $chapFromName = $mcn.Groups[1].Value }
+            }
             $sh0 = (& $get $row 'Alt Text - Short').Trim(); $lg0 = (& $get $row 'Alt Text - Long').Trim()
             # the full text of this sheet already begins with the short text: use it once, not twice
             if ($sh0 -and $lg0 -and $lg0.ToLowerInvariant().StartsWith($sh0.ToLowerInvariant().TrimEnd('.', ' '))) { $sh0 = $lg0; $lg0 = '' }
             elseif ($sh0 -eq '' -and $lg0) { $sh0 = $lg0; $lg0 = '' }
             $out.Add([pscustomobject]@{
                 Row = $rn
-                Chapter = (Norm-Chapter (& $get $row 'Chapter Number'))
+                Chapter = $(if ((& $get $row 'Chapter Number').Trim()) { Norm-Chapter (& $get $row 'Chapter Number') } else { $chapFromName })
                 Id = $id
                 Page = (& $get $row 'Page').Trim()
                 Usage = (& $get $row 'Usage').Trim()
