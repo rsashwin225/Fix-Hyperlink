@@ -1,5 +1,5 @@
 # S4C HUB SCRIPT - the S4C Tools window. Runs a small page on this PC only (http://localhost) and opens it
-# S4C-FILE-VERSION: 6.4
+# S4C-FILE-VERSION: 6.5
 # in the browser. From the page you pick a tool, it checks GitHub for that one tool, then opens the tool
 # in its own window exactly as before. Close this window to close S4C Tools.
 $ErrorActionPreference = 'Stop'
@@ -785,7 +785,13 @@ while ($listener.IsListening -and -not $quit) {
                     $pp = @($ok | Where-Object { $_.ToLowerInvariant().EndsWith('.pptx') -or $_.ToLowerInvariant().EndsWith('.docx') }); $xx = @($ok | Where-Object { $_.ToLowerInvariant().EndsWith('.xlsx') }); $cc = @($ok | Where-Object { $_.ToLowerInvariant().EndsWith('.csv') })
                     if ($pp.Count -eq 0 -or $xx.Count -eq 0) { Send $res 400 'text/plain' 'Alt Text Tool needs the deck (.pptx) or Word file (.docx) and the Excel file (.xlsx)' $null; break }
                     $envs['ALTMATCH_PPTX'] = $pp[0]; $envs['ALTMATCH_XLSX'] = $xx[0]
-                    if ($cc.Count -gt 0) { $envs['ALTMATCH_MODE'] = '2'; $envs['ALTMATCH_MAP'] = $cc[0] } else { $envs['ALTMATCH_MODE'] = '1'; $envs['ALTMATCH_CHAPTER'] = [string]$b.chapter }
+                    if ($cc.Count -gt 0) { $envs['ALTMATCH_MODE'] = '2'; $envs['ALTMATCH_MAP'] = $cc[0] } else {
+                        $envs['ALTMATCH_MODE'] = '1'; $chap = [string]$b.chapter
+                        # the tool runs hidden here, so it cannot ask for the chapter number: it is taken from the file name (for example ..._CH28.pptx -> 28)
+                        if (-not $chap -and -not $pp[0].ToLowerInvariant().EndsWith('.docx')) { $chap = [regex]::Match([IO.Path]::GetFileNameWithoutExtension($pp[0]), '(\d{1,2})(?=\D*$)').Value }
+                        if (-not $chap -and -not $pp[0].ToLowerInvariant().EndsWith('.docx')) { Send $res 400 'text/plain' 'Alt Text Tool needs the chapter number: put it in the deck file name (for example ..._CH05.pptx) and add the file again' $null; break }
+                        $envs['ALTMATCH_CHAPTER'] = $chap
+                    }
                     $jobFiles = @($pp[0])
                 }
                 if ($f -eq 'Issue_Fixer.ps1') {
