@@ -1,6 +1,6 @@
 # ALT TEXT TOOL SCRIPT
 # PPT Alt-Text Filler (S4Carlisle). Self-updates from GitHub through AltText_Update.ps1.
-$ALT_VERSION = '4.3'   # shown at the start of the window; the updater compares this number with GitHub
+$ALT_VERSION = '4.2'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- zip repair: .NET Framework "Update" mode keeps the "data descriptor" flag of entries it copies but drops the descriptor itself,
 #      so PowerPoint/Word say the file is damaged and offer to repair it. This clears that flag again (header bytes only; no data is touched).
 function Repair-ZipFlags([string]$Path) {
@@ -861,10 +861,8 @@ mark{background:var(--warn-bg);color:var(--warn);border-radius:3px;padding:0 2px
 .why .use{margin:0 0 0 auto;padding:2px 10px;font-size:12px}
 .tag.s{background:var(--ok-bg);color:var(--ok)}.tag.w{background:var(--warn-bg);color:var(--warn)}.tag.o{background:var(--accent-bg);color:var(--accent)}
 .sg.used,.opt.used{border-color:var(--warn);background:var(--warn-bg)}
-.opt.picked{border-color:var(--ok);background:var(--ok-bg)}
 .usedbadge{float:right;display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:var(--warn);background:var(--card);border:1px solid var(--warn);border-radius:999px;padding:2px 8px;margin-left:8px}
 .usedbadge svg{width:11px;height:11px;fill:none;stroke:currentColor;stroke-width:3}
-.pickedbadge{color:var(--ok);border-color:var(--ok)}
 .lbsearchrow{padding:10px 14px;border-bottom:1px solid var(--line);background:var(--soft)}
 .lbsearchrow input{width:100%;padding:8px 10px;font-size:13px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--text);font-family:inherit}
 .toggle{display:flex;gap:2px;background:var(--soft);border-radius:999px;padding:2px}
@@ -952,15 +950,15 @@ var CHAPTER = "__CHAPTER__", DECK = "__DECK__", TOKEN = "__TOKEN__";
 var byId = {}; OPTS.forEach(function(o, k){ o.k = k; o.ord = k; o.text = (o.dec ? "(marked decorative in the Excel file) " : "") + o.full; byId[o.id] = o; });
 OTHERS.forEach(function(o, k){ o.k = -1; o.ord = OPTS.length + k; o.text = (o.dec ? "(marked decorative in the Excel file) " : "") + o.full; byId[o.id] = o; });
 var ALLOPTS = OPTS.concat(OTHERS);
-var S = {}; PICS.forEach(function(p){ S[p.i] = {mode: "none", ids: [], text: "", note: "", err: ""}; });
+var S = {}; PICS.forEach(function(p){ S[p.i] = {mode: "none", id: "", text: "", note: "", err: ""}; });
 var filt = "all", query = "", moreSug = {}, openBrowse = {}, fltText = {}, expanded = {}, lbIdx = -1, lbScale = 1, lbBase = 0, lbQuery = "", lbView = "pic";
 var cards = [].slice.call(document.querySelectorAll(".card"));
 function esc(s){ return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
 function cut(s, n){ s = String(s); return s.length > n ? s.slice(0, n).replace(/\s+\S*$/, "") + "..." : s; }
-function reset(i){ S[i] = {mode: "none", ids: [], text: S[i].text || "", note: "", err: ""}; }
-function usedMap(){ var m = {}; PICS.forEach(function(p){ var s = S[p.i]; if(s.mode === "excel"){ (s.ids || []).forEach(function(id){ (m[id] = m[id] || []).push(p.slide); }); } }); return m; }
-function lastKFor(idx){ var k = -1; for(var j = 0; j < idx; j++){ var s = S[PICS[j].i]; if(s.mode === "excel" && s.ids.length){ var lid = s.ids[s.ids.length - 1]; if(byId[lid] && byId[lid].k >= 0) k = byId[lid].k; } } return k; }
-function nextKFor(idx){ for(var j = idx + 1; j < PICS.length; j++){ var s = S[PICS[j].i]; if(s.mode === "excel" && s.ids.length){ var fid = s.ids[0]; if(byId[fid] && byId[fid].k >= 0) return byId[fid].k; } } return -1; }
+function reset(i){ S[i] = {mode: "none", id: "", text: S[i].text || "", note: "", err: ""}; }
+function usedMap(){ var m = {}; PICS.forEach(function(p){ var s = S[p.i]; if(s.mode === "excel"){ (m[s.id] = m[s.id] || []).push(p.slide); } }); return m; }
+function lastKFor(idx){ var k = -1; for(var j = 0; j < idx; j++){ var s = S[PICS[j].i]; if(s.mode === "excel" && byId[s.id].k >= 0) k = byId[s.id].k; } return k; }
+function nextKFor(idx){ for(var j = idx + 1; j < PICS.length; j++){ var s = S[PICS[j].i]; if(s.mode === "excel" && byId[s.id].k >= 0) return byId[s.id].k; } return -1; }
 function stem(w){
   w = String(w).toLowerCase().replace(/[^a-z0-9]/g, "");
   if(w.length > 6 && /ers$/.test(w)) w = w.slice(0, -3);
@@ -1029,7 +1027,6 @@ function sugHtml(p, idx, used){
 function rowKey(o){ return "@" + (/^\d+$/.test(o.ch) ? parseInt(o.ch, 10) : String(o.ch).toLowerCase()) + "." + String(o.ex).toLowerCase().replace(/\s/g, "").replace(/^([a-z]*)0*(\d+)$/, "$1$2"); }
 function rowsInner(p, used, q){
   var ts = terms(q), need = Math.max(1, Math.ceil(ts.length / 2)), list = [];
-  var mine = (S[p.i].mode === "excel") ? S[p.i].ids : [];
   ALLOPTS.forEach(function(o){
     var t = (o.id + " " + o.ch + " " + o.text).toLowerCase(), rk = rowKey(o), c = 0;
     ts.forEach(function(x){ if(x.charAt(0) === "@") { if(rk === x) c += 3; } else if(t.indexOf(x) >= 0) c++; });
@@ -1037,13 +1034,12 @@ function rowsInner(p, used, q){
   });
   if(ts.length) list.sort(function(a, b){ return (b.c - a.c) || (a.k - b.k); });
   if(!list.length) return '<div class="note">No rows contain those words.</div>';
-  return list.map(function(r){ var o = r.o, u = used[o.id], mi = mine.indexOf(o.id) >= 0; return '<button class="opt' + (u && !mi ? ' used' : '') + (mi ? ' picked' : '') + '" data-i="' + p.i + '" data-id="' + esc(o.id) + '">' + (mi ? '<span class="usedbadge pickedbadge">Added &middot; shift-click to remove</span>' : usedBadge(u)) + '<b>' + esc(o.id) + '</b>' + esc(cut(o.text, 260)) + '</button>'; }).join("");
+  return list.map(function(r){ var o = r.o, u = used[o.id]; return '<button class="opt' + (u ? ' used' : '') + '" data-i="' + p.i + '" data-id="' + esc(o.id) + '">' + usedBadge(u) + '<b>' + esc(o.id) + '</b>' + esc(cut(o.text, 260)) + '</button>'; }).join("");
 }
 function rowsHtml(p, used){
   var h = '<div class="acts"><button class="small" data-browse="' + p.i + '">' + (openBrowse[p.i] ? 'Hide all rows' : 'Browse all rows') + '</button>';
   if(p.sw) h += '<button class="small" data-sw="' + p.i + '">Search these words: ' + esc(p.swt || p.sw) + '</button>';
   h += '</div>';
-  if(S[p.i].mode === "excel") h += '<div class="note">Hold Shift and click a row below to add its alt text to this picture (or to remove one you already added).</div>';
   if(openBrowse[p.i]){
     h += '<div class="rowsbox"><input class="flt" data-flt="' + p.i + '" type="search" value="' + esc(fltText[p.i] || "") + '" placeholder="Search the whole Excel file, for example crash or Figure 14.F03" aria-label="Search the Excel rows"><div class="rows">' + rowsInner(p, used, fltText[p.i] || "") + '</div></div>';
   }
@@ -1059,11 +1055,7 @@ function ownBoxHtml(p){
 function keepNote(p, rep){ return p.alt ? '<div class="note">You chose to replace the alt text it had: ' + esc(cut(p.alt, 120)) + '</div>' : ''; }
 function stateHtml(p, rep){
   var s = S[p.i], h = "";
-  if(s.mode === "excel"){
-    h = s.ids.map(function(id){ return '<div class="chosen"><b>' + esc(id) + '</b> &middot; ' + esc(byId[id].text) + (s.ids.length > 1 ? '<a href="#" data-unpick="' + p.i + '|' + esc(id) + '">Remove</a>' : '') + '</div>'; }).join("");
-    if(s.ids.length > 1) h += '<div class="note">Combined alt text that will be written: ' + esc(s.ids.map(function(id){ return byId[id].full; }).join(' ')) + '</div>';
-    h += '<div class="acts"><a href="#" data-clear="' + p.i + '">Change</a><a href="#" data-edit="' + p.i + '">Edit this text</a></div>' + keepNote(p, rep);
-  }
+  if(s.mode === "excel") h = '<div class="chosen"><b>' + esc(s.id) + '</b> &middot; ' + esc(byId[s.id].text) + '<a href="#" data-clear="' + p.i + '">Change</a><a href="#" data-edit="' + p.i + '">Edit this text</a></div>' + keepNote(p, rep);
   else if(s.mode === "own") h = '<div class="state own">Your text: ' + esc(s.text) + '<a href="#" data-clear="' + p.i + '">Change</a></div>' + keepNote(p, rep);
   else if(s.mode === "unsure") h = '<div class="state uns">Marked to check later. Nothing will be written for this picture.</div><input class="notein" data-note="' + p.i + '" type="text" value="' + esc(s.note) + '" placeholder="Add a note, for example ask the author" aria-label="Note" style="margin-top:8px"><div class="acts"><button class="small" data-clear="' + p.i + '">Undo</button></div>';
   else if(s.mode === "deco") h = '<div class="state deco">Marked decorative. It gets no alt text and screen readers skip it.<a href="#" data-clear="' + p.i + '">Undo</a></div>' + keepNote(p, rep);
@@ -1081,7 +1073,7 @@ function render(){
     if(p.fig) h += '<div class="lab">Figure number on the slide: <b>' + esc(p.fig) + '</b>' + (p.figmiss ? ' - not in the Excel file, so it could not be matched by number' : '') + '</div>';
     if(p.alt) h += '<div class="has">' + (p.ai ? 'AI-generated alt text already there (not yet reviewed): ' : 'Current alt text: ') + esc(p.alt) + '</div>';
     if(m === "none") h += sugHtml(p, idx, used) + rowsHtml(p, used) + ownBoxHtml(p);
-    else { h += stateHtml(p, rep); if(m === "excel") h += rowsHtml(p, used); }
+    else h += stateHtml(p, rep);
     main.innerHTML = h;
     card.className = "card" + (m === "excel" || m === "deco" ? " ok" : m === "own" ? " own" : m === "unsure" ? " uns" : "");
     var vis = true, hay = (p.slide + " " + p.name + " " + p.title + " " + p.label + " " + p.alt).toLowerCase();
@@ -1112,17 +1104,7 @@ function askReplace(i, newText, yes){
   document.getElementById("cfyes").focus();
 }
 function closeAsk(ok){ var f = cfYes; cfYes = null; document.getElementById("cf").hidden = true; if(ok && f) f(); }
-function doPick(i, id, additive){
-  var cur = S[i];
-  if(additive && cur.mode === "excel" && cur.ids.length){
-    var ids = cur.ids.slice(), pos = ids.indexOf(id);
-    if(pos >= 0) ids.splice(pos, 1); else ids.push(id);
-    if(!ids.length) reset(i); else S[i] = {mode: "excel", ids: ids, text: "", note: "", err: ""};
-    render();
-    return;
-  }
-  askReplace(i, byId[id].dec ? "(marked decorative in the Excel file - no alt text, screen readers skip the picture)" : byId[id].full, function(){ S[i] = {mode: "excel", ids: [id], text: "", note: "", err: ""}; render(); });
-}
+function doPick(i, id){ askReplace(i, byId[id].dec ? "(marked decorative in the Excel file - no alt text, screen readers skip the picture)" : byId[id].full, function(){ S[i] = {mode: "excel", id: id, text: "", note: "", err: ""}; render(); }); }
 function lbImg(){ return document.getElementById("lbimg"); }
 function applyScale(){ var im = lbImg(); if(lbBase){ im.style.width = Math.round(lbBase * lbScale) + "px"; } document.getElementById("lbzoom").textContent = Math.round(lbScale * 100) + "%"; }
 function loadLbImage(){
@@ -1179,17 +1161,16 @@ document.addEventListener("click", function(e){
   if(t.id === "cfyes"){ closeAsk(true); return; }
   if(t.id === "cfno" || t.id === "cf"){ closeAsk(false); return; }
   var th = t.closest(".th"); if(th){ openZoom(parseInt(th.parentNode.getAttribute("data-i"), 10)); return; }
-  var b = t.closest(".sg, .opt, .use"); if(b){ doPick(b.getAttribute("data-i"), b.getAttribute("data-id"), !!e.shiftKey); return; }
+  var b = t.closest(".sg, .opt, .use"); if(b){ doPick(b.getAttribute("data-i"), b.getAttribute("data-id")); return; }
   var ms = t.closest("[data-moresug]"); if(ms){ e.preventDefault(); var i0 = ms.getAttribute("data-moresug"); moreSug[i0] = !moreSug[i0]; render(); return; }
   var m = t.closest("[data-more]"); if(m){ e.preventDefault(); var k = m.getAttribute("data-more"); expanded[k] = !expanded[k]; render(); return; }
   var sw = t.closest("[data-sw]"); if(sw){ var i1 = sw.getAttribute("data-sw"); openBrowse[i1] = true; fltText[i1] = PICS[i1].sw; render(); return; }
   var br = t.closest("[data-browse]"); if(br){ var i2 = br.getAttribute("data-browse"); openBrowse[i2] = !openBrowse[i2]; render(); return; }
-  var uo = t.closest("[data-useown]"); if(uo){ var i3 = uo.getAttribute("data-useown"), tv = (S[i3].text || "").replace(/\s*[\r\n]+\s*/g, " ").trim(); if(!tv){ S[i3].err = "Type some text first"; render(); return; } askReplace(i3, tv, function(){ S[i3] = {mode: "own", ids: [], text: tv, note: "", err: ""}; render(); }); return; }
-  var un = t.closest("[data-uns]"); if(un){ var i4 = un.getAttribute("data-uns"); S[i4] = {mode: "unsure", ids: [], text: S[i4].text || "", note: "", err: ""}; render(); return; }
-  var dc = t.closest("[data-deco]"); if(dc){ var i5 = dc.getAttribute("data-deco"); askReplace(i5, "(decorative - no alt text, screen readers skip the picture)", function(){ S[i5] = {mode: "deco", ids: [], text: S[i5].text || "", note: "", err: ""}; render(); }); return; }
-  var ed = t.closest("[data-edit]"); if(ed){ e.preventDefault(); var i6 = ed.getAttribute("data-edit"); var combined = (S[i6].ids || []).map(function(id){ return byId[id].full; }).join(" "); S[i6] = {mode: "none", ids: [], text: combined, note: "", err: ""}; render(); return; }
-  var up = t.closest("[data-unpick]"); if(up){ e.preventDefault(); var parts = up.getAttribute("data-unpick").split("|"); doPick(parts[0], parts.slice(1).join("|"), true); return; }
-  var a = t.closest("[data-clear]"); if(a){ e.preventDefault(); var i7 = a.getAttribute("data-clear"); S[i7] = {mode: "none", ids: [], text: (S[i7].mode === "own" ? S[i7].text : S[i7].text) || "", note: "", err: ""}; render(); return; }
+  var uo = t.closest("[data-useown]"); if(uo){ var i3 = uo.getAttribute("data-useown"), tv = (S[i3].text || "").replace(/\s*[\r\n]+\s*/g, " ").trim(); if(!tv){ S[i3].err = "Type some text first"; render(); return; } askReplace(i3, tv, function(){ S[i3] = {mode: "own", id: "", text: tv, note: "", err: ""}; render(); }); return; }
+  var un = t.closest("[data-uns]"); if(un){ var i4 = un.getAttribute("data-uns"); S[i4] = {mode: "unsure", id: "", text: S[i4].text || "", note: "", err: ""}; render(); return; }
+  var dc = t.closest("[data-deco]"); if(dc){ var i5 = dc.getAttribute("data-deco"); askReplace(i5, "(decorative - no alt text, screen readers skip the picture)", function(){ S[i5] = {mode: "deco", id: "", text: S[i5].text || "", note: "", err: ""}; render(); }); return; }
+  var ed = t.closest("[data-edit]"); if(ed){ e.preventDefault(); var i6 = ed.getAttribute("data-edit"); S[i6] = {mode: "none", id: "", text: byId[S[i6].id].full, note: "", err: ""}; render(); return; }
+  var a = t.closest("[data-clear]"); if(a){ e.preventDefault(); var i7 = a.getAttribute("data-clear"); S[i7] = {mode: "none", id: "", text: (S[i7].mode === "own" ? S[i7].text : S[i7].text) || "", note: "", err: ""}; render(); return; }
   if(t.id === "lbclose" || t.id === "lb"){ closeZoom(); return; }
   if(t.id === "lbviewpic"){ setLbView("pic"); return; }
   if(t.id === "lbviewslide"){ setLbView("slide"); return; }
@@ -1233,14 +1214,7 @@ function post(path, body){
 }
 function showPanel(html, isErr){ var p = document.getElementById("panel"); p.hidden = false; p.className = isErr ? "err" : ""; p.innerHTML = html; }
 function rowsPayload(){
-  return PICS.map(function(p){
-    var s = S[p.i], chapter = CHAPTER, excelId = "";
-    if(s.mode === "excel" && s.ids && s.ids.length){
-      if(s.ids.length === 1){ var ro = byId[s.ids[0]]; chapter = ro.ch; excelId = ro.ex; }
-      else { excelId = s.ids.map(function(id){ var ro2 = byId[id]; return ro2.ch + "|" + ro2.ex; }).join(";"); chapter = byId[s.ids[0]].ch; }
-    }
-    return {Chapter: chapter, Slide: p.slide, ShapeId: p.sid, PictureName: p.name, ExcelId: excelId, Mode: s.mode, CustomText: s.mode === "own" ? s.text : "", Note: s.mode === "unsure" ? s.note : ""};
-  });
+  return PICS.map(function(p){ var s = S[p.i]; var ro = s.mode === "excel" ? byId[s.id] : null; return {Chapter: ro ? ro.ch : CHAPTER, Slide: p.slide, ShapeId: p.sid, PictureName: p.name, ExcelId: ro ? ro.ex : "", Mode: s.mode, CustomText: s.mode === "own" ? s.text : "", Note: s.mode === "unsure" ? s.note : ""}; });
 }
 document.getElementById("apply").addEventListener("click", function(){
   if(location.protocol === "file:" || !TOKEN){
@@ -1298,46 +1272,6 @@ render();
 }
 
 # =====================================================================
-# Resolve one mapping row's "ExcelId" field to alt text. Normally this is a
-# single id, looked up under the row's own Chapter (unchanged since v1). The
-# review page lets a picture be matched to more than one Excel row (shift-click
-# a row to add it instead of replacing the pick); those rows are sent here as
-# "chapter|id" pairs joined with ";" and their alt text is concatenated in the
-# order picked. A plain id with no "|" is always read the old way.
-# =====================================================================
-function Resolve-ExcelAlt($lookup, [string]$chapterDefault, [string]$excelIdField) {
-    $tokens = New-Object System.Collections.Generic.List[object]
-    if ($excelIdField -match '\|') {
-        foreach ($tok in ($excelIdField -split ';')) {
-            if (-not $tok) { continue }
-            $bar = $tok.IndexOf('|')
-            if ($bar -ge 0) { $tokens.Add([pscustomobject]@{ Chapter = $tok.Substring(0, $bar); Id = $tok.Substring($bar + 1) }) }
-            else { $tokens.Add([pscustomobject]@{ Chapter = $chapterDefault; Id = $tok }) }
-        }
-    } elseif ($excelIdField) { $tokens.Add([pscustomobject]@{ Chapter = $chapterDefault; Id = $excelIdField }) }
-    $alts = New-Object System.Collections.Generic.List[string]
-    $srcs = New-Object System.Collections.Generic.List[string]
-    $missing = New-Object System.Collections.Generic.List[string]
-    $anyDeco = $false
-    foreach ($t in $tokens) {
-        $key = (Norm-Chapter $t.Chapter) + '|' + $t.Id
-        if (-not $lookup.ContainsKey($key)) { $missing.Add($t.Id); continue }
-        $x = $lookup[$key]
-        $srcs.Add("Excel row $($t.Id)")
-        if ($x.Decorative) { $anyDeco = $true; continue }
-        $one = $x.Short; if ($x.Long) { $one = ($one + ' ' + $x.Long).Trim() }
-        if ($one) { $alts.Add($one) }
-    }
-    return [pscustomobject]@{
-        Ok = ($missing.Count -eq 0 -and $tokens.Count -gt 0)
-        Alt = ($alts -join ' ').Trim()
-        IsDeco = ($alts.Count -eq 0 -and $anyDeco)
-        Src = ($srcs -join ', ')
-        Missing = $missing.ToArray()
-    }
-}
-
-# =====================================================================
 # Apply (used by Step 2 and by the button on the review page)
 # =====================================================================
 function Invoke-ApplyDoc([string]$docx, $lookup, $map, [string]$outPath, [bool]$replace = $false) {
@@ -1374,9 +1308,12 @@ function Invoke-ApplyDoc([string]$docx, $lookup, $map, [string]$outPath, [bool]$
             if ($mode -eq 'none') { $curAlt = $nv.GetAttribute('descr'); if (-not ($curAlt -and $curAlt.Trim().Length -gt 0)) { $unmatched.Add($where) }; continue }
             $alt = ''; $isDeco = $false; $src = ''
             if ($mode -eq 'excel') {
-                $rr = Resolve-ExcelAlt $lookup ([string]$row.Chapter) ([string]$row.ExcelId)
-                if (-not $rr.Ok) { $issues.Add("$where : Excel row $($rr.Missing -join ', ') not found, skipped"); $missing++; continue }
-                $isDeco = $rr.IsDeco; $alt = $rr.Alt; $src = $rr.Src
+                $key = (Norm-Chapter $row.Chapter) + '|' + $row.ExcelId
+                if (-not $lookup.ContainsKey($key)) { $issues.Add("$where : Excel row $($row.ExcelId) not found, skipped"); $missing++; continue }
+                $x = $lookup[$key]
+                $src = "Excel row $($row.ExcelId)"
+                if ($x.Decorative) { $isDeco = $true }
+                else { $alt = $x.Short; if ($x.Long) { $alt = ($alt + ' ' + $x.Long).Trim() } }
             }
             elseif ($mode -eq 'own') { $alt = $custom.Trim(); $src = 'your own text' }
             elseif ($mode -eq 'deco') { $isDeco = $true; $src = 'decorative' }
@@ -1465,9 +1402,12 @@ function Invoke-Apply([string]$pptx, $lookup, $map, [string]$outPath, [bool]$rep
 
             $alt = ''; $isDeco = $false; $src = ''
             if ($mode -eq 'excel') {
-                $rr = Resolve-ExcelAlt $lookup ([string]$row.Chapter) ([string]$row.ExcelId)
-                if (-not $rr.Ok) { $issues.Add("$where : Excel row $($rr.Missing -join ', ') not found, skipped"); $missing++; continue }
-                $isDeco = $rr.IsDeco; $alt = $rr.Alt; $src = $rr.Src
+                $key = (Norm-Chapter $row.Chapter) + '|' + $row.ExcelId
+                if (-not $lookup.ContainsKey($key)) { $issues.Add("$where : Excel row $($row.ExcelId) not found, skipped"); $missing++; continue }
+                $x = $lookup[$key]
+                $src = "Excel row $($row.ExcelId)"
+                if ($x.Decorative) { $isDeco = $true }
+                else { $alt = $x.Short; if ($x.Long) { $alt = ($alt + ' ' + $x.Long).Trim() } }
             }
             elseif ($mode -eq 'own') { $alt = $custom.Trim(); $src = 'your own text' }
             elseif ($mode -eq 'deco') { $isDeco = $true; $src = 'decorative' }
