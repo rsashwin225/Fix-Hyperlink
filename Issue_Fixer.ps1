@@ -3,7 +3,7 @@
 # Status / Owner / Comment columns. The text and objects of the deck are NEVER changed or added to.
 # Quick entry: instead of an issue sheet, the slide numbers and issue types can be typed in the hub page (env IF_LINES = a json file), and a new report is written.
 # S4C ISSUE FIXER SCRIPT
-$IF_VERSION = '3.1'   # shown at the start of the window; the updater compares this number with GitHub
+$IF_VERSION = '3.2'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- zip repair: .NET Framework "Update" mode keeps the "data descriptor" flag of entries it copies but drops the descriptor itself,
 #      so PowerPoint/Word say the file is damaged and offer to repair it. This clears that flag again (header bytes only; no data is touched).
 function Repair-ZipFlags([string]$Path) {
@@ -948,20 +948,27 @@ try {
                     if ($oy -ge ($py + $ph0 * 0.5) -and $oy -lt $botBound) { $botBound = $oy }
                 }
                 $avail = $botBound - $topBound
-                if ($avail -le ($sldH3 * 0.1)) { $why = 'There is not enough free space above and below the picture to centre it safely, so nothing was changed.' }
+                if ($pw -ge ($sldW3 * 0.9) -and $ph0 -ge ($sldH3 * 0.9)) { $status = 'False positive (likely)'; $why = 'The picture fills the whole slide (a cover or background picture), so there is nothing to centre. Nothing changed.' }
+                elseif ($avail -le ($sldH3 * 0.1)) { $why = 'There is not enough free space above and below the picture to centre it safely, so nothing was changed.' }
                 else {
-                    $targetH = [Math]::Min($ph0, $avail * 0.82)
+                    # preferred: centre the picture on the slide itself, up and down and side to side. Its bottom edge is kept where it
+                    # is (the space under it stays free for a caption), so a picture pinned to the top becomes smaller and is mirrored
+                    # around the middle of the slide. The size is also kept clear of whatever sits above and below it.
+                    $slideCY = $sldH3 / 2.0; $curBottom = $py + $ph0
+                    $half = [Math]::Min($slideCY - $topBound, $botBound - $slideCY)
+                    if ($curBottom -gt $slideCY) { $half = [Math]::Min($half, $curBottom - $slideCY) }
+                    if ($half -gt 0 -and ($half * 2.0) -ge ($ph0 * 0.5)) { $targetH = [Math]::Min($ph0, $half * 2.0); $centerY = $slideCY }
+                    else { $targetH = [Math]::Min($ph0, $avail * 0.82); $centerY = $topBound + $avail / 2.0 }   # not possible on the slide centre: centre it in the free space instead
                     $targetW = $pw * ($targetH / $ph0)
-                    $newY = $topBound + ($avail - $targetH) / 2.0
+                    $newY = $centerY - $targetH / 2.0
                     $newX = ($sldW3 - $targetW) / 2.0
-                    $curCenterY = $py + $ph0 / 2.0; $boxCenterY = $topBound + $avail / 2.0
-                    $curCenterX = $px + $pw / 2.0; $slideCenterX = $sldW3 / 2.0
-                    $already = ([Math]::Abs($curCenterY - $boxCenterY) -lt ($avail * 0.08)) -and ([Math]::Abs($curCenterX - $slideCenterX) -lt ($sldW3 * 0.02)) -and ($ph0 -le $avail) -and ($ph0 -ge $avail * 0.6)
-                    if ($already) { $status = 'False positive (likely)'; $why = 'The picture is already centred, side to side and up and down, in the space available for it. Nothing changed.' }
+                    $curCenterY = $py + $ph0 / 2.0; $curCenterX = $px + $pw / 2.0; $slideCenterX = $sldW3 / 2.0
+                    $already = ([Math]::Abs($curCenterY - $centerY) -lt ($sldH3 * 0.025)) -and ([Math]::Abs($curCenterX - $slideCenterX) -lt ($sldW3 * 0.02)) -and ($ph0 -le ($targetH * 1.02))
+                    if ($already) { $status = 'False positive (likely)'; $why = 'The picture is already centred, side to side and up and down. Nothing changed.' }
                     else {
                         [void](Set-ShapeXfrm $pic ([long]$newX) ([long]$newY) ([long]$targetW) ([long]$targetH))
                         Mark-Dirty $part
-                        $status = 'Fixed'; $why = 'Resized the picture (keeping its proportions) and centred it, side to side on the slide and up and down between what sits above it and what sits below it.'
+                        $status = 'Fixed'; $why = 'Resized the picture (keeping its proportions) and centred it, side to side and up and down on the slide, clear of the text above and below it.'
                     }
                 }
             }
