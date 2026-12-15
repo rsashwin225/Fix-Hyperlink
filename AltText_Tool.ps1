@@ -1,6 +1,6 @@
 # ALT TEXT TOOL SCRIPT
 # PPT Alt-Text Filler (S4Carlisle). Self-updates from GitHub through AltText_Update.ps1.
-$ALT_VERSION = '4.2'   # shown at the start of the window; the updater compares this number with GitHub
+$ALT_VERSION = '4.3'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- zip repair: .NET Framework "Update" mode keeps the "data descriptor" flag of entries it copies but drops the descriptor itself,
 #      so PowerPoint/Word say the file is damaged and offer to repair it. This clears that flag again (header bytes only; no data is touched).
 function Repair-ZipFlags([string]$Path) {
@@ -770,7 +770,7 @@ function Make-ReviewPage([string]$pptx, [string]$xlsx, [string]$chapter) {
         # own body text - title wording (especially a running chapter
         # title) often repeats across many unrelated rows, so by itself it
         # is a poor way to tell them apart.
-        $top = @($found | Sort-Object @{ Expression = { if ($_.Best.Strong) { 0 } else { 1 } } }, @{ Expression = { if ((-not $_.Best.Strong) -and $_.Best.Kind -eq 'title') { 1 } else { 0 } } }, @{ Expression = { -$_.Best.Score } }, Order | Select-Object -First 5)
+        $top = @($found | Sort-Object @{ Expression = { if ($_.Best.Strong) { 0 } else { 1 } } }, @{ Expression = { if ((-not $_.Best.Strong) -and $_.Best.Kind -eq 'title') { 1 } else { 0 } } }, @{ Expression = { -$_.Best.Score } }, Order | Select-Object -First 8)
         if (-not $top.Count) {
             # nothing is close: offer the rows that share the most words, marked weak
             $weakList = New-Object System.Collections.Generic.List[object]
@@ -801,7 +801,7 @@ function Make-ReviewPage([string]$pptx, [string]$xlsx, [string]$chapter) {
             $wj = ($c.Best.Words | ForEach-Object { & $js $_ }) -join ','
             $stj = 'w'; if ($c.Best.Strong) { $stj = 's' }
             $lg = 'false'; if ($c.Best.InLong) { $lg = 'true' }
-            $candJson += ('{"id":' + (& $js $c.Id) + ',"st":"' + $stj + '","w":[' + $wj + '],"from":' + (& $js $c.Best.From) + ',"sc":' + ([Math]::Round([double]$c.Best.Score, 2).ToString([Globalization.CultureInfo]::InvariantCulture)) + ',"long":' + $lg + '}')
+            $candJson += ('{"id":' + (& $js $c.Id) + ',"st":"' + $stj + '","w":[' + $wj + '],"from":' + (& $js $c.Best.From) + ',"sc":' + ([Math]::Round([double]$c.Best.Score, 2).ToString([Globalization.CultureInfo]::InvariantCulture)) + ',"k":' + (& $js ([string]$c.Best.Kind)) + ',"long":' + $lg + '}')
         }
         $swStems = @(Get-Tokens $titleClean | Where-Object { $generic -notcontains $_ })
         $swShow = (($titleClean.ToLowerInvariant() -replace '[^a-z0-9 ]', ' ').Split(' ', [StringSplitOptions]::RemoveEmptyEntries) | Where-Object { ($stop -notcontains $_) -and ($generic -notcontains $_) }) -join ' '
@@ -859,6 +859,7 @@ mark{background:var(--warn-bg);color:var(--warn);border-radius:3px;padding:0 2px
 .why{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
 .tag{font-size:11px;padding:1px 8px;border-radius:999px;background:var(--soft);color:var(--muted)}
 .why .use{margin:0 0 0 auto;padding:2px 10px;font-size:12px}
+.pct{position:relative;display:inline-block;min-width:92px;height:20px;border-radius:999px;background:var(--soft);overflow:hidden;vertical-align:middle;margin-right:6px}.pct i{position:absolute;left:0;top:0;bottom:0;opacity:.35;background:var(--muted)}.pct b{position:relative;display:block;font-size:11px;line-height:20px;text-align:center;padding:0 8px}.pct.hi i{background:var(--ok)}.pct.hi b{color:var(--ok)}.pct.mid i{background:var(--accent)}.pct.mid b{color:var(--accent)}.pct.lo i{background:var(--warn)}.pct.lo b{color:var(--warn)}
 .tag.s{background:var(--ok-bg);color:var(--ok)}.tag.w{background:var(--warn-bg);color:var(--warn)}.tag.o{background:var(--accent-bg);color:var(--accent)}
 .sg.used,.opt.used{border-color:var(--warn);background:var(--warn-bg)}
 .usedbadge{float:right;display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:var(--warn);background:var(--card);border:1px solid var(--warn);border-radius:999px;padding:2px 8px;margin-left:8px}
@@ -978,13 +979,13 @@ function suggest(p, idx, used){
   var sg = [], seen = {}, lastK = lastKFor(idx), nextK = nextKFor(idx), win = {}, winList = [];
   if(nextK >= 0){ for(var k = lastK + 1; k < nextK; k++){ var oid = OPTS[k].id; if(!used[oid]){ win[oid] = 1; winList.push(oid); } } }
   var useWin = winList.length > 0 && winList.length <= 6;
-  (p.cand || []).forEach(function(c){ if(byId[c.id] && !seen[c.id]){ seen[c.id] = 1; sg.push({id: c.id, kind: c.st === "s" ? "strong" : "weak", sc: c.sc || 0, words: c.w || [], from: c.from || "", inLong: !!c.long, fig: !!c.fig, between: useWin && !!win[c.id]}); } });
+  (p.cand || []).forEach(function(c){ if(byId[c.id] && !seen[c.id]){ seen[c.id] = 1; sg.push({id: c.id, kind: c.st === "s" ? "strong" : "weak", sc: c.sc || 0, k: c.k || "", words: c.w || [], from: c.from || "", inLong: !!c.long, fig: !!c.fig, between: useWin && !!win[c.id]}); } });
   if(useWin){ var addB = 0; winList.forEach(function(id){ if(!seen[id] && addB < 3 && !/^(CO|C)\d+$/i.test(id)){ seen[id] = 1; sg.push({id: id, kind: "between", words: [], from: "", inLong: false, between: true}); addB++; } }); }
   if(nextK < 0){ var add = 0; for(var k2 = lastK + 1; k2 < OPTS.length && add < 2; k2++){ var o2 = OPTS[k2].id; if(!used[o2] && !seen[o2] && !/^(CO|C)\d+$/i.test(o2)){ seen[o2] = 1; sg.push({id: o2, kind: "next", words: [], from: "", inLong: false, between: false}); add++; } } }
   var base = {strong: 0, weak: 100, between: 200, next: 300};
   sg.forEach(function(s, n){ s.rank = base[s.kind] + (used[s.id] ? 500 : 0) + (s.between && s.kind !== "between" ? -50 : 0) + n - (s.fig ? 2000 : 0); });
   sg.sort(function(a, b){ return a.rank - b.rank; });
-  return sg.slice(0, 7);
+  return sg.slice(0, 9);
 }
 function usedBadge(u){ return u ? '<span class="usedbadge"><svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>Used on slide ' + esc(u.join(", ")) + '</span>' : ""; }
 function sugItem(p, s, used, winner){
@@ -997,6 +998,8 @@ function sugItem(p, s, used, winner){
   if(s.between && (s.kind === "strong" || s.kind === "weak")) tags += '<span class="tag o">fits between your picks</span>';
   if(s.from && (s.kind === "strong" || s.kind === "weak")) tags += '<span class="tag n">matches: ' + esc(cut(s.from, 40)) + '</span>';
   if(s.inLong) tags += '<span class="tag n">found in the long description</span>';
+  if(!s.fig && (s.kind === "strong" || s.kind === "weak") && s.sc > 0){ var pc = Math.max(1, Math.min(99, Math.round(s.sc * 100))); tags = '<span class="pct ' + (pc >= 75 ? 'hi' : (pc >= 50 ? 'mid' : 'lo')) + '" title="How closely the words of this row match the slide"><i style="width:' + pc + '%"></i><b>' + pc + '% match</b></span>' + tags; }
+  if(s.k && (s.kind === "strong" || s.kind === "weak")){ var kn = {label: "the picture label", text: "a caption on the slide", title: "the slide title", slide: "the slide text", alt: "its current alt text"}[s.k]; if(kn) tags += '<span class="tag n">words found in ' + kn + '</span>'; }
   var h = '<div class="sgw"><button class="sg' + (u ? ' used' : '') + '" data-i="' + p.i + '" data-id="' + esc(s.id) + '">' + usedBadge(u) + '<b>' + esc(s.id) + '</b>' + hl(shown, s.words) + '</button><div class="why">' + tags;
   if(winner) h += '<button class="small use" data-i="' + p.i + '" data-id="' + esc(s.id) + '">Use this</button>';
   h += '</div>';
@@ -1006,9 +1009,7 @@ function sugItem(p, s, used, winner){
 function sugHtml(p, idx, used){
   var sg = suggest(p, idx, used), h = "";
   if(!sg.length) return '<div class="note">Nothing in the Excel file shares words with this slide. Use Browse all rows or write your own text.</div>';
-  var strongL = sg.filter(function(s){ return s.kind === "strong"; }).slice(0, 3), primary, secondary;
-  if(strongL.length){ primary = strongL; secondary = sg.filter(function(s){ return primary.indexOf(s) < 0; }); }
-  else { primary = sg.slice(0, 3); secondary = sg.slice(3); }
+  var primary = sg.slice(0, 5), secondary = sg.slice(5);
   var winner = (primary[0].kind === "strong" && (primary.length === 1 || primary[1].kind !== "strong" || (primary[0].sc - primary[1].sc) >= 0.15)) ? primary[0].id : "";
   h += '<div class="lbl">' + (p.alt ? 'Pick a match only if you want to change the current alt text' : 'Suggested for this picture') + '</div>';
   primary.forEach(function(s){ h += sugItem(p, s, used, s.id === winner); });
