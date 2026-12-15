@@ -3,7 +3,7 @@
 # Status / Owner / Comment columns. The text and objects of the deck are NEVER changed or added to.
 # Quick entry: instead of an issue sheet, the slide numbers and issue types can be typed in the hub page (env IF_LINES = a json file), and a new report is written.
 # S4C ISSUE FIXER SCRIPT
-$IF_VERSION = '3.0'   # shown at the start of the window; the updater compares this number with GitHub
+$IF_VERSION = '3.1'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- zip repair: .NET Framework "Update" mode keeps the "data descriptor" flag of entries it copies but drops the descriptor itself,
 #      so PowerPoint/Word say the file is damaged and offer to repair it. This clears that flag again (header bytes only; no data is touched).
 function Repair-ZipFlags([string]$Path) {
@@ -323,6 +323,20 @@ try {
         $o = $x.SelectSingleNode('a:off', $n); $e = $x.SelectSingleNode('a:ext', $n); if (-not $o -or -not $e) { return $null }
         if ($fromLayout) { return @([long]$o.GetAttribute('x'), [long]$o.GetAttribute('y'), [long]$e.GetAttribute('cx'), [long]$e.GetAttribute('cy'), 'L') }
         return @([long]$o.GetAttribute('x'), [long]$o.GetAttribute('y'), [long]$e.GetAttribute('cx'), [long]$e.GetAttribute('cy'))
+    }
+    # gives a top-level shape (sp or pic) an explicit position and size of its own, creating the <a:xfrm> on
+    # p:spPr if the shape had none (its geometry was coming from the layout). Not used on grpSp: a group's
+    # children sit in a local chOff/chExt coordinate space, so resizing the group alone would distort them.
+    function Set-ShapeXfrm($sh, [long]$x, [long]$y, [long]$cx, [long]$cy) {
+        $n = Get-Nsm $sh.OwnerDocument; $d0 = $sh.OwnerDocument
+        $spPr = $sh.SelectSingleNode('p:spPr', $n); if (-not $spPr) { return $false }
+        $xf = $spPr.SelectSingleNode('a:xfrm', $n)
+        if (-not $xf) { $xf = $d0.CreateElement('a', 'xfrm', $nsA); [void]$spPr.PrependChild($xf) }
+        $o = $xf.SelectSingleNode('a:off', $n); if (-not $o) { $o = $d0.CreateElement('a', 'off', $nsA); [void]$xf.PrependChild($o) }
+        $e = $xf.SelectSingleNode('a:ext', $n); if (-not $e) { $e = $d0.CreateElement('a', 'ext', $nsA); [void]$xf.AppendChild($e) }
+        $o.SetAttribute('x', [string]$x); $o.SetAttribute('y', [string]$y)
+        $e.SetAttribute('cx', [string]$cx); $e.SetAttribute('cy', [string]$cy)
+        return $true
     }
     # ---- the reading order and shape names SLID Macro uses: title first, then column by column (or row by row) as the slide is laid out;
     # a shape that sits mostly behind a picture stays behind it. Shapes are named Title / Picture / TextBox (TextBox 1, TextBox 2 ... when there are several).
@@ -901,6 +915,55 @@ try {
                 $grp = $null; foreach ($c in $tree.ChildNodes) { if ($c.NodeType -eq 'Element' -and $c.LocalName -eq 'grpSpPr') { $grp = $c } }
                 $tree.RemoveChild($t) | Out-Null; $tree.InsertAfter($t, $grp) | Out-Null; Mark-Dirty $part
                 $status = 'Fixed'; $why = 'Moved the title to the start of the reading order. Nothing was moved on the slide and no text changed.'
+            }
+        }
+        elseif ($f.Cond -match '(?i)(picture|image)s?\s+(is|are)?\s*not\s+(vertically\s+)?(centred|centered)') {
+            $n = Get-Nsm $d; $tree = $d.SelectSingleNode('//p:cSld/p:spTree', $n); $kids = Shape-Children $tree
+            $sldH3 = 6858000.0; $mH4 = [regex]::Match($pres, '<p:sldSz\s[^>]*?cy="(\d+)"'); if ($mH4.Success) { $sldH3 = [double]$mH4.Groups[1].Value }
+            $sldW3 = 9144000.0; $mW4 = [regex]::Match($pres, '<p:sldSz\s[^>]*?cx="(\d+)"'); if ($mW4.Success) { $sldW3 = [double]$mW4.Groups[1].Value }
+            # the largest top-level picture on the slide (a picture inside a group is left alone: a group's
+            # children sit in a local coordinate space, so resizing just the picture would distort the group)
+            $pic = $null; $picB = $null; $bestArea = 0.0
+            foreach ($sh0 in $kids) {
+                if ($sh0.LocalName -ne 'pic') { continue }
+                $b0 = Get-Bounds $sh0 $part; if (-not $b0) { continue }
+                $area = [double]$b0[2] * [double]$b0[3]
+                if ($area -gt $bestArea) { $bestArea = $area; $pic = $sh0; $picB = $b0 }
+            }
+            if (-not $pic) { $why = 'No picture of its own (outside a group) was found on this slide.' }
+            else {
+                $px = [double]$picB[0]; $py = [double]$picB[1]; $pw = [double]$picB[2]; $ph0 = [double]$picB[3]
+                # the space available for the picture: bounded by whatever sits directly above and below it
+                # (its own current position is not one of those bounds, so a picture pinned at the very top is
+                # still given the true space between the title above it and the caption/credit line below it)
+                $margin = $sldH3 * 0.03; $topBound = $margin; $botBound = $sldH3 - $margin
+                foreach ($sh0 in $kids) {
+                    if ($sh0 -eq $pic) { continue }
+                    $b0 = Get-Bounds $sh0 $part; if (-not $b0) { continue }
+                    $ox = [double]$b0[0]; $oy = [double]$b0[1]; $ow = [double]$b0[2]; $oh = [double]$b0[3]
+                    $overlapW = [Math]::Min($px + $pw, $ox + $ow) - [Math]::Max($px, $ox)
+                    if ($overlapW -le 0) { continue }   # a shape in a different column does not bound the picture
+                    $bottomEdge = $oy + $oh
+                    if ($bottomEdge -le ($py + $ph0 * 0.5) -and $bottomEdge -gt $topBound) { $topBound = $bottomEdge }
+                    if ($oy -ge ($py + $ph0 * 0.5) -and $oy -lt $botBound) { $botBound = $oy }
+                }
+                $avail = $botBound - $topBound
+                if ($avail -le ($sldH3 * 0.1)) { $why = 'There is not enough free space above and below the picture to centre it safely, so nothing was changed.' }
+                else {
+                    $targetH = [Math]::Min($ph0, $avail * 0.82)
+                    $targetW = $pw * ($targetH / $ph0)
+                    $newY = $topBound + ($avail - $targetH) / 2.0
+                    $newX = ($sldW3 - $targetW) / 2.0
+                    $curCenterY = $py + $ph0 / 2.0; $boxCenterY = $topBound + $avail / 2.0
+                    $curCenterX = $px + $pw / 2.0; $slideCenterX = $sldW3 / 2.0
+                    $already = ([Math]::Abs($curCenterY - $boxCenterY) -lt ($avail * 0.08)) -and ([Math]::Abs($curCenterX - $slideCenterX) -lt ($sldW3 * 0.02)) -and ($ph0 -le $avail) -and ($ph0 -ge $avail * 0.6)
+                    if ($already) { $status = 'False positive (likely)'; $why = 'The picture is already centred, side to side and up and down, in the space available for it. Nothing changed.' }
+                    else {
+                        [void](Set-ShapeXfrm $pic ([long]$newX) ([long]$newY) ([long]$targetW) ([long]$targetH))
+                        Mark-Dirty $part
+                        $status = 'Fixed'; $why = 'Resized the picture (keeping its proportions) and centred it, side to side on the slide and up and down between what sits above it and what sits below it.'
+                    }
+                }
             }
         }
         elseif ($f.Cond -match '(?i)reading order may not match|loose text box') {

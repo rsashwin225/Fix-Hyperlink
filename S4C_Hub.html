@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>S4C Tools</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="s4c-hub-version" content="5.3">
+<meta name="s4c-hub-version" content="5.4">
 <style>
 :root{--sans:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
 --bg:#f4f6fb;--bg2:#ffffff;--card:#ffffff;--card2:#eef1f8;--line:#dfe4ee;--fg:#152033;--fg2:#44506a;--fg3:#77839b;
@@ -366,7 +366,7 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 /* ========== S4C Hub v2.0 — wired to real backend ========== */
 var TOKEN='__S4C_TOKEN__';
 var $=function(i){return document.getElementById(i)};
-var PAGE_VER='5.3';
+var PAGE_VER='5.4';
 
 /* ---- tool metadata ---- */
 var TOOLS=[
@@ -480,7 +480,7 @@ function pickFile(id){var t=TOOLS[cur],acc=(id==='d1'?t.acc:(t.extraAcc||'')).tr
  document.body.appendChild(inp);inp.click()}
 function locateFiles(paths,dropId){var d=$(dropId);d.classList.remove('bad');d.classList.add('has');$('err').textContent='';if(paths.length===1)d.querySelector('.l').innerHTML='<b>'+esc(paths[0].split(/[\\/]/).pop())+'</b><span>Ready</span>';else d.querySelector('.l').innerHTML='<b>'+paths.length+' files ready</b><span>From file picker</span>';d.querySelector('.btn').textContent='Replace';if(dropId==='d1'){fileOk=true;chosenFiles=paths;BATCH=paths.length>1?paths.length:0}else{xOk=true;chosenX=paths}updBtn()}
 /* ---- Issues Fix: type the issues (slide numbers + issue from a list), as in the earlier hub ---- */
-var QE_PPT=[['Text contrast may be insufficient','Text contrast'],['Different regional language','Different language tag'],['Reading order may not match','Reading order'],['Loose text box','Loose text box'],['No non-empty title placeholder','No title placeholder']];
+var QE_PPT=[['Text contrast may be insufficient','Text contrast'],['Different regional language','Different language tag'],['Reading order may not match','Reading order'],['Loose text box','Loose text box'],['No non-empty title placeholder','No title placeholder'],['Picture is not centered','Picture not centered']];
 var QE_WORD=[['Repeat header row','Repeat header row'],['Table has no header row marked','Table has no header row marked'],['Heading level skipped','Heading level skipped'],['Different language tag','Different language tag'],['Document title not set','Document title not set'],['Empty heading','Empty heading'],['List level incorrect','List level incorrect']];
 var QE={rows:[{slides:'',cond:'',note:''}]};
 function isIF(){return cur!==null&&TOOLS[cur]&&TOOLS[cur].file==='Issue_Fixer.ps1'}
