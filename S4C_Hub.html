@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>S4C Tools</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="s4c-hub-version" content="5.2">
+<meta name="s4c-hub-version" content="5.3">
 <style>
 :root{--sans:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
 --bg:#f4f6fb;--bg2:#ffffff;--card:#ffffff;--card2:#eef1f8;--line:#dfe4ee;--fg:#152033;--fg2:#44506a;--fg3:#77839b;
@@ -366,7 +366,7 @@ body.dark .fn:hover,body.dark .fn:focus-visible,body.dark .tt:hover{color:#9db0f
 /* ========== S4C Hub v2.0 — wired to real backend ========== */
 var TOKEN='__S4C_TOKEN__';
 var $=function(i){return document.getElementById(i)};
-var PAGE_VER='5.2';
+var PAGE_VER='5.3';
 
 /* ---- tool metadata ---- */
 var TOOLS=[
@@ -559,7 +559,7 @@ function refresh(){tupd();tiles();if(!anyNew())$('updBtn').textContent='Check fo
 function runTool(){pvClear();var t=TOOLS[cur];resolveFiles(function(mainFiles,extraFiles){
  var body={tool:t.file,files:mainFiles};
  if(t.file==='Word_Fixer.ps1')body.format=WSEL;
- if(t.file==='AltText_Tool.ps1'&&extraFiles.length){body.files=mainFiles;body.chapter=''}
+ if(t.file==='AltText_Tool.ps1'){body.files=mainFiles.concat(extraFiles);body.chapter=''}
  else if(t.file==='Issue_Fixer.ps1'&&!qeUseSheet()){body.lines=qeLines()}
  else if(extraFiles.length){body.files=mainFiles.concat(extraFiles)}
  $('home').classList.add('hide');$('work').classList.remove('hide');stepper(2);
