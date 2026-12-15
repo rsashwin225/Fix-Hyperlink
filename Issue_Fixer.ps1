@@ -3,7 +3,7 @@
 # Status / Owner / Comment columns. The text and objects of the deck are NEVER changed or added to.
 # Quick entry: instead of an issue sheet, the slide numbers and issue types can be typed in the hub page (env IF_LINES = a json file), and a new report is written.
 # S4C ISSUE FIXER SCRIPT
-$IF_VERSION = '2.9'   # shown at the start of the window; the updater compares this number with GitHub
+$IF_VERSION = '3.0'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- zip repair: .NET Framework "Update" mode keeps the "data descriptor" flag of entries it copies but drops the descriptor itself,
 #      so PowerPoint/Word say the file is damaged and offer to repair it. This clears that flag again (header bytes only; no data is touched).
 function Repair-ZipFlags([string]$Path) {
@@ -32,9 +32,9 @@ function Repair-ZipFlags([string]$Path) {
                         $hasDesc = $false
                         if ($dend + 4 -le $len) { [void]$fs.Seek($dend, [IO.SeekOrigin]::Begin); [void]$fs.Read($four, 0, 4); if ([BitConverter]::ToUInt32($four, 0) -eq 0x08074B50) { $hasDesc = $true } }
                         if (-not $hasDesc -and $lcsz -eq $csz -and $csz -gt 0 -and ($lflag -band 8) -ne 0) {
-                            $nf = [uint16]($lflag -band (-bnot 8)); $b = [BitConverter]::GetBytes($nf)
+                            $nf = [uint16](([int]$lflag) -band 0xFFF7); $b = [BitConverter]::GetBytes($nf)
                             [void]$fs.Seek($lo + 6, [IO.SeekOrigin]::Begin); $fs.Write($b, 0, 2)
-                            $nc = [uint16]($flag -band (-bnot 8)); $b2 = [BitConverter]::GetBytes($nc)
+                            $nc = [uint16](([int]$flag) -band 0xFFF7); $b2 = [BitConverter]::GetBytes($nc)
                             [void]$fs.Seek($cdOff + $p + 8, [IO.SeekOrigin]::Begin); $fs.Write($b2, 0, 2)
                             $fixed++
                         }
@@ -760,7 +760,7 @@ try {
             $titleSh = @(); foreach ($s0 in (Shape-Children $tree)) { if ($s0.LocalName -ne 'sp') { continue }; $ph0 = $s0.SelectSingleNode('p:nvSpPr/p:nvPr/p:ph', $n); if ($ph0 -and (@('title', 'ctrTitle') -contains $ph0.GetAttribute('type'))) { $titleSh += $s0 } }
             $layoutIdx = $null; $layoutHas = $false; $layout = Rel-Target $part 'slideLayout'
             if ($layout) { $ld = Get-Doc $layout; if ($ld) { $ln = Get-Nsm $ld; foreach ($p2 in @($ld.SelectNodes('//p:sp/p:nvSpPr/p:nvPr/p:ph', $ln))) { if (@('title', 'ctrTitle') -contains $p2.GetAttribute('type')) { $layoutHas = $true; $layoutIdx = $p2.GetAttribute('idx'); break } } } }
-            $switched = $null; $divDone = $false
+            $switched = $null; $divDone = $false; $orphKept = $false
             # a divider-style slide (for example a section slide on a "Blank" layout with a colour band): its heading is a text placeholder that the LAYOUT styles
             # (big, centred, coloured). Moving such a slide to another layout would lose the band and the look, so the layout is kept: the heading becomes the title
             # placeholder and the look it got from the layout is written onto it. Text, position and size stay as they are.
@@ -813,6 +813,15 @@ try {
                     }
                 }
             }
+            # a slide that already has its own title placeholder (cut loose from the layout, for example idx 4294967295) on a layout that carries the design
+            # (a background picture or colour band): the slide stays on that layout, because another layout would lose the design (white text on a white slide).
+            # The title is simply tied to the master title again; its text, position, size and look stay as they are.
+            if (-not $layoutHas -and $layout -and $titleSh.Count -gt 0 -and $ld) {
+                $keepTxt = @($titleSh | Where-Object { (Shape-Text $_).Trim() })
+                $lxml = Read-Entry $zip $layout
+                $hasLook = ($lxml -match '<p:bg>') -or (@([regex]::Matches($lxml, '<p:sp>(?:(?!</p:sp>).)*?<p:nvPr[^>]*userDrawn="1"', 'Singleline')).Count -gt 0) -or ($lxml -match '<p:pic>')
+                if ($keepTxt.Count -gt 0 -and $hasLook) { $layoutHas = $true; $layoutIdx = ''; $divDone = $true; $orphKept = $true }
+            }
             if (-not $layoutHas -and $layout) {
                 # the layout (usually Blank) has no title placeholder: move the slide to a layout of the same master that has one. Shapes keep their own position and size.
                 $hasBodyPh = $false; foreach ($s0 in (Shape-Children $tree)) { if ($s0.LocalName -eq 'sp') { $q0 = $s0.SelectSingleNode('p:nvSpPr/p:nvPr/p:ph', $n); if ($q0 -and (@('title', 'ctrTitle', 'subTitle') -notcontains $q0.GetAttribute('type'))) { $hasBodyPh = $true } } }
@@ -859,7 +868,7 @@ try {
                         $ph1 = $ts.SelectSingleNode('p:nvSpPr/p:nvPr/p:ph', $n); $cur = $ph1.GetAttribute('idx'); $curN = if ($cur) { $cur } else { '0' }; $wantN = if ($want) { $want } else { '0' }
                         if ($curN -ne $wantN) { if ($want) { $ph1.SetAttribute('idx', $want) } else { [void]$ph1.Attributes.RemoveNamedItem('idx') }; $cnt++ }
                     }
-                    if ($cnt -or $switched -or $divDone) { Mark-Dirty $part; $status = 'Fixed'; $why = $(if ($divDone) { 'This is a divider-style slide: its heading was a text placeholder that the layout styles (size, colour, centring, colour band). The layout was kept so the design stays exactly as it was, and the heading is now the slide title placeholder. ' } elseif ($switched) { 'The slide used a layout with no title placeholder (' + '"' + $oldLayName + '"), so its title could not be recognised. The slide now uses the layout "' + $newLayName + '" and the title is tied to its title placeholder. ' } else { 'The slide title had a placeholder number that does not exist on the layout (typical after pasting slides from another deck), so it was not recognised as the title. It is now tied to the layout title placeholder. ' }) + 'Text, position, size and look are unchanged.' }
+                    if ($cnt -or $switched -or $divDone) { Mark-Dirty $part; $status = 'Fixed'; $why = $(if ($orphKept) { 'The slide has its own title placeholder, but it was cut loose from the layout, which has no title. The layout carries the design (background and colour band), so the slide stays on it, and the title is now tied to the master title.' } elseif ($divDone) { 'This is a divider-style slide: its heading was a text placeholder that the layout styles (size, colour, centring, colour band). The layout was kept so the design stays exactly as it was, and the heading is now the slide title placeholder. ' } elseif ($switched) { 'The slide used a layout with no title placeholder (' + '"' + $oldLayName + '"), so its title could not be recognised. The slide now uses the layout "' + $newLayName + '" and the title is tied to its title placeholder. ' } else { 'The slide title had a placeholder number that does not exist on the layout (typical after pasting slides from another deck), so it was not recognised as the title. It is now tied to the layout title placeholder. ' }) + 'Text, position, size and look are unchanged.' }
                     else { $status = 'False positive (likely)'; $why = 'The slide already has a title placeholder with text that is tied to the layout title. Nothing changed.' }
                 }
             }
