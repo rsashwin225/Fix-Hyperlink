@@ -15,7 +15,7 @@
 #      text combined with its Subtitle text, after step 1 has run.
 #
 # A backup copy is saved first, next to the original (name_BEFORE_SLIDfix.pptx).
-$IMBK_VERSION = '4.9'   # shown at the start of the window; the updater compares this number with GitHub
+$IMBK_VERSION = '4.10'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- zip repair: .NET Framework "Update" mode keeps the "data descriptor" flag of entries it copies but drops the descriptor itself,
 #      so PowerPoint/Word say the file is damaged and offer to repair it. This clears that flag again (header bytes only; no data is touched).
 function Repair-ZipFlags([string]$Path) {
@@ -156,6 +156,7 @@ function Get-Rels($zip, [string]$partName) {
     if ($null -eq $text) { return $map }
     $doc = New-XmlDoc $text
     foreach ($rel in $doc.DocumentElement.ChildNodes) {
+        if ($rel.NodeType -ne [Xml.XmlNodeType]::Element) { continue }   # skip blank lines between entries
         $map[$rel.GetAttribute('Id')] = $rel.GetAttribute('Target')
     }
     return $map
