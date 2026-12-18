@@ -3,7 +3,7 @@
 # Status / Owner / Comment columns. The text and objects of the deck are NEVER changed or added to.
 # Quick entry: instead of an issue sheet, the slide numbers and issue types can be typed in the hub page (env IF_LINES = a json file), and a new report is written.
 # S4C ISSUE FIXER SCRIPT
-$IF_VERSION = '3.3'   # shown at the start of the window; the updater compares this number with GitHub
+$IF_VERSION = '3.4'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- zip repair: .NET Framework "Update" mode keeps the "data descriptor" flag of entries it copies but drops the descriptor itself,
 #      so PowerPoint/Word say the file is damaged and offer to repair it. This clears that flag again (header bytes only; no data is touched).
 function Repair-ZipFlags([string]$Path) {
@@ -593,7 +593,7 @@ try {
                 } elseif ($sh.LocalName -eq 'grpSp') { $hx = '?' }
                 if (-not $hx) { continue }
                 $bd = Get-Bounds $sh $pt; if (-not $bd) { continue }
-                $out.Add(@{ Sh = $sh; B = $bd; Hex = $hx })
+                $out.Add(@{ Sh = $sh; B = $bd; Hex = $hx; Part = $pt })
             }
         }
         return ,$out
@@ -676,6 +676,102 @@ try {
         }
         return (Get-BehindHex $part $d $gf $fills)
     }
+    # ---- text on a picture: the colour behind the text is worked out from the picture itself (a small grid of its pixels under the text box)
+    $script:imgCache = @{}
+    function Get-ImgGrid([string]$imgPart) {
+        if ($script:imgCache.ContainsKey($imgPart)) { return $script:imgCache[$imgPart] }
+        $grid = $null
+        try {
+            $e = $zip.GetEntry($imgPart)
+            if ($e -and $imgPart -match '(?i)\.(png|jpe?g|bmp|gif|tiff?)$') {
+                $gn = 48; $gR = New-Object 'int[]' ($gn * $gn); $gG = New-Object 'int[]' ($gn * $gn); $gB = New-Object 'int[]' ($gn * $gn)
+                $ms = New-Object IO.MemoryStream; $st = $e.Open(); $st.CopyTo($ms); $st.Close(); [void]$ms.Seek(0, 'Begin')
+                if ($env:IF_PYGRID) {
+                    # test hook only: decode with an outside tool that prints N*N lines of "r g b"
+                    $tmp = [IO.Path]::GetTempFileName(); [IO.File]::WriteAllBytes($tmp, $ms.ToArray())
+                    $lines = @(& $env:IF_PYGRID $tmp $gn); Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+                    for ($k = 0; $k -lt $gn * $gn; $k++) { $t = $lines[$k].Split(' '); $gR[$k] = [int]$t[0]; $gG[$k] = [int]$t[1]; $gB[$k] = [int]$t[2] }
+                } else {
+                    Add-Type -AssemblyName System.Drawing
+                    $img = [System.Drawing.Image]::FromStream($ms); $bm = New-Object System.Drawing.Bitmap($img, $gn, $gn)
+                    for ($yy = 0; $yy -lt $gn; $yy++) { for ($xx = 0; $xx -lt $gn; $xx++) {
+                        $c = $bm.GetPixel($xx, $yy); $a = $c.A / 255.0; $k = $yy * $gn + $xx
+                        $gR[$k] = [int]($c.R * $a + 255 * (1 - $a)); $gG[$k] = [int]($c.G * $a + 255 * (1 - $a)); $gB[$k] = [int]($c.B * $a + 255 * (1 - $a))
+                    } }
+                    $bm.Dispose(); $img.Dispose()
+                }
+                $grid = @{ N = $gn; R = $gR; G = $gG; B = $gB }
+            }
+        } catch { $grid = $null }
+        $script:imgCache[$imgPart] = $grid; return $grid
+    }
+    function Rel-ById([string]$part, [string]$rid) {
+        $rp = ($part -replace '[^/]+$', '_rels/') + ([IO.Path]::GetFileName($part)) + '.rels'
+        $t = Read-Entry $zip $rp; if (-not $t) { return $null }
+        foreach ($m in [regex]::Matches($t, '<Relationship\s[^>]*?>')) {
+            if ([regex]::Match($m.Value, '\sId="([^"]+)"').Groups[1].Value -eq $rid) {
+                $tg = [regex]::Match($m.Value, 'Target="([^"]+)"').Groups[1].Value
+                $parts = New-Object System.Collections.Generic.List[string]
+                foreach ($s1 in (($part -replace '[^/]+$', '') + $tg).Split('/')) { if ($s1 -eq '..') { if ($parts.Count) { $parts.RemoveAt($parts.Count - 1) } } elseif ($s1 -and $s1 -ne '.') { $parts.Add($s1) } }
+                return ($parts -join '/')
+            }
+        }
+        return $null
+    }
+    # the colour of the part of a picture that sits under a text box: the pixel at the 10th percentile of contrast against the text (the worse end, but not a single stray pixel)
+    function Get-PicRegionHex([string]$ownerPart, $blipFill, $n, $pb, $tb, [string]$fgHex) {
+        $blip = $blipFill.SelectSingleNode('a:blip', $n); if (-not $blip) { return '?' }
+        $rid = $blip.GetAttribute('embed', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'); if (-not $rid) { return '?' }
+        $img = Rel-ById $ownerPart $rid; if (-not $img) { return '?' }
+        $g = Get-ImgGrid $img; if (-not $g) { return '?' }
+        $gn = $g.N; $l = 0.0; $t = 0.0; $r = 0.0; $b = 0.0
+        $sr = $blipFill.SelectSingleNode('a:srcRect', $n)
+        if ($sr) { foreach ($pair in @(@('l', 'l'), @('t', 't'), @('r', 'r'), @('b', 'b'))) { $v = $sr.GetAttribute($pair[0]); if ($v) { Set-Variable -Name $pair[1] -Value ([double]$v / 100000.0) } } }
+        $whole = [bool]$blipFill.SelectSingleNode('a:tile', $n)
+        $x0 = [math]::Max($pb[0], $tb[0]); $y0 = [math]::Max($pb[1], $tb[1]); $x1 = [math]::Min($pb[0] + $pb[2], $tb[0] + $tb[2]); $y1 = [math]::Min($pb[1] + $pb[3], $tb[1] + $tb[3])
+        if ($x1 -le $x0 -or $y1 -le $y0 -or $pb[2] -le 0 -or $pb[3] -le 0) { return '?' }
+        if ($whole) { $fx0 = 0.0; $fx1 = 1.0; $fy0 = 0.0; $fy1 = 1.0 }
+        else {
+            $fx0 = $l + (($x0 - $pb[0]) / $pb[2]) * (1 - $l - $r); $fx1 = $l + (($x1 - $pb[0]) / $pb[2]) * (1 - $l - $r)
+            $fy0 = $t + (($y0 - $pb[1]) / $pb[3]) * (1 - $t - $b); $fy1 = $t + (($y1 - $pb[1]) / $pb[3]) * (1 - $t - $b)
+        }
+        $i0 = [math]::Max(0, [math]::Min($gn - 1, [int][math]::Floor($fx0 * $gn))); $i1 = [math]::Max($i0, [math]::Min($gn - 1, [int][math]::Ceiling($fx1 * $gn) - 1))
+        $j0 = [math]::Max(0, [math]::Min($gn - 1, [int][math]::Floor($fy0 * $gn))); $j1 = [math]::Max($j0, [math]::Min($gn - 1, [int][math]::Ceiling($fy1 * $gn) - 1))
+        $fg = Hex-Rgb $fgHex; $fl = Get-Lum $fg[0] $fg[1] $fg[2]; $list = New-Object System.Collections.Generic.List[object]
+        for ($jj = $j0; $jj -le $j1; $jj++) { for ($ii = $i0; $ii -le $i1; $ii++) {
+            $k = $jj * $gn + $ii; $pl = Get-Lum $g.R[$k] $g.G[$k] $g.B[$k]
+            $hi = [math]::Max($fl, $pl); $lo = [math]::Min($fl, $pl)
+            $list.Add(@{ Q = ($hi + 0.05) / ($lo + 0.05); Hex = ('{0:X2}{1:X2}{2:X2}' -f $g.R[$k], $g.G[$k], $g.B[$k]) })
+        } }
+        if ($list.Count -eq 0) { return '?' }
+        $sorted = @($list | Sort-Object { $_.Q }); return $sorted[[int][math]::Floor(($sorted.Count - 1) * 0.1)].Hex
+    }
+    # the colour behind a top-level text shape when what is behind it is a picture (a picture on the slide, the layout or the master, or a picture used as the slide background)
+    function Get-ImageBehind([string]$part, $d, $sh, $fills, [string]$fgHex) {
+        $tb = Get-Bounds $sh $part; if (-not $tb) { return '?' }
+        $cx = $tb[0] + $tb[2] / 2.0; $cy = $tb[1] + $tb[3] / 2.0
+        for ($k = $fills.Count - 1; $k -ge 0; $k--) {
+            $fl = $fills[$k]; if ($fl.Sh -eq $sh) { continue }
+            if ($fl.B[0] -le $cx -and $cx -le $fl.B[0] + $fl.B[2] -and $fl.B[1] -le $cy -and $cy -le $fl.B[1] + $fl.B[3]) {
+                if ($fl.Hex -ne '?') { return $fl.Hex }
+                $dd = $fl.Sh.OwnerDocument; $dn = Get-Nsm $dd; $bf = $null
+                if ($fl.Sh.LocalName -eq 'pic') { $bf = $fl.Sh.SelectSingleNode('p:blipFill', $dn) } elseif ($fl.Sh.LocalName -eq 'sp') { $bf = $fl.Sh.SelectSingleNode('p:spPr/a:blipFill', $dn) }
+                if (-not $bf) { return '?' }
+                return (Get-PicRegionHex $fl.Part $bf $dn $fl.B $tb $fgHex)
+            }
+        }
+        # no shape covers it: a picture used as the background of the slide, its layout or its master
+        $lay = Rel-Target $part 'slideLayout'; $mas = if ($lay) { Rel-Target $lay 'slideMaster' } else { $null }
+        foreach ($pt in @($part, $lay, $mas)) {
+            if (-not $pt) { continue }
+            $dd = Get-Doc $pt; if (-not $dd) { continue }; $dn = Get-Nsm $dd
+            $bg = $dd.SelectSingleNode('//p:cSld/p:bg', $dn); if (-not $bg) { continue }
+            $bf = $bg.SelectSingleNode('p:bgPr/a:blipFill', $dn); if (-not $bf) { return '?' }
+            $sw = 9144000; $sh2 = 6858000; $mm = [regex]::Match($pres, '<p:sldSz\s[^>]*?cx="(\d+)"[^>]*?cy="(\d+)"'); if ($mm.Success) { $sw = [long]$mm.Groups[1].Value; $sh2 = [long]$mm.Groups[2].Value }
+            return (Get-PicRegionHex $pt $bf $dn @(0, 0, $sw, $sh2) $tb $fgHex)
+        }
+        return '?'
+    }
     # every coloured text run is checked against the colour right behind it (table cell fill, shape fill or the slide background)
     function Quick-Contrast($d, [string]$part) {
         $n = Get-Nsm $d; $lay = Rel-Target $part 'slideLayout'; $mas = if ($lay) { Rel-Target $lay 'slideMaster' } else { $null }
@@ -690,6 +786,7 @@ try {
                 $sp = $rp.SelectSingleNode('ancestor::p:sp[1]', $n)
                 if (-not $sp -or $sp.ParentNode.LocalName -ne 'spTree') { $unk++; continue }
                 $bg = Get-BehindHex $part $d $sp $fills
+                if ($bg -eq '?') { $bg = Get-ImageBehind $part $d $sp $fills $fgv }
             }
             if (-not $bg -or $bg -eq '?') { $unk++; continue }
             $sz = 0; $szA = $rp.GetAttribute('sz'); if ($szA) { $sz = [int]$szA }; $bold = ($rp.GetAttribute('b') -eq '1')
@@ -706,7 +803,7 @@ try {
         if ($fixed) { Mark-Dirty $part; $w = 'Darkened the text colour of ' + $fixed + ' run(s) so the contrast is at least ' + [math]::Round($minAfter, 2).ToString($ci) + ':1. Only the colour changed, no text.'; if ($low + $unk) { $w += ' ' + ($low + $unk) + ' other run(s) need a person to check.' }; return @{ Status = 'Fixed'; Why = $w } }
         if ($low) { return @{ Status = 'Not fixed - needs a person'; Why = $low + ' text run(s) are too close in colour to what is behind them, and the colour is from the theme or the background is dark, so darkening would not help. The text or background colour has to be chosen by a person.' } }
         if ($unk) { return @{ Status = 'Not fixed - needs a person'; Why = 'The background behind ' + $unk + ' coloured text run(s) is a picture, gradient or inherited colour that cannot be worked out here. Check the contrast by eye.' } }
-        if ($okN) { return @{ Status = 'False positive (likely)'; Why = 'The checker could not resolve the background, so each coloured text run was checked against the real colour behind it (table cell fills from the table style, shape fills and the slide background). The lowest contrast is ' + [math]::Round($minAll, 2).ToString($ci) + ':1, which passes. Nothing changed.' } }
+        if ($okN) { return @{ Status = 'False positive (likely)'; Why = 'The checker could not resolve the background, so each coloured text run was checked against the real colour behind it (table cell fills from the table style, shape fills, pictures and the slide background). The lowest contrast is ' + [math]::Round($minAll, 2).ToString($ci) + ':1, which passes. Nothing changed.' } }
         [void](Test-BgBehindText $part $d 'none'); $bh = $script:lastBehind
         return @{ Status = 'False positive (likely)'; Why = 'No text colour is set on this slide itself; the text takes its colour from the theme' + $(if ($bh -and $bh -ne '?') { ' and sits on #' + $bh } else { '' }) + '. The checker says its theme resolution is approximate, so this is most likely a false positive. Nothing changed.' }
     }
