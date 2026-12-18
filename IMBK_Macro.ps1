@@ -15,7 +15,7 @@
 #      text combined with its Subtitle text, after step 1 has run.
 #
 # A backup copy is saved first, next to the original (name_BEFORE_SLIDfix.pptx).
-$IMBK_VERSION = '4.10'   # shown at the start of the window; the updater compares this number with GitHub
+$IMBK_VERSION = '4.11'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- zip repair: .NET Framework "Update" mode keeps the "data descriptor" flag of entries it copies but drops the descriptor itself,
 #      so PowerPoint/Word say the file is damaged and offer to repair it. This clears that flag again (header bytes only; no data is touched).
 function Repair-ZipFlags([string]$Path) {
@@ -978,6 +978,93 @@ function Invoke-CaptionPlaceholders($zip, [string[]]$order, [double]$slideW, [do
     return $converted
 }
 
+# ---------- Step 6: every text box on a picture slide becomes a placeholder (label 15, caption 13, credit 14); orphan title placeholders get linked to the layout ----------
+function Invoke-FigurePlaceholders($zip, [string[]]$order, [double]$slideW, [double]$slideH) {
+    $changed = 0; $titlesFixed = 0; $layoutsDone = @{}
+    foreach ($name in $order) {
+        $text = Read-Entry $zip $name
+        $doc = New-XmlDoc $text; $nsm = New-Nsmgr $doc
+        $dirty = $false
+        # a title placeholder with idx 4294967295 is not tied to any layout placeholder: drop the idx so it inherits from the layout title
+        foreach ($tph in @($doc.SelectNodes('//p:sp//p:nvPr/p:ph[@type="title" or @type="ctrTitle"][@idx="4294967295"]', $nsm))) {
+            [void]$tph.RemoveAttribute('idx'); $titlesFixed++; $dirty = $true
+        }
+        $spTree = $doc.SelectSingleNode('//p:cSld/p:spTree', $nsm)
+        $shapes = @($spTree.ChildNodes | Where-Object { $_.LocalName -in @('sp','pic','grpSp') })
+        $hasPic = $false
+        foreach ($e in $shapes) { if (Test-IsPicture $e $nsm) { $hasPic = $true; break } }
+        if ($hasPic) {
+            $used = @{}; $todo = @()
+            foreach ($e in $shapes) {
+                if ($e.LocalName -ne 'sp') { continue }
+                if (-not (Test-HasText $e $nsm)) { continue }
+                $ph = $e.SelectSingleNode('p:nvSpPr/p:nvPr/p:ph', $nsm)
+                if ($ph) {
+                    $pt = $ph.GetAttribute('type'); $pi = $ph.GetAttribute('idx')
+                    if (-not ($pt -eq 'body' -and $pi -in @('13','14','15'))) { continue }
+                }
+                $off = Get-ShapeOff $e 'p:spPr' $nsm
+                if ($null -eq $off) { continue }
+                $t = (Get-SlideText $e $nsm).Trim()
+                $role = $null
+                if ($off.y -lt ($slideH * 0.25)) { $role = '15' }
+                elseif ($t -match '^(Figure|Fig\.?|Table|Box|Exhibit)\s+\S+') { $role = '13' }
+                elseif ($off.y -gt ($slideH * 0.5)) { $role = '14' }
+                if ($null -eq $role -or $used.ContainsKey($role)) { continue }
+                $used[$role] = $true
+                $curIdx = if ($ph) { $ph.GetAttribute('idx') } else { '' }
+                if ($curIdx -ne $role) { $todo += ,@($e, $role) }
+            }
+            if ($todo.Count -gt 0) {
+                $names = Get-LayoutMasterNames $zip $name
+                $layoutName = $names[0]
+                if (-not $layoutsDone.ContainsKey($layoutName)) {
+                    $ltext = Read-Entry $zip $layoutName
+                    $ldoc = New-XmlDoc $ltext; $lnsm = New-Nsmgr $ldoc
+                    $ltree = $ldoc.SelectSingleNode('//p:cSld/p:spTree', $lnsm)
+                    $ldirty = $false
+                    $x = [long]($slideW * 0.05); $w = [long]($slideW * 0.90)
+                    $need = @(
+                        @('13', (New-LayoutPh '9013' 'Caption Placeholder' '13' $x ([long]($slideH * 0.845)) $w 330000 '1400' 'Click to add figure caption')),
+                        @('14', (New-LayoutPh '9014' 'Credit Placeholder' '14' $x ([long]($slideH * 0.901)) $w 250000 '900' 'Click to add credit line')),
+                        @('15', (New-LayoutPh '9015' 'Figure Label Placeholder' '15' $x ([long]($slideH * 0.04)) $w 330000 '1400' 'Click to add figure label'))
+                    )
+                    foreach ($nd in $need) {
+                        if (-not $ldoc.SelectSingleNode(('//p:sp[.//p:ph[@idx="' + $nd[0] + '"]]'), $lnsm)) {
+                            $ndoc = New-XmlDoc $nd[1]
+                            [void]$ltree.AppendChild($ldoc.ImportNode($ndoc.DocumentElement, $true)); $ldirty = $true
+                        }
+                    }
+                    if ($ldirty) { Write-Entry $zip $layoutName $ldoc.OuterXml }
+                    $layoutsDone[$layoutName] = $true
+                }
+                foreach ($pr in $todo) {
+                    $sp = $pr[0]
+                    $cNvSpPr = $sp.SelectSingleNode('p:nvSpPr/p:cNvSpPr', $nsm)
+                    if ($cNvSpPr.HasAttribute('txBox')) { [void]$cNvSpPr.RemoveAttribute('txBox') }
+                    if (-not $cNvSpPr.SelectSingleNode('a:spLocks', $nsm)) {
+                        $lock = $doc.CreateElement('a', 'spLocks', $NS_A); [void]$lock.SetAttribute('noGrp', '1')
+                        [void]$cNvSpPr.AppendChild($lock)
+                    }
+                    $nvPr = $sp.SelectSingleNode('p:nvSpPr/p:nvPr', $nsm)
+                    $ph = $nvPr.SelectSingleNode('p:ph', $nsm)
+                    if ($null -eq $ph) { $ph = $doc.CreateElement('p', 'ph', $NS_P); [void]$nvPr.AppendChild($ph) }
+                    [void]$ph.SetAttribute('type', 'body'); [void]$ph.SetAttribute('sz', 'quarter'); [void]$ph.SetAttribute('idx', $pr[1])
+                    # a plain text box is left-aligned; the layout placeholder is centred, so keep the box's own alignment explicit
+                    foreach ($para in @($sp.SelectNodes('p:txBody/a:p', $nsm))) {
+                        $ppr = $para.SelectSingleNode('a:pPr', $nsm)
+                        if ($null -eq $ppr) { $ppr = $doc.CreateElement('a', 'pPr', $NS_A); [void]$para.InsertBefore($ppr, $para.FirstChild) }
+                        if (-not $ppr.HasAttribute('algn')) { [void]$ppr.SetAttribute('algn', 'l') }
+                    }
+                    $changed++; $dirty = $true
+                }
+            }
+        }
+        if ($dirty) { Write-Entry $zip $name $doc.OuterXml }
+    }
+    return @{ boxes = $changed; titles = $titlesFixed }
+}
+
 function Get-SlideSize($zip) {
     $presText = Read-Entry $zip 'ppt/presentation.xml'
     $doc = New-XmlDoc $presText; $nsm = New-Nsmgr $doc
@@ -1022,6 +1109,8 @@ function Fix-One([string]$path) {
         $dedupResult = Invoke-TitleDedup $zip $order2
         Invoke-RenameShapes $zip $order2 $dedupResult.docs $imbkResult.doneSlides
         $phCount = Invoke-CaptionPlaceholders $zip $order2 $sz.w $sz.h
+        $figPh = Invoke-FigurePlaceholders $zip $order2 $sz.w $sz.h
+        $phCount = $phCount + $figPh.boxes
         $langCount = Invoke-LanguageFix $zip
         $firstDoc = $dedupResult.docs[$order2[0]].doc; $firstNsm = $dedupResult.docs[$order2[0]].nsm
         $firstTitle = Get-TitleText $firstDoc $firstNsm
@@ -1047,6 +1136,7 @@ function Fix-One([string]$path) {
         if ($script:BoxesResized -gt 0) { Write-Host ("Result: All slides|Caption boxes resized: $($script:BoxesResized)|Fixed|") }
         if ($dedupResult.changed -gt 0) { Write-Host ("Result: All slides|Repeated titles numbered: $($dedupResult.changed)|Fixed|") }
         if ($phCount -gt 0) { Write-Host ("Result: All slides|Caption boxes made placeholders: $phCount|Fixed|") }
+        if ($figPh.titles -gt 0) { Write-Host ("Result: All slides|Title placeholders linked to the layout: $($figPh.titles)|Fixed|") }
         if ($langCount -gt 0) { Write-Host ("Result: All slides|Language tags set to English (US): $langCount|Fixed|") }
         if ($titleSet) { Write-Host ("Result: Deck|Document title set|Fixed|" + ($docTitleText -replace '\|', '/')) }
         Write-Host ('Saved: ' + $path)
