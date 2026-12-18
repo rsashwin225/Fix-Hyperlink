@@ -3,7 +3,7 @@
 # Status / Owner / Comment columns. The text and objects of the deck are NEVER changed or added to.
 # Quick entry: instead of an issue sheet, the slide numbers and issue types can be typed in the hub page (env IF_LINES = a json file), and a new report is written.
 # S4C ISSUE FIXER SCRIPT
-$IF_VERSION = '3.2'   # shown at the start of the window; the updater compares this number with GitHub
+$IF_VERSION = '3.3'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- zip repair: .NET Framework "Update" mode keeps the "data descriptor" flag of entries it copies but drops the descriptor itself,
 #      so PowerPoint/Word say the file is damaged and offer to repair it. This clears that flag again (header bytes only; no data is touched).
 function Repair-ZipFlags([string]$Path) {
@@ -447,14 +447,14 @@ try {
         $out = [pscustomobject]@{ Credit = 0; Title = 0; Subtitle = 0; Body = 0 }
         $d = Get-Doc $part; $n = Get-Nsm $d
         $tree = $d.SelectSingleNode('//p:cSld/p:spTree', $n)
-        $hasTitle = $false; $hasSub = $false; $used = New-Object System.Collections.Generic.List[int]; $loose = New-Object System.Collections.Generic.List[object]
+        $hasTitle = $false; $hasSub = $false; $used = New-Object System.Collections.Generic.List[long]; $loose = New-Object System.Collections.Generic.List[object]
         foreach ($sh in (Shape-Children $tree)) {
             if ($sh.LocalName -ne 'sp') { continue }
             $ph = $sh.SelectSingleNode('p:nvSpPr/p:nvPr/p:ph', $n)
             if ($ph) {
                 if (@('title', 'ctrTitle') -contains $ph.GetAttribute('type')) { $hasTitle = $true }
                 if ($ph.GetAttribute('type') -eq 'subTitle') { $hasSub = $true }
-                $ix = $ph.GetAttribute('idx'); if ($ix -match '^\d+$') { $used.Add([int]$ix) }
+                $ix = $ph.GetAttribute('idx'); if ($ix -match '^\d{1,9}$') { $used.Add([long]$ix) }
             } elseif ((Shape-Text $sh).Trim()) { $loose.Add($sh) }
         }
         if ($loose.Count -eq 0) { return $out }
@@ -463,7 +463,7 @@ try {
             $ld = Get-Doc $layout; if ($ld) {
                 $ln = Get-Nsm $ld
                 foreach ($p2 in @($ld.SelectNodes('//p:sp/p:nvSpPr/p:nvPr/p:ph', $ln))) {
-                    $ix = $p2.GetAttribute('idx'); if ($ix -match '^\d+$') { $used.Add([int]$ix) }
+                    $ix = $p2.GetAttribute('idx'); if ($ix -match '^\d{1,9}$') { $used.Add([long]$ix) }
                     if ($p2.GetAttribute('type') -eq 'subTitle') { $layHasSub = $true }
                 }
             }
