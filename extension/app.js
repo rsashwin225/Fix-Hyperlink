@@ -2200,9 +2200,9 @@
 
   /* ---------- Check for updates: reads the latest version from GitHub and rewrites the extension folder ---------- */
 
-  const UPDATE_REPO_DEFAULT = '';              // "owner/repository", set when the repository is known
+  const UPDATE_REPO_DEFAULT = 'rsashwin225/Fix-Hyperlink';  // "owner/repository" — the update checker looks at this repo's assigner-tool branch first
   const UPDATE_REPO_KEY = 'assigner.updateRepo.v1';
-  const APP_VERSION = '2.1.0';
+  const APP_VERSION = '2.1.1';
   const inExtension = typeof chrome !== 'undefined' && !!(chrome.runtime && chrome.runtime.id);
   const myVersion = () => { try { return inExtension ? chrome.runtime.getManifest().version : APP_VERSION; } catch (err) { return APP_VERSION; } };
   const updModal = $('updateModal');

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Assigner",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Share Word and PowerPoint remediation work across your team. Click the Assigner logo on a Ninja Scout course page to send it here, or on a New Tab page to open the tool.",
   "icons": {
     "16": "icons/16.png",
