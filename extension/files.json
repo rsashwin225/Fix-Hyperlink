@@ -1,0 +1,22 @@
+{
+  "name": "Assigner",
+  "version": "2.1.0",
+  "files": [
+    "HOW TO INSTALL.txt",
+    "app.html",
+    "app.js",
+    "background.js",
+    "favicon.png",
+    "files.json",
+    "header.png",
+    "icons/128.png",
+    "icons/16.png",
+    "icons/32.png",
+    "icons/48.png",
+    "lib/xlsx.full.min.js",
+    "manifest.json",
+    "styles.css",
+    "toast.png",
+    "watermark.webp"
+  ]
+}

@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Assigner</title>
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="watermark" aria-hidden="true"></div>
+
+  <header class="app-header">
+    <img class="brand" src="header.png" alt="S4Carlisle Publishing Services" width="187" height="52">
+    <span class="brand-divider" aria-hidden="true"></span>
+    <div>
+      <h1>Assigner</h1>
+      <p class="subtitle">Share Word and PowerPoint remediation work equally across your team, then export a detailed Excel report.</p>
+    </div>
+    <div class="header-actions">
+      <button type="button" class="btn history-open" id="checkUpdates" aria-haspopup="dialog">Check for updates</button>
+      <button type="button" class="btn history-open" id="openHistory" aria-haspopup="dialog">History <span class="hist-count" id="histCount" hidden>0</span></button>
+    </div>
+  </header>
+
+  <main id="main" class="layout">
+    <p id="pendingNote" class="notice pending-note" role="status" hidden></p>
+    <nav class="steps-nav" aria-label="Steps">
+      <ol>
+        <li><button type="button" class="step-tab" data-go="1"><span class="step-n">1</span>Details</button></li>
+        <li><button type="button" class="step-tab" data-go="2"><span class="step-n">2</span>Team</button></li>
+        <li><button type="button" class="step-tab" data-go="3"><span class="step-n">3</span>Course</button></li>
+        <li><button type="button" class="step-tab" data-go="4"><span class="step-n">4</span>Assign</button></li>
+        <li><button type="button" class="step-tab" data-go="5"><span class="step-n">5</span>Message</button></li>
+      </ol>
+      <div class="steps-progress" aria-hidden="true"><span id="stepsBar"></span></div>
+    </nav>
+
+    <!-- 1. Assignment details -->
+    <section class="card step-page" data-step="1" aria-labelledby="details-title">
+      <h2 id="details-title" tabindex="-1">1. Assignment Details</h2>
+      <div class="grid-2">
+        <div class="field">
+          <label for="assignedBy">Assigned by <span class="req" aria-hidden="true">*</span></label>
+          <div class="ghost-wrap">
+            <div class="ghost" id="assignedByGhost" aria-hidden="true"></div>
+            <input id="assignedBy" type="text" autocomplete="off" aria-describedby="assignedBy-help assignedBy-error" aria-invalid="false">
+          </div>
+          <p id="assignedBy-help" class="help">The person who is assigning this work. A name you used before shows in grey: press Tab to use it.</p>
+          <p id="assignedBy-error" class="error" role="alert" hidden></p>
+        </div>
+        <div class="field">
+          <label for="dueDate">Due date <span class="optional">(optional)</span></label>
+          <input id="dueDate" type="date">
+          <p class="help">Leave empty if there is no deadline. Only today or a later day is accepted.</p>
+          <p id="dueDate-error" class="error" role="alert" hidden></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Team selection -->
+    <section class="card step-page" data-step="2" aria-labelledby="team-title" hidden>
+      <div class="card-head">
+        <div>
+          <h2 id="team-title" tabindex="-1">2. Team Members</h2>
+          <p class="help">Choose who works on this assignment. Nobody is assigned automatically.</p>
+        </div>
+        <button type="button" class="icon-btn" id="openMembers" aria-haspopup="dialog" aria-label="Manage saved team members" title="Manage saved team members">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/></svg>
+        </button>
+      </div>
+
+      <h3 class="subhead">Selected for this assignment, in work order</h3>
+      <p class="help small-gap">Drag a name to change the order. The first member gets the first chapters or files.</p>
+      <p id="orderStatus" class="sr-only" aria-live="polite"></p>
+      <ul id="selectedChips" class="chips" aria-label="Selected team members"></ul>
+      <p id="selectedEmpty" class="help" hidden>No one is selected yet.</p>
+
+      <div class="subhead-row"><h3 class="subhead">Saved members (select to add)</h3><button type="button" class="btn small" id="addAllMembers">Add all</button></div>
+      <div id="availableChips" class="chips" aria-label="Saved team members available to add"></div>
+      <p id="savedEmpty" class="help" hidden>No saved members yet. Click the user icon to add team members.</p>
+      <p id="teamError" class="error" role="alert" hidden></p>
+    </section>
+
+    <!-- 2. Course information -->
+    <section class="card step-page" data-step="3" aria-labelledby="course-title" hidden>
+      <h2 id="course-title" tabindex="-1">3. Course Information</h2>
+
+      <div class="subsection">
+        <h3 class="collapse-title">
+          <button type="button" class="collapse-head" id="manualToggle" aria-expanded="false" aria-controls="manualBody">
+            <span>Method A: Manual input</span>
+            <span class="collapse-hint" id="manualHint">Show</span>
+            <svg class="chev" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+        </h3>
+        <div class="collapse-body" id="manualBody">
+        <div class="collapse-inner">
+        <div class="field zip-field">
+          <label for="zipInput">Course folder as a ZIP file</label>
+          <input id="zipInput" type="file" accept=".zip,application/zip,application/x-zip-compressed">
+          <p class="help" id="zipHelp">Only the Word (.doc, .docx) and PowerPoint (.ppt, .pptx) file names are read. Nothing is uploaded. Chapters come from the folder names, or from the file names such as CH03.</p>
+          <p id="zipStatus" class="notice" role="status" hidden></p>
+          <p id="zipError" class="error" role="alert" hidden></p>
+        </div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="courseTitle">Course title</label>
+            <input id="courseTitle" type="text" placeholder="e.g. Introduction to Biology">
+          </div>
+          <div class="field">
+            <label for="chapterCount">Total number of chapters</label>
+            <div class="stepper">
+              <button type="button" class="step-btn" data-step-target="chapters" data-delta="-1" aria-label="Remove one chapter">&minus;</button>
+              <input id="chapterCount" type="number" min="1" max="50" value="1" inputmode="numeric">
+              <button type="button" class="step-btn" data-step-target="chapters" data-delta="1" aria-label="Add one chapter">+</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="chapter-toolbar">
+          <span id="includeCount" class="help" aria-live="polite"></span>
+          <div class="btn-row">
+            <button type="button" class="btn small" id="includeAll">Include all</button>
+            <button type="button" class="btn small" id="excludeAll">Exclude all</button>
+          </div>
+        </div>
+        <div id="chapterRows" class="chapter-rows"></div>
+        </div>
+        </div>
+
+        <div class="stat-grid" aria-live="polite">
+          <div class="stat"><span class="total-label">Word files</span><strong id="totalWord">0</strong></div>
+          <div class="stat"><span class="total-label">PowerPoint files</span><strong id="totalPpt">0</strong></div>
+          <div class="stat stat-accent"><span class="total-label">Overall files</span><strong id="totalAll">0</strong></div>
+        </div>
+      </div>
+
+      <div class="subsection">
+        <div class="method-b-head">
+          <h3>Method B: Capture from the course page</h3>
+          <button type="button" class="icon-btn guide-btn" id="openIntro" aria-label="How to capture a course page" title="How to capture a course page">
+            <img src="toast.png" alt="" width="26" height="26">
+          </button>
+        </div>
+        <p class="help">On the course page in Ninja Scout, click the <strong>Assigner</strong> logo (the black A) in Chrome's toolbar. The page comes straight here, and it asks whether to analyse Word files, PowerPoint files or both.</p>
+
+        <details class="manual-steps">
+          <summary>Logo not working on a page? Copy it with Developer Tools</summary>
+          <ol class="steps">
+            <li>Open the original course page.</li>
+            <li>Press <kbd>F12</kbd> to open Developer Tools.</li>
+            <li>Select the <strong>Elements</strong> tab.</li>
+            <li>Right-click the <code>&lt;html&gt;</code> element.</li>
+            <li>Select <strong>Copy &rarr; Copy outerHTML</strong>.</li>
+            <li>Come back to this tab and press <kbd>Ctrl</kbd>+<kbd>V</kbd>.</li>
+          </ol>
+        </details>
+
+        <div class="capture-status" id="captureStatus" data-state="waiting">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="captureText" role="status">Waiting for a course page. Click the Assigner logo in the toolbar while you are on the course page.</span>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn small" id="reanalyse" hidden>Choose file types again</button>
+        </div>
+        <p id="analysisMsg" class="notice" role="status" hidden></p>
+        <ul id="analysisWarnings" class="warnings" aria-label="Things to check" hidden></ul>
+        <p id="analysisErr" class="error" role="alert" hidden></p>
+        <p id="courseError" class="error" role="alert" hidden></p>
+      </div>
+    </section>
+
+    <!-- 3. Generate and preview -->
+    <section class="card step-page" data-step="4" aria-labelledby="gen-title" hidden>
+      <div class="card-head">
+        <div>
+          <h2 id="gen-title" tabindex="-1">4. Assign the Work</h2>
+          <p class="help">Work is split in order, one consecutive block per member, in the order members were selected.</p>
+        </div>
+      </div>
+
+      <fieldset class="method">
+        <legend>Assigning method</legend>
+        <label class="method-option">
+          <input type="radio" name="method" value="chapter" checked>
+          <span><strong>Chapter-wise <span class="rec-badge" data-rec="chapter" hidden>Recommended</span></strong>
+          <span class="help">Chapters in order, split so everyone gets the same number of files. A big chapter can be shared, e.g. 15-1 to 15-7 and 15-8 to 15-14.</span></span>
+        </label>
+        <label class="method-option">
+          <input type="radio" name="method" value="file">
+          <span><strong>File-wise <span class="rec-badge" data-rec="file" hidden>Recommended</span></strong>
+          <span class="help">Word files first, then PowerPoint, grouped by file label (e.g. all LOBJ, then LOUT), split into equal blocks. The message names exact files, e.g. 15-4 to 15-9.</span></span>
+        </label>
+      </fieldset>
+      <p id="methodHint" class="notice" role="status" hidden></p>
+
+      <div class="btn-row">
+        <button type="button" class="btn primary" id="generate">Generate Assignments</button>
+      </div>
+      <p id="genError" class="error" role="alert" hidden></p>
+
+      <div id="previewWrap" hidden>
+        <div class="stat-grid" id="summaryGrid"></div>
+
+        <h3 class="subhead">Workload per member</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th scope="col">Team member</th><th scope="col">Assigned range</th><th scope="col" class="num">Word</th><th scope="col" class="num">PowerPoint</th><th scope="col" class="num">Total</th></tr>
+            </thead>
+            <tbody id="workloadBody"></tbody>
+          </table>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- 4. Message for the team -->
+    <section class="card step-page" data-step="5" id="messageCard" aria-labelledby="msg-title" hidden>
+      <div class="card-head">
+        <div>
+          <h2 id="msg-title" tabindex="-1">5. Message for Your Team</h2>
+          <p class="help">Fill in the folder paths and a note, then copy it into your Teams group. Bold headings and the red note paste as they look here.</p>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn primary" id="copyAll">Copy Message &amp; Download Excel</button>
+        </div>
+      </div>
+      <p id="exportMsg" class="notice" role="status" hidden></p>
+      <p id="messageEmpty" class="notice">Generate the assignments in step 4 first. The message for your team appears here.</p>
+      <div id="messageBody" hidden>
+      <div class="msg-fields">
+        <div class="field">
+          <label for="pathOriginal">Orginal ( For Your Reference )</label>
+          <input id="pathOriginal" type="text" spellcheck="false" autocomplete="off" placeholder="Paste the folder path">
+        </div>
+        <div class="field" id="pathTaggingField">
+          <label for="pathTagging">From Tagging Team</label>
+          <input id="pathTagging" type="text" spellcheck="false" autocomplete="off" placeholder="Paste the folder path">
+        </div>
+        <div class="field">
+          <label for="pathRemediated">To post remediated Files ( For Our Reference )</label>
+          <input id="pathRemediated" type="text" spellcheck="false" autocomplete="off" placeholder="Paste the folder path">
+        </div>
+        <div class="field">
+          <label for="teamNote">Note for the team <span class="optional">(shown in red at the bottom)</span></label>
+          <textarea id="teamNote" rows="2" maxlength="600" placeholder="e.g. Please post your files in WAMS and the Deadline is ( date )."></textarea>
+        </div>
+      </div>
+      <p class="help">Empty boxes are left out of the message.</p>
+      <p id="copyMsg" class="notice" role="status" hidden></p>
+      <div id="messagePreview" class="msg-preview" aria-label="Message preview"></div>
+      </div>
+    </section>
+
+    <div class="wizard-nav">
+      <button type="button" class="btn" id="prevStep">Back</button>
+      <span class="help" id="stepCount" aria-live="polite">Step 1 of 5</span>
+      <button type="button" class="btn primary" id="nextStep">Next: Team</button>
+      <button type="button" class="btn primary" id="completeBtn" hidden>Completed</button>
+    </div>
+  </main>
+
+  <!-- One-time guide: one-click capture -->
+  <div class="modal-backdrop" id="introModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="introTitle">
+      <div class="modal-head">
+        <h2 id="introTitle">Capture a course page in one click</h2>
+        <button type="button" class="icon-btn" id="introClose" aria-label="Close this guide">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <ol class="steps">
+        <li>Pin the extension once: click the puzzle-piece icon next to Chrome's address bar, then the pin beside <strong>Assigner</strong>. Your logo stays in the toolbar.</li>
+        <li>Open the course page in Ninja Scout (ninjascout.s4carlisle.in) and click the logo. On other websites the logo is greyed out.</li>
+        <li>Assigner opens on step 1. Fill in the details and the team; at step 3 it asks whether to analyse Word files, PowerPoint files or both.</li>
+      </ol>
+      <p class="help">This guide shows only once. You can open it again with the logo button in Method B.</p>
+      <div class="modal-foot btn-row">
+        <button type="button" class="btn" id="introSkip">Skip</button>
+        <button type="button" class="btn primary" id="introDone">Got it</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Which file types to analyse -->
+  <div class="modal-backdrop" id="typeModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="typeTitle" aria-describedby="typeDesc">
+      <div class="modal-head">
+        <h2 id="typeTitle">Which files should I analyse?</h2>
+        <button type="button" class="icon-btn" id="typeClose" aria-label="Cancel analysis">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <p class="help" id="typeDesc">A course page is ready. Choose which files to include.</p>
+      <div class="type-choices">
+        <button type="button" class="btn type-choice" data-type="word"><strong>Word only</strong><span class="type-sub">.doc and .docx</span></button>
+        <button type="button" class="btn type-choice" data-type="ppt"><strong>PowerPoint only</strong><span class="type-sub">.ppt and .pptx</span></button>
+        <button type="button" class="btn primary type-choice" data-type="both"><strong>Both</strong><span class="type-sub">Word and PowerPoint</span></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- History modal -->
+  <div class="modal-backdrop" id="historyModal" hidden>
+    <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="histTitle">
+      <div class="modal-head">
+        <h2 id="histTitle">History</h2>
+        <button type="button" class="icon-btn" id="histClose" aria-label="Close History">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div id="histListView">
+        <p class="help">Every assignment you finish with the Completed button is saved here, on this computer. Press a title to see all its details.</p>
+        <div class="hist-tools">
+          <div class="hist-search">
+            <input type="search" id="histSearch" placeholder="Search by course, name or team member" aria-label="Search history" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="histSuggest">
+            <ul id="histSuggest" class="hist-suggest" role="listbox" aria-label="Suggested courses" hidden></ul>
+          </div>
+          <button type="button" class="btn small" id="histAdd">Add Excel file</button>
+          <input type="file" id="histFile" accept=".xlsx" multiple hidden>
+          <button type="button" class="btn small" id="histClear">Clear all</button>
+        </div>
+        <p id="histMsg" class="notice" role="status" hidden></p>
+        <div class="hist-scroll">
+          <table class="hist-table">
+            <thead>
+              <tr>
+                <th scope="col" class="c-no">S.No</th>
+                <th scope="col" aria-sort="none" data-col="title"><button type="button" class="sort-btn" data-sort="title">Course title <span class="arrow" aria-hidden="true"></span></button></th>
+                <th scope="col" aria-sort="descending" data-col="date"><button type="button" class="sort-btn" data-sort="date">Assigned date <span class="arrow" aria-hidden="true"></span></button></th>
+              </tr>
+            </thead>
+            <tbody id="histBody"></tbody>
+          </table>
+        </div>
+        <p id="histEmpty" class="help" hidden></p>
+      </div>
+      <div id="histDetail" hidden></div>
+    </div>
+  </div>
+
+  <!-- Working hours -->
+  <div class="modal-backdrop" id="hoursModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="hoursTitle">
+      <div class="modal-head">
+        <h2 id="hoursTitle">Working hours</h2>
+        <button type="button" class="icon-btn" id="hoursClose" aria-label="Close working hours">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <p class="help" id="hoursFor"></p>
+      <form id="hoursForm" novalidate>
+        <p class="help">Enter the total hours the whole team worked on this assignment.</p>
+        <div class="grid-2">
+          <div class="field">
+            <label for="hoursWord">Word hours</label>
+            <input type="number" id="hoursWord" min="0" step="any" inputmode="decimal" placeholder="e.g. 12.5">
+          </div>
+          <div class="field">
+            <label for="hoursPpt">PPT hours</label>
+            <input type="number" id="hoursPpt" min="0" step="any" inputmode="decimal" placeholder="e.g. 8">
+          </div>
+        </div>
+        <p id="hoursTotal" class="help" aria-live="polite"></p>
+        <p id="hoursError" class="error" role="alert" hidden></p>
+        <div class="btn-row">
+          <button type="submit" class="btn primary">Save hours</button>
+          <button type="button" class="btn" id="hoursCancel">Cancel</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Check for updates (GitHub) -->
+  <div class="modal-backdrop" id="updateModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="updTitle">
+      <div class="modal-head">
+        <h2 id="updTitle">Check for updates</h2>
+        <button type="button" class="icon-btn" id="updClose" aria-label="Close check for updates">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <p class="help" id="updCurrent"></p>
+      <form id="updRepoForm" novalidate hidden>
+        <div class="field">
+          <label for="updRepo">GitHub repository</label>
+          <input type="text" id="updRepo" autocomplete="off" spellcheck="false" placeholder="e.g. yourname/Assigner-tool, or paste the repository link">
+        </div>
+        <div class="btn-row"><button type="submit" class="btn primary">Save and check</button></div>
+      </form>
+      <p id="updStatus" class="notice" role="status" aria-live="polite" hidden></p>
+      <p id="updError" class="error" role="alert" hidden></p>
+      <div class="btn-row" id="updButtons">
+        <button type="button" class="btn primary" id="updDo" hidden>Update now</button>
+        <button type="button" class="btn" id="updAgain">Check again</button>
+        <button type="button" class="btn" id="updChange">Change repository</button>
+        <button type="button" class="btn" id="updDone">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Excel report viewer -->
+  <div class="modal-backdrop" id="sheetModal" hidden>
+    <div class="modal modal-wide sheet-modal" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+      <div class="modal-head sheet-head">
+        <div>
+          <h2 id="sheetTitle">Excel report (assignment)</h2>
+          <p class="help" id="sheetFile"></p>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn" id="sheetDownload">Download Excel</button>
+          <button type="button" class="btn" id="sheetClose">Close</button>
+        </div>
+      </div>
+      <div class="pills" id="sheetTabs" role="tablist" aria-label="Sheets in the report"></div>
+      <div class="sheet-body" id="sheetBody"></div>
+    </div>
+  </div>
+
+  <!-- Manage Team Members modal -->
+  <div class="modal-backdrop" id="membersModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-head">
+        <h2 id="modalTitle">Manage Team Members</h2>
+        <button type="button" class="icon-btn" id="closeModal" aria-label="Close Manage Team Members">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <form id="addMemberForm" novalidate>
+        <label for="newMembers">Team member names</label>
+        <div class="input-row">
+          <input id="newMembers" type="text" autocomplete="off" placeholder="e.g. Asha, Ravi, Meena" aria-describedby="newMembers-help">
+          <button type="submit" class="btn primary">Add to List</button>
+        </div>
+        <p id="newMembers-help" class="help">Separate several names with commas. Duplicates are ignored.</p>
+        <p id="modalError" class="error" role="alert" hidden></p>
+        <p id="modalInfo" class="notice" role="status" hidden></p>
+      </form>
+
+      <h3 class="subhead">Saved members (<span id="savedCount">0</span>)</h3>
+      <ul id="savedList" class="saved-list" aria-label="Saved team members"></ul>
+
+      <div class="modal-foot">
+        <button type="button" class="btn" id="closeModalFooter">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="lib/xlsx.full.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

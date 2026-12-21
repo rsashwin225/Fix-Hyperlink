@@ -1,0 +1,61 @@
+ASSIGNER - HOW TO ADD IT TO CHROME
+=============================================
+
+You do this once. It takes about a minute.
+
+1. UNZIP THE FILES
+   - Right-click "Assigner extension.zip" and choose "Extract All...".
+   - Pick a place you will keep, for example:
+       Documents\Assigner\extension
+   - Click "Extract".
+   - Do not delete or move this folder later: Chrome loads the extension from it.
+
+   (If you used "Setup Assigner.cmd", this is already done for you:
+    the folder is Documents\Assigner\extension.)
+
+2. OPEN CHROME'S EXTENSIONS PAGE
+   - In Chrome's address bar type:   chrome://extensions
+   - Press Enter.
+
+3. TURN ON DEVELOPER MODE
+   - At the top right of that page, switch "Developer mode" on.
+   - Three new buttons appear at the top left.
+
+4. LOAD THE EXTENSION
+   - Click "Load unpacked".
+   - Choose the folder from step 1 (the one that contains manifest.json)
+     and click "Select Folder".
+   - "Assigner" with the black A logo now shows in the list.
+
+5. PIN THE LOGO TO THE TOOLBAR
+   - Click the puzzle-piece icon next to Chrome's address bar.
+   - Click the pin next to "Assigner".
+   - The logo now stays in the toolbar.
+
+HOW TO USE IT
+-------------
+   - Open the course page in Ninja Scout (https://ninjascout.s4carlisle.in/)
+     and click the Assigner logo (black A) in the toolbar. On a New Tab page the logo opens the tool right there. On other websites the logo is greyed out.
+   - Assigner opens on step 1. Fill in Assigned by, then the team.
+   - At step 3 it asks: Word only / PowerPoint only / Both.
+   - The first time, add your team members again (the extension keeps its own list).
+
+IF SOMETHING GOES WRONG
+-----------------------
+   - "Load unpacked" is missing or greyed out:
+       your company's Chrome settings block self-loaded extensions. Ask IT.
+   - "Manifest file is missing or unreadable":
+       you chose the wrong folder. Choose the folder that has manifest.json inside it.
+   - The logo does not send a page:
+       open the page, press F12, Elements tab, right-click <html>,
+       Copy > Copy outerHTML, then go to Assigner and press Ctrl+V.
+
+UPDATING LATER
+--------------
+   - Easiest: open Assigner and click "Check for updates" at the top right.
+     If a newer version is on GitHub, click "Update now". The first time it
+     asks you to choose this same extension folder (the one with manifest.json);
+     after that it remembers it. Assigner reloads itself with the new version.
+   - Or replace the files in the same folder with the new ones
+     (or run the new "Setup Assigner.cmd"), then go to chrome://extensions
+     and click the round reload arrow on the Assigner card.
