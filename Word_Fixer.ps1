@@ -21,7 +21,7 @@
 # sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow, list numbers and their look) and puts
 # back anything that changed, again and again until nothing is left (up to 5 rounds). Only the heading styles and the list levels
 # differ from the original. Paragraphs are never joined. (Version 5.4: the page check in Word was removed.)
-$WF_VERSION = '6.6'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '6.7'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- zip repair: .NET Framework "Update" mode keeps the "data descriptor" flag of entries it copies but drops the descriptor itself,
 #      so PowerPoint/Word say the file is damaged and offer to repair it. This clears that flag again (header bytes only; no data is touched).
 function Repair-ZipFlags([string]$Path) {
@@ -102,6 +102,9 @@ function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
 # Version 6.6: a small model trained on the team's finished LOUT files decides the headings and list levels the rules get wrong (typed
 # questions no longer become headings, typed A. / 1. / - lines become real lists, title lines get Title). It is built into this file, runs
 # on this PC only, and only for the formats it was trained on. See "the trained model" below.
+#
+# Version 6.7: "Edit list levels" is now a page that looks like Word. The save sets exactly the levels and numbers shown on that page, keeps the
+# look of every line, and checks words, levels and numbers in the saved file (before, the numbers after a change could differ from the page).
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
@@ -3278,6 +3281,10 @@ function Get-ListReview($lk, [string]$orig, [string]$fixed) {
     return $out
 }
 
+# a line whose level so far only had deeper lines under it is numbered differently by different programs: it gets its own list start, so the number shown is certain
+function Set-SureNumbers([string]$path) {
+    try { if ((Get-LookEngine) -and @([S4CLook.Engine]::UnsureNumbers($path)).Count -gt 0) { [void][S4CLook.Engine]::SetNumbers($path, [S4CLook.Engine]::ShownNumbers($path)) } } catch { Write-Host ('  CHECK: the list starts could not be checked: ' + $_.Exception.Message) -ForegroundColor Yellow }
+}
 function Invoke-LookCheck([string]$orig, [string]$fixed, [switch]$NoPageCheck) {
     $t0 = Get-Date
     if (-not (Get-LookEngine)) {
@@ -3438,6 +3445,52 @@ function Set-LevelShape($num, $nnsm, $abs, [int]$il, $shape, $like) {
         if ($after) { [void]$abs.InsertAfter($lv, $after) } else { $f1 = SSN $abs 'w:lvl' $nnsm; if ($f1) { [void]$abs.InsertBefore($lv, $f1) } else { [void]$abs.AppendChild($lv) } }
     }
 }
+# ---- giving a line its list level (used by the trained model and by "Edit list levels")
+# which list level is used where, and the free numbers for new lists
+function New-ListContext($doc, $nsm, $sty, $snsm, $num, $nnsm, $info, [string]$defStyle, $paras) {
+    $cx = @{ doc = $doc; nsm = $nsm; sty = $sty; snsm = $snsm; num = $num; nnsm = $nnsm; info = $info; def = $defStyle; use = @{}; mA = 0; mN = 0 }
+    if ($num) {
+        foreach ($x in $num.SelectNodes('/w:numbering/w:abstractNum', $nnsm)) { $v = [int](WAttr $x 'abstractNumId'); if ($v -gt $cx.mA) { $cx.mA = $v } }
+        foreach ($x in $num.SelectNodes('/w:numbering/w:num', $nnsm)) { $v = [int](WAttr $x 'numId'); if ($v -gt $cx.mN) { $cx.mN = $v } }
+        foreach ($p in $paras) { $ni = Get-ParaNumInfo $p $nsm $info $defStyle; if ($ni.nid -and $ni.nid -ne '0') { $g = Get-ListLevelNode $num $nnsm $sty $snsm $ni.nid $ni.il; if ($g) { $cx.use[$g.aid + '|' + $ni.il] = $true } } }
+    }
+    return $cx
+}
+# a new list: a copy of $base, or the usual I. / A. / 1. / a. / i. levels when there is none
+function Add-NewList($cx, $base) {
+    $num = $cx.num; $nnsm = $cx.nnsm; $cx.mA++
+    if ($base) { $c = $base.CloneNode($true); foreach ($x in @($c.SelectNodes('w:styleLink|w:numStyleLink|w:tmpl|w:nsid|w:name', $nnsm))) { [void]$c.RemoveChild($x) }; foreach ($x in @($c.SelectNodes('w:lvl/w:pStyle', $nnsm))) { [void]$x.ParentNode.RemoveChild($x) } }
+    else { $c = New-W $num 'abstractNum'; $ml = New-W $num 'multiLevelType'; Set-WAttr $ml 'val' 'multilevel'; [void]$c.AppendChild($ml) }
+    Set-WAttr $c 'abstractNumId' ([string]$cx.mA)
+    $ns = New-W $num 'nsid'; Set-WAttr $ns 'val' ('{0:X8}' -f (0x5D400000 + $cx.mA)); [void]$c.PrependChild($ns)
+    if (-not $base) { for ($z = 0; $z -le 8; $z++) { $d = $script:StyDefs[$(if ($z -le 7) { $z } else { 2 })]; Set-LevelShape $num $nnsm $c $z @{ fmt = $d[0]; txt = $d[1] } $null } }
+    $fn = SSN $num '/w:numbering/w:num' $nnsm; if ($fn) { [void]$num.DocumentElement.InsertBefore($c, $fn) } else { [void]$num.DocumentElement.AppendChild($c) }
+    $cx.mN++; $nn = New-W $num 'num'; Set-WAttr $nn 'numId' ([string]$cx.mN); $ai = New-W $num 'abstractNumId'; Set-WAttr $ai 'val' ([string]$cx.mA); [void]$nn.AppendChild($ai)
+    $cl = SSN $num '/w:numbering/w:numIdMacAtCleanup' $nnsm; if ($cl) { [void]$num.DocumentElement.InsertBefore($nn, $cl) } else { [void]$num.DocumentElement.AppendChild($nn) }
+    return @{ abs = $c; aid = [string]$cx.mA; nid = [string]$cx.mN }
+}
+# puts $p on list level $lvN (0 = level 1) showing $shape. $cand = the lists it may join, nearest first; $own = the list it is in now ('' = none)
+function Set-ListLevel($cx, $p, [int]$lvN, $shape, $like, $cand, [string]$own) {
+    $num = $cx.num; $nnsm = $cx.nnsm; $sty = $cx.sty; $snsm = $cx.snsm; $useNid = $null; $host1 = $null
+    foreach ($c in $cand) {
+        $g = Get-ListLevelNode $num $nnsm $sty $snsm $c $lvN; if (-not $g) { continue }
+        if (-not $host1) { $host1 = @{ nid = $c; g = $g } }
+        $s2 = Get-LevelShape $g.lvl $lvN $nnsm
+        if ($s2 -and $s2.fmt -ceq $shape.fmt -and $s2.txt -ceq $shape.txt) { $useNid = $c; break }
+    }
+    if (-not $useNid -and $host1) {
+        # the list above has no such level in use: give it one, so parent and child stay ONE list
+        foreach ($c in $cand) {
+            if ($own -and $c -eq $own) { continue }
+            $g = Get-ListLevelNode $num $nnsm $sty $snsm $c $lvN
+            if ($g -and -not $g.over -and -not $cx.use.ContainsKey($g.aid + '|' + $lvN)) { Set-LevelShape $num $nnsm $g.abs $lvN $shape $like; $useNid = $c; break }
+        }
+        if (-not $useNid) { $n1 = Add-NewList $cx $host1.g.abs; Set-LevelShape $num $nnsm $n1.abs $lvN $shape $like; $useNid = $n1.nid }
+    }
+    if (-not $useNid) { $n1 = Add-NewList $cx $null; Set-LevelShape $num $nnsm $n1.abs $lvN $shape $like; $useNid = $n1.nid }
+    Set-ParaNumPrDirect $cx.doc $p $cx.nsm ([string]$lvN) $useNid
+    $g = Get-ListLevelNode $num $nnsm $sty $snsm $useNid $lvN; if ($g) { $cx.use[$g.aid + '|' + $lvN] = $true }
+}
 function Invoke-ModelStep([string]$orig, [string]$fixed) {
     if ([string]$env:WF_MODEL -eq '0') { return }
     $fmt = Get-WfFormat $orig
@@ -3468,28 +3521,7 @@ function Invoke-ModelStep([string]$orig, [string]$fixed) {
             $paras = Get-MainNodes $doc
             if ($paras.Count -ne $oNodes.Count) { throw 'the paragraphs could not be matched' }
             $usedIds = @{}; foreach ($p in $paras) { $s0 = WAttr (SSN $p 'w:pPr/w:pStyle' $nsm) 'val'; if (-not $s0) { $s0 = $defStyle }; $usedIds[$s0] = $true }
-            # which list level is used where, and the free numbers for new lists
-            $use = @{}; $maxA = 0; $maxN = 0
-            if ($num) {
-                foreach ($x in $num.SelectNodes('/w:numbering/w:abstractNum', $nnsm)) { $v = [int](WAttr $x 'abstractNumId'); if ($v -gt $maxA) { $maxA = $v } }
-                foreach ($x in $num.SelectNodes('/w:numbering/w:num', $nnsm)) { $v = [int](WAttr $x 'numId'); if ($v -gt $maxN) { $maxN = $v } }
-                foreach ($p in $paras) { $ni = Get-ParaNumInfo $p $nsm $info $defStyle; if ($ni.nid -and $ni.nid -ne '0') { $g = Get-ListLevelNode $num $nnsm $sty $snsm $ni.nid $ni.il; if ($g) { $use[$g.aid + '|' + $ni.il] = $true } } }
-            }
-            $newAbs = {
-                param($base)
-                $script:mA++
-                if ($base) { $c = $base.CloneNode($true); foreach ($x in @($c.SelectNodes('w:styleLink|w:numStyleLink|w:tmpl|w:nsid|w:name', $nnsm))) { [void]$c.RemoveChild($x) }; foreach ($x in @($c.SelectNodes('w:lvl/w:pStyle', $nnsm))) { [void]$x.ParentNode.RemoveChild($x) } }
-                else { $c = New-W $num 'abstractNum'; $ml = New-W $num 'multiLevelType'; Set-WAttr $ml 'val' 'multilevel'; [void]$c.AppendChild($ml) }
-                Set-WAttr $c 'abstractNumId' ([string]$script:mA)
-                $ns = New-W $num 'nsid'; Set-WAttr $ns 'val' ('{0:X8}' -f (0x5D400000 + $script:mA)); [void]$c.PrependChild($ns)
-                if (-not $base) { for ($z = 0; $z -le 8; $z++) { $d = $script:StyDefs[$(if ($z -le 7) { $z } else { 2 })]; Set-LevelShape $num $nnsm $c $z @{ fmt = $d[0]; txt = $d[1] } $null } }
-                $fn = SSN $num '/w:numbering/w:num' $nnsm; if ($fn) { [void]$num.DocumentElement.InsertBefore($c, $fn) } else { [void]$num.DocumentElement.AppendChild($c) }
-                $script:mN++; $nn = New-W $num 'num'; Set-WAttr $nn 'numId' ([string]$script:mN); $ai = New-W $num 'abstractNumId'; Set-WAttr $ai 'val' ([string]$script:mA); [void]$nn.AppendChild($ai)
-                $cl = SSN $num '/w:numbering/w:numIdMacAtCleanup' $nnsm; if ($cl) { [void]$num.DocumentElement.InsertBefore($nn, $cl) } else { [void]$num.DocumentElement.AppendChild($nn) }
-                return @{ abs = $c; aid = [string]$script:mA; nid = [string]$script:mN }
-            }
-            $script:mA = $maxA; $script:mN = $maxN
-            $made = @{}   # section -> the lists made for it (nid)
+            $cx = New-ListContext $doc $nsm $sty $snsm $num $nnsm $info $defStyle $paras
             $bySec = @{}; foreach ($m in $L) { if (-not $bySec.ContainsKey($m.Section)) { $bySec[$m.Section] = New-Object System.Collections.Generic.List[object] }; $bySec[$m.Section].Add($m) }
             foreach ($m in $todo) {
                 $p = $paras[$m.Main]; $w = [string]$m.Want
@@ -3525,25 +3557,7 @@ function Invoke-ModelStep([string]$orig, [string]$fixed) {
                 if ($isList) { $cand.Add([string]$ni.nid) }
                 $sec = $bySec[$m.Section]; $at = $sec.IndexOf($m)
                 for ($k = $at - 1; $k -ge 0; $k--) { $q = $paras[$sec[$k].Main]; if ($q.ParentNode -ne $p.ParentNode) { continue }; $qi = Get-ParaNumInfo $q $nsm $info $defStyle; if ($qi.nid -and $qi.nid -ne '0' -and -not $cand.Contains([string]$qi.nid)) { $cand.Add([string]$qi.nid) } }
-                $useNid = $null; $host1 = $null
-                foreach ($c in $cand) {
-                    $g = Get-ListLevelNode $num $nnsm $sty $snsm $c $lvN; if (-not $g) { continue }
-                    if (-not $host1) { $host1 = @{ nid = $c; g = $g } }
-                    $s2 = Get-LevelShape $g.lvl $lvN $nnsm
-                    if ($s2 -and $s2.fmt -ceq $shape.fmt -and $s2.txt -ceq $shape.txt) { $useNid = $c; break }
-                }
-                if (-not $useNid -and $host1) {
-                    # the list above has no such level in use: give it one, so parent and child stay ONE list
-                    foreach ($c in $cand) {
-                        if ($isList -and $c -eq [string]$ni.nid) { continue }
-                        $g = Get-ListLevelNode $num $nnsm $sty $snsm $c $lvN
-                        if ($g -and -not $g.over -and -not $use.ContainsKey($g.aid + '|' + $lvN)) { Set-LevelShape $num $nnsm $g.abs $lvN $shape $like; $useNid = $c; break }
-                    }
-                    if (-not $useNid) { $n1 = & $newAbs $host1.g.abs; Set-LevelShape $num $nnsm $n1.abs $lvN $shape $like; $useNid = $n1.nid }
-                }
-                if (-not $useNid) { $n1 = & $newAbs $null; Set-LevelShape $num $nnsm $n1.abs $lvN $shape $like; $useNid = $n1.nid }
-                Set-ParaNumPrDirect $doc $p $nsm ([string]$lvN) $useNid
-                $g = Get-ListLevelNode $num $nnsm $sty $snsm $useNid $lvN; if ($g) { $use[$g.aid + '|' + $lvN] = $true }
+                Set-ListLevel $cx $p $lvN $shape $like $cand $(if ($isList) { [string]$ni.nid } else { '' })
                 if ($mkLen -gt 0) { Remove-LeadingChars $p $nsm $mkLen; $nList++ } elseif ($isList) { $nLevel++ } else { $nList++ }
             }
             Write-Entry $zip 'word/document.xml' $doc.OuterXml
@@ -3817,6 +3831,7 @@ function Invoke-LearnedRules([string]$path) {
 }
 function Invoke-ApplyEdits([string]$path, [string]$editsPath, [switch]$NoBackup, [switch]$NoLearn) {
     $spec = (Get-Content -LiteralPath $editsPath -Raw -Encoding UTF8) | ConvertFrom-Json
+    $pg1 = @($spec.edits)[0]; if ($pg1 -and [string]$pg1.v -eq '2') { if ($pg1.json) { $pg1 = [string]$pg1.json | ConvertFrom-Json }; return (Invoke-PageEdits $path $pg1) }
     $edits = @($spec.edits | Sort-Object { [int]$_.q })
     if ($edits.Count -eq 0) { return [ordered]@{ ok = $false; error = 'No changes were sent.' } }
     $dir = [IO.Path]::GetDirectoryName($path); $base = [IO.Path]::GetFileNameWithoutExtension($path)
@@ -3931,6 +3946,135 @@ function Invoke-ApplyEdits([string]$path, [string]$editsPath, [switch]$NoBackup,
         return [ordered]@{ ok = $true; changed = $done; skipped = @($skipped.ToArray()); backup = $bk; learned = $learnedN; text = 'The text check passed: no words changed except the ones you renamed.' }
     } catch {
         try { Copy-Item -LiteralPath $bk -Destination $path -Force } catch { }
+        return [ordered]@{ ok = $false; error = ($_.Exception.Message + ' The file is as it was.') }
+    }
+}
+
+# ----------------------------------------------------------------- "Edit list levels" as a page (version 6.7)
+# The S4C Tools page shows the whole document like Word. OUTLINE also sends every paragraph (words, bold / italic, headings, list level, number,
+# page, and what the original showed); APPLY with v = 2 sets exactly the levels and numbers the page showed, then checks the saved file.
+# the original this file was made from: "<name>.docx" next to "<name> Remediated.docx" ('' when it is not there)
+function Get-OriginalOf([string]$path) {
+    $m = [regex]::Match([IO.Path]::GetFileNameWithoutExtension($path), '^(.+?) (?:Remediated|Fixed)(?: \(\d+\))?$', 'IgnoreCase')
+    if (-not $m.Success) { return '' }
+    $o = Join-Path ([IO.Path]::GetDirectoryName($path)) ($m.Groups[1].Value + '.docx')
+    if (Test-Path -LiteralPath $o -PathType Leaf) { return $o }
+    return ''
+}
+function Get-PageView([string]$path) {
+    if (-not (Get-LookEngine)) { throw ('The page view could not start on this PC (' + $script:LookLoadError + ')') }
+    $mp = Read-MainParas $path; $pages = [int[]]@()
+    if ($mp.hasPages) { $pages = [int[]]@($mp.paras | ForEach-Object { [int]$_.Page }) }
+    $o = Get-OriginalOf $path
+    try { return [S4CLook.Engine]::View($(if ($o) { $o } else { [NullString]::Value }), $path, $pages) }
+    catch { if ($o) { return [S4CLook.Engine]::View([NullString]::Value, $path, $pages) }; throw }
+}
+# the number of a line that is no longer a list, written as text in front of everything else, with the same tab / space after it as the list had
+function Add-TypedNumber($doc, $p, $nsm, [string]$label, [string]$suff) {
+    $nr = New-W $doc 'r'
+    foreach ($r in $p.SelectNodes('.//w:r', $nsm)) { if ($r.SelectSingleNode('w:t', $nsm)) { $rp = $r.SelectSingleNode('w:rPr', $nsm); if ($rp) { [void]$nr.AppendChild($rp.CloneNode($true)) }; break } }
+    $t = New-W $doc 't'; $t.InnerText = $label + $(if ($suff -eq 'space') { ' ' } else { '' })
+    $a = $doc.CreateAttribute('xml', 'space', 'http://www.w3.org/XML/1998/namespace'); $a.Value = 'preserve'; [void]$t.Attributes.Append($a)
+    [void]$nr.AppendChild($t); if ($suff -ne 'space' -and $suff -ne 'nothing') { [void]$nr.AppendChild((New-W $doc 'tab')) }
+    $pp = $p.SelectSingleNode('w:pPr', $nsm)
+    if ($pp) { [void]$p.InsertAfter($nr, $pp) } elseif ($p.FirstChild) { [void]$p.InsertBefore($nr, $p.FirstChild) } else { [void]$p.AppendChild($nr) }
+}
+function Invoke-PageEdits([string]$path, $spec) {
+    $edits = @($spec.edits | Sort-Object { [int]$_.m })
+    if ($edits.Count -eq 0) { return [ordered]@{ ok = $false; error = 'No changes were sent.' } }
+    if (-not (Get-LookEngine)) { return [ordered]@{ ok = $false; error = ('The changes could not be checked on this PC (' + $script:LookLoadError + '), so nothing was changed.') } }
+    $dir = [IO.Path]::GetDirectoryName($path); $base = [IO.Path]::GetFileNameWithoutExtension($path)
+    try { $tst = [IO.File]::Open($path, 'Open', 'ReadWrite', 'None'); $tst.Close() } catch { return [ordered]@{ ok = $false; error = 'The file is open in Word. Close it there, then save again. Your changes are still on this page.' } }
+    $bk = Join-Path $dir ($base + ' (before level edits).docx'); $bn = 2
+    while (Test-Path -LiteralPath $bk) { $bk = Join-Path $dir ($base + ' (before level edits ' + $bn + ').docx'); $bn++ }
+    $olBefore = $null; try { $olBefore = Get-OutlineData $path } catch { $olBefore = $null }
+    Copy-Item -LiteralPath $path -Destination $bk
+    $skipped = New-Object System.Collections.Generic.List[string]; $done = 0
+    $newText = New-Object 'System.Collections.Generic.Dictionary[int,string]'; $level = @{}; $typedLab = @{}
+    $squash = { param([string]$s) return ($s -replace '[\s\u00a0]+', '') }
+    try {
+        $zip = [IO.Compression.ZipFile]::Open($path, 'Update')
+        try {
+            $doc = New-XmlDoc (Read-Entry $zip 'word/document.xml'); $nsm = New-Ns $doc
+            $sty = New-XmlDoc (Read-Entry $zip 'word/styles.xml'); $snsm = New-Ns $sty
+            $nx = Read-Entry $zip 'word/numbering.xml'; if (-not $nx) { throw 'The file has no list definitions.' }
+            $num = New-XmlDoc $nx; $nnsm = New-Ns $num
+            $info = Get-StyleInfo $sty $snsm; $defStyle = Get-DefaultParaStyle $sty $snsm
+            $paras = Get-MainNodes $doc
+            $cx = New-ListContext $doc $nsm $sty $snsm $num $nnsm $info $defStyle $paras
+            $isHead = @{}; for ($i = 0; $i -lt $paras.Count; $i++) { $k = (Get-ParaKind $paras[$i] $nsm $info $defStyle).k; if ($k -eq 'head' -or $k -eq 'title') { $isHead[$i] = $true } }
+            foreach ($e in $edits) {
+                $i = [int]$e.m; $t0 = [string]$e.t0; $lab0 = ($t0.Trim() -replace '\s+', ' '); if ($lab0.Length -gt 40) { $lab0 = $lab0.Substring(0, 37) + '...' }
+                if ($i -lt 0 -or $i -ge $paras.Count -or $isHead.ContainsKey($i)) { $skipped.Add('"' + $lab0 + '": this line was not found in the file'); continue }
+                $p = $paras[$i]
+                if ($t0 -and -not (& $squash (Get-ParaText $p $nsm)).StartsWith((& $squash $t0), [StringComparison]::Ordinal)) { $skipped.Add('"' + $lab0 + '": the file changed since the page was opened, line left as it was'); continue }
+                if ($null -ne $e.text) { $newText[$i] = [string]$e.text }
+                $ni = Get-ParaNumInfo $p $nsm $info $defStyle; $cur = $null
+                if ($ni.nid -and $ni.nid -ne '0') { $cur = Get-ListLevelNode $num $nnsm $sty $snsm $ni.nid $ni.il }
+                $isList = [bool]$cur; $lv = [string]$e.lvl
+                if ($lv -eq '') { $done++; continue }
+                if ($lv -eq 'none' -or $lv -eq 'typed') {
+                    if ($isList) { Set-ParaNumPrDirect $doc $p $nsm '0' '0'; if ($lv -eq 'typed' -and [string]$e.label) { $sf = SSN $cur.lvl 'w:suff' $nnsm; Add-TypedNumber $doc $p $nsm ([string]$e.label) $(if ($sf) { WAttr $sf 'val' } else { 'tab' }); $typedLab[$i] = [string]$e.label } }
+                    $level[$i] = -1; $done++; continue
+                }
+                $L = [int]$lv; if ($L -lt 0 -or $L -gt 8) { $skipped.Add('"' + $lab0 + '": level out of range'); continue }
+                # the lists it can join: its own, then the ones above it up to the heading (same table cell only)
+                $cand = New-Object System.Collections.Generic.List[string]; if ($isList) { $cand.Add([string]$ni.nid) }
+                for ($j = $i - 1; $j -ge 0 -and -not $isHead.ContainsKey($j); $j--) { if ($paras[$j].ParentNode -ne $p.ParentNode) { continue }; $qi = Get-ParaNumInfo $paras[$j] $nsm $info $defStyle; if ($qi.nid -and $qi.nid -ne '0' -and -not $cand.Contains([string]$qi.nid)) { $cand.Add([string]$qi.nid) } }
+                # what it shows: the number style chosen on the page
+                $f = [string]$e.f; $shape = $null; $like = $null
+                if ($isList) { $shape = Get-LevelShape $cur.lvl $ni.il $nnsm; $like = $cur.lvl }
+                if ($f -ceq 'bul') {
+                    if (-not $shape -or $shape.fmt -ne 'bullet') {
+                        $shape = $null; $like = $null
+                        foreach ($c in $cand) { $g = Get-ListLevelNode $num $nnsm $sty $snsm $c $L; if ($g) { $s2 = Get-LevelShape $g.lvl $L $nnsm; if ($s2 -and $s2.fmt -eq 'bullet' -and (-not [string]$e.pat -or -not [string]$e.mk -or $s2.txt -ceq [string]$e.pat)) { $shape = $s2; $like = $g.lvl; break } } }
+                        if (-not $shape) { $shape = @{ fmt = 'bullet'; txt = $(if ([string]$e.pat) { [string]$e.pat } else { [string][char]0x2022 }) } }
+                    }
+                } elseif ($f) {
+                    $k0 = $f.TrimStart('('); if (-not $script:KindFmt.ContainsKey($k0)) { $skipped.Add('"' + $lab0 + '": number style not known'); continue }
+                    $want = @{ fmt = $script:KindFmt[$k0]; txt = [string]$e.pat }
+                    if (-not $shape -or $shape.fmt -cne $want.fmt -or $shape.txt -cne $want.txt) { $shape = $want; if ($like -and (WAttr (SSN $like 'w:numFmt' $nnsm) 'val') -eq 'bullet') { $like = $null } }
+                }
+                if (-not $shape) { $skipped.Add('"' + $lab0 + '": this kind of number cannot be moved to another level'); continue }
+                $mkLen = 0
+                if ([string]$e.mk -or -not $isList) {
+                    if ([string]$e.mk) { $mm = [regex]::Match((Get-ParaText $p $nsm), '^\s*' + [regex]::Escape([string]$e.mk) + '\s*'); if ($mm.Success) { $mkLen = $mm.Length } }
+                    if (-not $isList) { Remove-ParaDirect $p $nsm @('outlineLvl') }
+                }
+                Set-ListLevel $cx $p $L $shape $like $cand $(if ($isList) { [string]$ni.nid } else { '' })
+                if ($mkLen -gt 0) { Remove-LeadingChars $p $nsm $mkLen }
+                $level[$i] = $L; $done++
+            }
+            Write-Entry $zip 'word/document.xml' $doc.OuterXml
+            Write-Entry $zip 'word/numbering.xml' $num.OuterXml
+        } finally { $zip.Dispose() }
+        Repair-ZipFlags $path
+        foreach ($i in @($newText.Keys)) { if (-not [S4CLook.Engine]::SetText($path, $i, $newText[$i], [string]$typedLab[$i])) { $skipped.Add('The words of "' + $newText[$i].Substring(0, [math]::Min(40, $newText[$i].Length)) + '" could not be changed safely (a tab, picture or link is in the way)'); [void]$newText.Remove($i) } }
+        # the numbers: every list line keeps the number it had, except the ones the page changed
+        $wantN = [S4CLook.Engine]::ShownNumbers($bk); $touched = @{}; foreach ($k in $level.Keys) { $touched[$k] = $true }
+        if ($spec.want) { foreach ($pr in $spec.want.PSObject.Properties) { $wantN[[int]$pr.Name] = [string]$pr.Value; $touched[[int]$pr.Name] = $true } }
+        [void][S4CLook.Engine]::SetNumbers($path, $wantN)
+        # the look: indents, fonts and spacing stay as they were before these edits; only level and number may differ
+        $zr = [IO.Compression.ZipFile]::OpenRead($path); try { $d2 = New-XmlDoc (Read-Entry $zr 'word/document.xml'); $n2 = New-Ns $d2 } finally { $zr.Dispose() }
+        $pn = Get-MainNodes $d2; $allow = @($touched.Keys | Where-Object { $_ -lt $pn.Count } | ForEach-Object { Get-ParaText $pn[$_] $n2 })
+        [S4CLook.Engine]::SameOrder = $true
+        try { $lk = [S4CLook.Engine]::Run($bk, $path, [string[]]$allow, 5, $true) } finally { [S4CLook.Engine]::SameOrder = $false }
+        if ($lk.Error) { $skipped.Add('The look check stopped (' + $lk.Error + '): compare the file with the original by eye') }
+        else { $odd = @($lk.Log | Where-Object { $_.Status -eq 'Still different' -and [string]$_.Kind -notmatch '^(?i)(text|punctuation|list number$)' }); foreach ($o1 in @($odd | Select-Object -First 5)) { $skipped.Add('"' + $o1.Where + '" may look slightly different (' + ([string]$o1.Kind).ToLowerInvariant() + ')') }; if ($odd.Count -gt 5) { $skipped.Add('and ' + ($odd.Count - 5) + ' more') } }
+        $bad = [S4CLook.Engine]::SetNumbers($path, $wantN)
+        # check the saved file: words, levels, numbers
+        $w = [S4CLook.Engine]::WordsKept($bk, $path, $newText)
+        if ($w -ge 0) { throw ('The text check found a difference at line ' + ($w + 1) + ', so nothing was changed.') }
+        $shown = [S4CLook.Engine]::ShownNumbers($path)
+        $zr = [IO.Compression.ZipFile]::OpenRead($path); try { $d3 = New-XmlDoc (Read-Entry $zr 'word/document.xml'); $n3 = New-Ns $d3; $s3 = New-XmlDoc (Read-Entry $zr 'word/styles.xml'); $m3 = New-Ns $s3 } finally { $zr.Dispose() }
+        $i3 = Get-StyleInfo $s3 $m3; $f3 = Get-DefaultParaStyle $s3 $m3; $p3 = Get-MainNodes $d3; $offL = 0
+        foreach ($k in $level.Keys) { $kd = Get-ParaKind $p3[$k] $n3 $i3 $f3; $have = if ($kd.k -eq 'list') { [int]$kd.n - 1 } else { -1 }; if ($have -ne [int]$level[$k]) { $offL++ } }
+        if ($offL -gt 0) { throw ('' + $offL + ' line(s) did not get the level chosen on the page, so nothing was changed.') }
+        $offN = 0; foreach ($k in $wantN.Keys) { if ($shown.ContainsKey($k) -and (& $squash $shown[$k]) -cne (& $squash $wantN[$k]) -and $wantN[$k] -match '[A-Za-z0-9]') { $offN++; if ($offN -le 3) { $skipped.Add('Line ' + ($k + 1) + ' shows "' + $shown[$k] + '" and not "' + $wantN[$k] + '"') } } }
+        $learnedN = 0; if ($olBefore) { try { $learnedN = Add-LearnedFromEdits $olBefore $edits (Get-WfFormat $path) } catch { $learnedN = 0 } }
+        return [ordered]@{ ok = $true; changed = $done; skipped = @($skipped.ToArray()); backup = $bk; learned = $learnedN; text = $(if ($offN -gt 0) { 'Checked after saving: the words and levels are the ones shown on the page, but ' + $offN + ' number(s) are not.' } else { 'Checked after saving: the words, levels and numbers in the file are the ones shown on the page.' }) }
+    } catch {
+        try { Copy-Item -LiteralPath $bk -Destination $path -Force; Remove-Item -LiteralPath $bk -Force -ErrorAction SilentlyContinue } catch { }
         return [ordered]@{ ok = $false; error = ($_.Exception.Message + ' The file is as it was.') }
     }
 }
@@ -4132,7 +4276,7 @@ namespace S4CLook
         public XmlElement P; public int Main = -1;
         public string Style; public string NumId; public int Ilvl; public bool NumFromStyle;
         public Dictionary<string, string> PP; public Dictionary<string, string> PPInherited; public SortedDictionary<int, string> TabsInherited;
-        public string Label = ""; public string LabelSig = ""; public char Suff = '\0'; public Dictionary<string, string> LabelR;
+        public string Label = ""; public bool Unsure; public string LabelSig = ""; public char Suff = '\0'; public Dictionary<string, string> LabelR;
         public List<VChar> Chars = new List<VChar>();
         public string Text = "";      // text only (no label)
         public string Vis = "";       // label + suffix + text
@@ -4409,7 +4553,7 @@ namespace S4CLook
                 default: return n.ToString();
             }
         }
-        class NumState { public Dictionary<string, int[]> Cnt = new Dictionary<string, int[]>(); public HashSet<string> Seen = new HashSet<string>(); }
+        class NumState { public Dictionary<string, int[]> Cnt = new Dictionary<string, int[]>(); public HashSet<string> Seen = new HashSet<string>(); public Dictionary<string, bool[]> Imp = new Dictionary<string, bool[]>(); }
         static void Labels(Pkg pk, List<PInfo> paras)
         {
             var st = new NumState();
@@ -4418,7 +4562,8 @@ namespace S4CLook
                 if (pi.NumId == null) continue;
                 var ab = pk.AbsOf(pi.NumId); if (ab == null) { pi.NumId = null; continue; }
                 var key = A(ab, "abstractNumId") ?? "";
-                int[] c; if (!st.Cnt.TryGetValue(key, out c)) { c = new int[9]; for (int i = 0; i < 9; i++) c[i] = int.MinValue; st.Cnt[key] = c; }
+                int[] c; if (!st.Cnt.TryGetValue(key, out c)) { c = new int[9]; for (int i = 0; i < 9; i++) c[i] = int.MinValue; st.Cnt[key] = c; st.Imp[key] = new bool[9]; }
+                var imp = st.Imp[key];
                 var lvls = new XmlElement[9]; for (int i = 0; i < 9; i++) lvls[i] = pk.Lvl(pi.NumId, i);
                 if (!st.Seen.Contains(pi.NumId))
                 {
@@ -4430,12 +4575,14 @@ namespace S4CLook
                         int ol = Int(A(o, "ilvl") ?? "0"); var so = Kid(o, "startOverride");
                         var ovl = Kid(o, "lvl");
                         if (so == null && ovl != null) so = Kid(ovl, "start");
-                        if (so != null && ol >= 0 && ol < 9) { c[ol] = Int(A(so, "val") ?? "1") - 1; for (int j = ol + 1; j < 9; j++) c[j] = int.MinValue; }
+                        if (so != null && ol >= 0 && ol < 9) { c[ol] = Int(A(so, "val") ?? "1") - 1; for (int j = ol + 1; j < 9; j++) c[j] = int.MinValue; for (int j = ol; j < 9; j++) imp[j] = false; }
                     }
                 }
                 int L = pi.Ilvl;
                 var lv = lvls[L];
                 int start = 1; var se = Kid(lv, "start"); if (se != null) start = Int(A(se, "val") ?? "1");
+                pi.Unsure = c[L] == int.MinValue && imp[L];
+                for (int j = 0; j < 9; j++) { if (j < L) { if (c[j] == int.MinValue) imp[j] = true; } else imp[j] = false; }
                 c[L] = (c[L] == int.MinValue ? start - 1 : c[L]) + 1;
                 for (int j = L + 1; j < 9; j++)
                 {
@@ -4785,6 +4932,7 @@ namespace S4CLook
         }
 
         // ---------------------------------------------------------- the check
+        public static bool SameOrder;
         public static Result Run(string origPath, string remPath, string[] allowedLabelTexts, int maxRounds, bool fix)
         {
             var t0 = DateTime.Now;
@@ -4809,7 +4957,7 @@ namespace S4CLook
                     {
                         var rl = ReadPart(R, R.Get(n)); Fill(R, rl);
                         var ol = oParas[n];
-                        var pairs = Pair(ol, rl);
+                        var pairs = SameOrder && ol.Count == rl.Count ? Enumerable.Range(0, ol.Count).Select(i => new[] { i, i }).ToList() : Pair(ol, rl);
                         if (round == 1 && n == "word/document.xml")
                         {
                             res.ParasO = ol.Count; res.ParasR = rl.Count;
@@ -5087,8 +5235,9 @@ namespace S4CLook
             if (Key(ov) == Key(rv))
             {
                 // only spaces / tabs differ
-                string ot = (r.NumId != null && o.NumId == null) ? o.Text.TrimStart(' ', '\t') : o.Text;
-                if (r.NumId != null && o.NumId == null && r.Label.Length > 0 && ot.StartsWith(r.Label) && ot.Substring(r.Label.Length) .TrimStart(' ', '\t') == r.Text.TrimStart(' ', '\t'))
+                bool oPlain = o.NumId == null || o.Label.Length == 0;
+                string ot = (r.NumId != null && oPlain) ? o.Text.TrimStart(' ', '\t') : o.Text;
+                if (r.NumId != null && oPlain && r.Label.Length > 0 && ot.StartsWith(r.Label) && ot.Substring(r.Label.Length) .TrimStart(' ', '\t') == r.Text.TrimStart(' ', '\t'))
                 {
                     // the spaces / tabs right after a typed number: make the fixed file show exactly the same ones
                     var oo = o; var rr = r;
@@ -5168,7 +5317,7 @@ namespace S4CLook
                 Claim(r.P);
                 // the look of the typed spaces / tabs in the original (the first one after the typed number)
                 XmlElement srcRPr = null;
-                if (o.NumId == null) { int at = o.Text.StartsWith(r.Label) ? r.Label.Length : (LeadNumber(o.Text) ?? r.Label).Length; if (at < o.Chars.Count) srcRPr = Kid(o.Chars[at].Run, "rPr"); }
+                if (o.NumId == null || o.Label.Length == 0) { int at = o.Text.StartsWith(r.Label) ? r.Label.Length : (LeadNumber(o.Text) ?? r.Label).Length; if (at < o.Chars.Count) srcRPr = Kid(o.Chars[at].Run, "rPr"); }
                 else srcRPr = Kid(Kid(o.P, "pPr"), "rPr");
                 var lvl = R.Lvl(r.NumId, r.Ilvl); if (lvl == null) throw new Exception("no level");
                 var sfe = Kid(lvl, "suff"); var sv = sfe != null ? (A(sfe, "val") ?? "tab") : "tab";
@@ -5763,6 +5912,136 @@ int pl = L[k].Want[1] - '0'; if (pl > 8) pl = 8;
             int prev = 0; bool changed = L.Any(q => q.Want != q.Rule && (Starts(q.Want, 'H') || Starts(q.Rule, 'H')));
             if (changed) foreach (var m in L) { if (!Starts(m.Want, 'H')) continue; int h = m.Want[1] - '0'; if (h > prev + 1) { h = prev + 1; m.Want = "H" + h; } prev = h; }
         }
+
+        // ================================================================ "Edit list levels" as a page (version 6.7)
+        static string J(string s)
+        {
+            var b = new StringBuilder("\"");
+            foreach (char c in s) { if (c == '"' || c == '\\') b.Append('\\').Append(c); else if (c < 32 || c > 126) b.Append("\\u" + ((int)c).ToString("x4")); else b.Append(c); }
+            return b.Append("\"").ToString();
+        }
+        static List<PInfo> MainParas(Pkg pk) { var l = ReadPart(pk, pk.Get("word/document.xml")); Fill(pk, l); return l.Where(q => q.Main >= 0).ToList(); }
+        static string NumKind(Pkg pk, PInfo p)
+        {
+            if (p.NumId == null || p.Label.Length == 0) return "";
+            var lv = pk.Lvl(p.NumId, p.Ilvl); var t = A(Kid(lv, "lvlText"), "val") ?? ""; var k = FmtKind(lv);
+            if (k != "bul" && t.Replace("%" + (p.Ilvl + 1), "").Contains("%")) return "oth";   // "1.1": made of several levels
+            return k;
+        }
+        // every paragraph with text, as the page shows it. origPath may be null. pages = page of each main paragraph (or empty)
+        public static string View(string origPath, string fixedPath, int[] pages)
+        {
+            var R = Pkg.Load(fixedPath); var rl = MainParas(R); List<PInfo> ol = null; Pkg O = null;
+            if (origPath != null) { O = Pkg.Load(origPath); ol = MainParas(O); if (ol.Count != rl.Count) ol = null; }
+            var sb = new StringBuilder("{\"orig\":" + (ol != null ? "true" : "false") + ",\"p\":["); bool first = true;
+            var cells = new Dictionary<XmlNode, int>(); var ci = System.Globalization.CultureInfo.InvariantCulture;
+            for (int i = 0; i < rl.Count; i++)
+            {
+                var r = rl[i]; if (r.Text.Replace('\ufffc', ' ').Trim().Length == 0) continue;
+                int off = 0; if (r.NumId != null && r.Label.Length > 0) while (off < r.Text.Length && (r.Text[off] == ' ' || r.Text[off] == '\t')) off++;
+                var runs = new StringBuilder(); string cur = null; var acc = new StringBuilder(); double sz = 0; var cache = new Dictionary<XmlElement, Dictionary<string, string>>();
+                Action flush = () => { if (acc.Length > 0) { if (runs.Length > 0) runs.Append(","); runs.Append("[" + J(acc.ToString()) + "," + cur + "]"); acc.Clear(); } };
+                for (int k = off; k < r.Chars.Count; k++)
+                {
+                    var c = r.Chars[k]; Dictionary<string, string> q;
+                    if (!cache.TryGetValue(c.Run, out q)) { q = ResolveR(R, r.Style, Kid(c.Run, "rPr"), null); cache[c.Run] = q; }
+                    double z = Int(q["sz"]) / 2.0; if (z > sz) sz = z;
+                    string key = ((q["b"] == "1" ? 1 : 0) + (q["i"] == "1" ? 2 : 0)).ToString();
+                    if (key != cur) { flush(); cur = key; }
+                    acc.Append(c.C == '\t' || c.C == '\n' || c.C == '\f' || c.C == '\v' ? ' ' : c.C == '\ufffc' ? ' ' : c.C);
+                }
+                flush();
+                string kind = KindOf(R, r), lab = r.NumId != null ? r.Label.Trim() : "", olab = lab, otx = null; int op = Int(r.PP["ind.l"]) + Int(r.PP["ind.fl"]), oty = 0;
+                if (ol != null)
+                {
+                    var o = ol[i]; op = Int(o.PP["ind.l"]) + Int(o.PP["ind.fl"]); string core = o.Text;
+                    if (o.NumId != null && o.Label.Length > 0) olab = o.Label.Trim();
+                    else { var mm = MkRx.Match(o.Text); if (mm.Success && !(kind == "P" || kind[0] == 'H' || kind == "T")) { olab = mm.Value.Trim(); core = o.Text.Substring(mm.Length); oty = 1; } else olab = ""; }
+                    if (Key(core) != Key(r.Text)) otx = core.Replace('\t', ' ').Trim();
+                }
+                int cell = 0; for (var x = r.P.ParentNode; x != null; x = x.ParentNode) if (x.LocalName == "tc") { if (!cells.TryGetValue(x, out cell)) { cell = cells.Count + 1; cells[x] = cell; } break; }
+                string shd; r.PP.TryGetValue("shd", out shd);
+                sb.Append((first ? "" : ",") + "{\"m\":" + i + ",\"k\":" + J(kind) + ",\"f\":" + J(NumKind(R, r)) + ",\"lab\":" + J(lab) + ",\"olab\":" + J(olab) + ",\"r\":[" + runs + "],\"sz\":" + sz.ToString(ci)
+                    + ",\"op\":" + op + (oty == 1 ? ",\"ty\":1" : "") + (r.PP["jc"] == "center" ? ",\"c\":1" : "") + (string.IsNullOrEmpty(shd) ? "" : ",\"bar\":1") + (r.PP["pBdr.bottom"] != "" ? ",\"ln\":1" : "") + (cell > 0 ? ",\"cell\":" + cell : "")
+                    + (otx != null ? ",\"ot\":" + J(otx) : "") + (pages != null && i < pages.Length ? ",\"pg\":" + pages[i] : "") + "}");
+                first = false;
+            }
+            return sb.Append("]}").ToString();
+        }
+        // what every list line shows now: main paragraph number -> number / bullet
+        public static Dictionary<int, string> ShownNumbers(string path)
+        {
+            var R = Pkg.Load(path); var l = ReadPart(R, R.Get("word/document.xml")); Labels(R, l); var d = new Dictionary<int, string>();
+            foreach (var p in l) if (p.Main >= 0 && p.NumId != null && p.Label.Length > 0) d[p.Main] = p.Label.Trim();
+            return d;
+        }
+        // makes the list lines show exactly these numbers (a line that would show another one starts its list there). Returns the lines that could not be set.
+        // lines that different programs may number differently (their level so far only had deeper lines under it)
+        public static List<int> UnsureNumbers(string path)
+        {
+            var R = Pkg.Load(path); var l = ReadPart(R, R.Get("word/document.xml")); Labels(R, l);
+            return l.Where(p => p.Main >= 0 && p.Unsure && p.Label.Any(char.IsLetterOrDigit) && NumKind(R, p) != "bul" && NumKind(R, p) != "oth").Select(p => p.Main).ToList();
+        }
+        public static List<int> SetNumbers(string path, Dictionary<int, string> want)
+        {
+            var R = Pkg.Load(path); var bad = new List<int>(); bool dirty = false;
+            for (int round = 0; round < 1500; round++)
+            {
+                R.Reindex(); var l = ReadPart(R, R.Get("word/document.xml")); Labels(R, l); PInfo hit = null; string w = null;
+                foreach (var p in l)
+                {
+                    if (p.Main < 0 || p.NumId == null || p.Label.Length == 0 || bad.Contains(p.Main) || !want.TryGetValue(p.Main, out w)) continue;
+                    if (Key(p.Label) == Key(w) && !p.Unsure) continue;
+                    var k = NumKind(R, p); if (k == "bul" || k == "oth") { bad.Add(p.Main); continue; }
+                    hit = p; break;
+                }
+                if (hit == null) break;
+                // the paragraph carries its own list number (it may come from the style)
+                var pPr = PPrOf(hit.P); var np = Kid(pPr, "numPr");
+                if (np == null || Kid(np, "numId") == null) { if (np == null) { np = NewW(hit.P.OwnerDocument, "numPr"); Insert(pPr, np, PPrOrder); } np.RemoveAll(); var il = NewW(hit.P.OwnerDocument, "ilvl"); SetA(il, "val", hit.Ilvl.ToString()); np.AppendChild(il); var ni = NewW(hit.P.OwnerDocument, "numId"); SetA(ni, "val", hit.NumId); np.AppendChild(ni); }
+                try { MakeNumberFix(R, hit, w, l)(); dirty = true; } catch { bad.Add(hit.Main); }
+            }
+            if (dirty) { R.Dirty.Add("word/document.xml"); R.Dirty.Add("word/numbering.xml"); R.Save(path); }
+            return bad;
+        }
+        // changes only the words that differ, so bold / italic parts of the line keep their look
+        public static bool SetText(string path, int main, string text, string lead)
+        {
+            var R = Pkg.Load(path); var pi = MainParas(R).FirstOrDefault(q => q.Main == main); if (pi == null) return false;
+            Func<char, char> n = c => c == '\t' || c == '\n' || c == '\u00a0' || c == '\f' || c == '\v' || c == '\ufffc' ? ' ' : c;
+            string old = pi.Text; int off = 0; if (pi.NumId != null && pi.Label.Length > 0) while (off < old.Length && (old[off] == ' ' || old[off] == '\t')) off++;
+            if (!string.IsNullOrEmpty(lead) && off == 0)      // its number was just turned into typed text: only the words after it are changed
+            {
+                int q = 0; while (q < old.Length && char.IsWhiteSpace(old[q])) q++;
+                if (string.CompareOrdinal(old, q, lead, 0, lead.Length) == 0) { off = q + lead.Length; while (off < old.Length && (old[off] == ' ' || old[off] == '\t')) off++; }
+            }
+            int a = 0; while (off + a < old.Length && a < text.Length && n(old[off + a]) == n(text[a])) a++;
+            int z = 0; while (z < old.Length - off - a && z < text.Length - a && n(old[old.Length - 1 - z]) == n(text[text.Length - 1 - z])) z++;
+            string mid = text.Substring(a, text.Length - a - z).Replace('\u00a0', ' '); int from = off + a, to = old.Length - z;
+            for (int i = from; i < to; i++) if (pi.Chars[i].Src.LocalName != "t") return false;     // a tab, picture or note mark is never removed here
+            var at = from < to ? pi.Chars[from] : from > off ? pi.Chars[from - 1] : from < pi.Chars.Count ? pi.Chars[from] : null; if (at == null) return false;
+            if (mid.Length > 0 && at.Src.LocalName != "t") return false;
+            int pos = from < to || from == off ? at.Off : at.Off + 1; var host = (XmlElement)at.Src;
+            for (int i = to - 1; i >= from; i--) { var c = pi.Chars[i]; var t = (XmlElement)c.Src; t.InnerText = t.InnerText.Remove(c.Off, 1); }
+            if (mid.Length > 0) host.InnerText = host.InnerText.Insert(Math.Min(pos, host.InnerText.Length), mid);
+            foreach (var t in pi.Chars.Select(q => q.Src).OfType<XmlElement>().Where(q => q.LocalName == "t").Distinct()) t.SetAttribute("xml:space", "preserve");
+            R.Dirty.Add("word/document.xml"); R.Save(path); return true;
+        }
+        // the words of every paragraph, before and after: only the lines in newText may differ (and then only to that text). Returns the first line that breaks this, or -1
+        public static int WordsKept(string before, string after, Dictionary<int, string> newText)
+        {
+            var O = Pkg.Load(before); var ol = MainParas(O); var R = Pkg.Load(after); var rl = MainParas(R); if (ol.Count != rl.Count) return 0;
+            for (int i = 0; i < ol.Count; i++)
+            {
+                bool oL = ol[i].NumId != null && ol[i].Label.Length > 0, rL = rl[i].NumId != null && rl[i].Label.Length > 0;
+                string a = ol[i].Text, b = rl[i].Text; string w; if (newText.TryGetValue(i, out w)) { a = w; if (!rL && oL) b = MkRx.Replace(b, "", 1); if (Key(a.Replace('\u00a0', ' ')) != Key(b.Replace('\u00a0', ' ')) && Key(MkRx.Replace(a, "", 1)) != Key(b)) return i; continue; }
+                if (Key(a) == Key(b)) continue;
+                if (!oL && rL && Key(MkRx.Replace(a, "", 1)) == Key(b)) continue;      // a typed number became a list number
+                if (oL && !rL && Key(a) == Key(MkRx.Replace(b, "", 1))) continue;      // a list number became typed text
+                return i;
+            }
+            return -1;
+        }
     }
 }
 '@
@@ -5931,7 +6210,7 @@ try {
     if ($wfMode -eq 'OUTLINE' -or $wfMode -eq 'APPLY') {
         try {
             $tf = [IO.Path]::GetFullPath([string]@($files)[0])
-            if ($wfMode -eq 'OUTLINE') { $js = ConvertTo-Json -InputObject (Get-OutlineData $tf) -Depth 6 -Compress; $tag = 'Outline: ' }
+            if ($wfMode -eq 'OUTLINE') { $js = ConvertTo-Json -InputObject (Get-OutlineData $tf) -Depth 6 -Compress; $js = $js.Substring(0, $js.Length - 1) + ',"view":' + (Get-PageView $tf) + '}'; $tag = 'Outline: ' }
             else { $js = ConvertTo-Json -InputObject (Invoke-ApplyEdits $tf ([string]$env:WF_EDITS)) -Depth 6 -Compress; $tag = 'Applied: ' }
             # the answer goes to a file (UTF-8) so long lines and special characters cannot be cut or changed on the way to the page
             if ($env:WF_OUT_JSON) { [IO.File]::WriteAllText([string]$env:WF_OUT_JSON, $js, (New-Object Text.UTF8Encoding($false))); Write-Host ($tag + 'file') }
@@ -5971,7 +6250,9 @@ try {
             $script:ToolReport = @($rep)
             try { Invoke-ModelStep $f $out } catch { Write-Host ('  CHECK: the trained model could not run: ' + $_.Exception.Message) -ForegroundColor Yellow }
             try { Invoke-LearnedRules $out } catch { Write-Host ('  CHECK: learned corrections could not run: ' + $_.Exception.Message) -ForegroundColor Yellow }
+            Set-SureNumbers $out
             Invoke-LookCheck $f $out
+            Set-SureNumbers $out
             Write-Host ('  Saved: ' + $out) -ForegroundColor Green
             Add-WorkLog 'Word Fixer' $f $out
         } catch {
