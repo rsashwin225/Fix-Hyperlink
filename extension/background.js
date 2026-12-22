@@ -88,3 +88,35 @@ chrome.runtime.onInstalled.addListener(async (details) => {
     for (const t of await chrome.tabs.query({ url: APP + '*' })) chrome.tabs.reload(t.id);
   } catch (err) { /* nothing to reload */ }
 });
+
+// Reminders: once a day (after 9 am) tell the person about courses that are due tomorrow, today or late.
+const DUE_ALARM = 'assigner-due';
+function ensureAlarm() {
+  chrome.alarms.get(DUE_ALARM, (alarm) => {
+    if (!alarm) chrome.alarms.create(DUE_ALARM, { delayInMinutes: 1, periodInMinutes: 60 });
+  });
+}
+const ymd = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+async function checkDue() {
+  const now = new Date();
+  if (now.getHours() < 9) return;
+  const got = await chrome.storage.local.get(['assignerDue', 'assignerRemind', 'assignerNotified']);
+  if (got.assignerRemind === false) return;
+  const items = got.assignerDue || [];
+  const seen = got.assignerNotified || {};
+  const today = ymd(now);
+  const next = {};
+  for (const it of items) {
+    next[it.id] = seen[it.id] === today ? today : seen[it.id] || '';
+    if (seen[it.id] === today) continue;
+    const when = it.days < 0 ? 'overdue by ' + (-it.days) + (it.days === -1 ? ' day' : ' days') : it.days === 0 ? 'due today' : 'due tomorrow';
+    const left = it.pending !== null && it.pending !== undefined ? it.pending + ' of ' + it.total + ' files pending' : 'progress not checked yet';
+    chrome.notifications.create('assigner-' + it.id, { type: 'basic', iconUrl: 'icons/128.png', title: 'Assigner: ' + when, message: it.title + ' - ' + left });
+    next[it.id] = today;
+  }
+  await chrome.storage.local.set({ assignerNotified: next });
+}
+chrome.alarms.onAlarm.addListener((alarm) => { if (alarm.name === DUE_ALARM) checkDue(); });
+chrome.notifications.onClicked.addListener((id) => { chrome.notifications.clear(id); openApp(); });
+chrome.runtime.onInstalled.addListener(ensureAlarm);
+chrome.runtime.onStartup.addListener(ensureAlarm);

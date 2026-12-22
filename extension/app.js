@@ -35,7 +35,8 @@
     courseTitle: '',
     titleAuto: false,     // true while the title was filled in from analysed HTML
     chapters: [{ title: 'Chapter 1', words: [], ppts: [] }],
-    assignments: null     // generated preview, null when stale or not yet generated
+    assignments: null,    // generated preview, null when stale or not yet generated
+    manualEnds: null      // block ends set by dragging the dividers
   };
 
   const $ = (id) => document.getElementById(id);
@@ -278,8 +279,10 @@
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (!$('typeModal').hidden) finishType(null);
+    else if (!$('teamsModal').hidden) closeTeams();
     else if (!$('updateModal').hidden) closeUpdate();
     else if (!$('hoursModal').hidden) closeHours();
+    else if (!$('dashModal').hidden) closeDash();
     else if (!$('sheetModal').hidden) closeSheet();
     else if (!$('historyModal').hidden) closeHistory();
     else if (!$('introModal').hidden) closeIntro();
@@ -932,6 +935,7 @@
     try { sessionStorage.setItem('assigningAssistant.lastCapture', key); } catch (err) { /* not kept */ }
     lastHtml = html;
     lastKind = 'page';
+    showProgressNote(html);
     $('reanalyse').hidden = false;
     const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     setCaptureStatus('ready', 'Course page received at ' + time + ' (' + Math.round(html.length / 1024) + ' KB).');
@@ -1183,6 +1187,8 @@
 
   function invalidatePreview() {
     state.assignments = null;
+    state.manualEnds = null;
+    if (typeof refreshEffortOpt === 'function') { try { refreshEffortOpt(); } catch (err) { /* not ready */ } }
     $('messageBody').hidden = true;
     $('messageEmpty').hidden = false;
     updateNav();
@@ -1212,7 +1218,7 @@
     const prefix = [0];
     sizes.forEach((v) => prefix.push(prefix[prefix.length - 1] + v));
     const target = prefix[n] / k;
-    const better = (x, y) => x.max < y.max || (x.max === y.max && x.sq < y.sq - 1e-9);
+    const better = (x, y) => x.max < y.max - 1e-9 || (Math.abs(x.max - y.max) <= 1e-9 && x.sq < y.sq - 1e-9);
     // best[j][i]: best way to put the first i chapters into j blocks
     const best = [];
     for (let j = 0; j <= k; j++) best.push(new Array(n + 1).fill(null));
@@ -1255,21 +1261,28 @@
 
   // Chapter-wise: chapter by chapter, split into blocks with equal file counts (differ by at most one).
   // A chapter too big for one person is shared, and the message names where it is split (e.g. 15-1 to 15-7).
-  function distributeByChapter(members, chapters) {
+  function distributeByChapter(members, chapters, opt) {
     const load = {};
     members.forEach((m) => { load[m] = { word: 0, ppt: 0, chapters: [], parts: [] }; });
     const all = [];
     chapters.forEach((ch, ci) => chapterTasks(ch, ci).forEach((t) => { t.ci = ci; all.push(t); }));
     numberInGroups(all);
     const k = Math.min(members.length, all.length);
-    const base = Math.floor(all.length / Math.max(k, 1));
-    const extra = all.length - base * k;
+    let ends = opt && opt.ends && opt.ends.length === k && opt.ends[k - 1] === all.length ? opt.ends : null;
+    if (!ends && opt && opt.effort) ends = consecutiveBlocks(all.map(effortOf), k);
+    if (!ends) {
+      const base = Math.floor(all.length / Math.max(k, 1));
+      const extra = all.length - base * k;
+      ends = [];
+      let sum = 0;
+      for (let j = 0; j < k; j++) { sum += base + (j < extra ? 1 : 0); ends.push(sum); }
+    }
     const tasks = [];
     let at = 0;
     for (let j = 0; j < k; j++) {
       const m = members[j];
-      const slice = all.slice(at, at + base + (j < extra ? 1 : 0));
-      at += slice.length;
+      const slice = all.slice(at, ends[j]);
+      at = ends[j];
       slice.forEach((t) => {
         load[m][t.type === 'Word' ? 'word' : 'ppt'] += 1;
         if (!load[m].chapters.includes(t.chapter)) load[m].chapters.push(t.chapter);
@@ -1280,7 +1293,7 @@
     // Chapter-wise also names the kind of file (LPLN, ALC ...) so the message reads the same.
     const kindOf = fileLabeler(tasks);
     tasks.forEach((t) => { if (!t.label) t.label = kindOf(t); });
-    return { tasks: tasks, load: load };
+    return { tasks: tasks, load: load, ends: ends };
   }
 
   // Where a file sits: its part number from the name (15-3), or its place in the chapter.
@@ -1329,7 +1342,7 @@
 
   // File-wise: every Word file in chapter order, then every PowerPoint file in chapter order,
   // split into consecutive blocks with equal file counts (differ by at most one).
-  function distributeByFile(members, chapters) {
+  function distributeByFile(members, chapters, opt) {
     const load = {};
     members.forEach((m) => { load[m] = { word: 0, ppt: 0, chapters: [], parts: [] }; });
     const words = [];
@@ -1348,7 +1361,8 @@
     words.forEach((t, i) => { t.seq = i + 1; });
     ppts.forEach((t, i) => { t.seq = i + 1; });
     const all = words.concat(ppts);
-    const ends = consecutiveBlocks(all.map(() => 1), members.length);
+    const kk = Math.min(members.length, all.length);
+    const ends = opt && opt.ends && opt.ends.length === kk && opt.ends[kk - 1] === all.length ? opt.ends : consecutiveBlocks(all.map((t) => (opt && opt.effort ? effortOf(t) : 1)), members.length);
     const tasks = [];
     let start = 0;
     ends.forEach((end, j) => {
@@ -1370,7 +1384,7 @@
       });
       start = end;
     });
-    return { tasks: tasks, load: load };
+    return { tasks: tasks, load: load, ends: ends };
   }
 
   function rangeText(l) {
@@ -1389,7 +1403,7 @@
     return list[0] + ' to ' + list[list.length - 1] + ' (' + list.length + ' chapters)';
   }
 
-  function renderPreview() {
+  function renderPreview(light) {
     const a = state.assignments;
     $('summaryGrid').innerHTML = [
       ['Team members', a.members.length],
@@ -1409,10 +1423,14 @@
     collapsible($('workloadBody'), 'workload', 'members', $('workloadBody').closest('.table-wrap'));
     $('previewWrap').hidden = false;
     updateNav();
-    // Motion: numbers count up, rows slide in one after another.
-    $('summaryGrid').querySelectorAll('strong').forEach((el) => countUp(el));
-    $('workloadBody').querySelectorAll('tr').forEach((tr, i) => reveal(tr, i));
-    $('workloadBody').querySelectorAll('td.num').forEach((el) => countUp(el));
+    // Motion: numbers count up, rows slide in one after another (not while the split is being adjusted).
+    if (!light) {
+      $('summaryGrid').querySelectorAll('strong').forEach((el) => countUp(el));
+      $('workloadBody').querySelectorAll('tr').forEach((tr, i) => reveal(tr, i));
+      $('workloadBody').querySelectorAll('td.num').forEach((el) => countUp(el));
+    }
+    renderSplit();
+    renderForecast();
     renderMessage();
   }
 
@@ -1697,8 +1715,17 @@
 
     const members = state.selected.slice();
     const method = selectedMethod();
-    const dist = method === 'file' ? distributeByFile(members, chapters) : distributeByChapter(members, chapters);
+    const useEffort = !$('effortOn').disabled && $('effortOn').checked;
+    if (useEffort) EFFORT = effortModel();
+    const opt = { effort: useEffort, ends: state.manualEnds };
+    const dist = method === 'file' ? distributeByFile(members, chapters, opt) : distributeByChapter(members, chapters, opt);
+    const manual = !!(opt.ends && dist.ends && opt.ends.join() === dist.ends.join());
+    if (!manual) state.manualEnds = null;
     state.assignments = {
+      ends: dist.ends,
+      manual: manual,
+      effort: useEffort,
+      effortRates: useEffort ? { word: EFFORT.word, ppt: EFFORT.ppt } : null,
       method: method,
       courseTitle: state.courseTitle.trim(),
       assignedBy: assignedBy,
@@ -1804,7 +1831,7 @@
   });
 
   $('dueDate').addEventListener('change', invalidatePreview);
-  $('generate').addEventListener('click', generateAssignments);
+  $('generate').addEventListener('click', () => { state.manualEnds = null; generateAssignments(); });
   document.querySelectorAll('input[name="method"]').forEach((r) => r.addEventListener('change', () => {
     try { localStorage.setItem(METHOD_KEY, selectedMethod()); } catch (err) { /* not saved */ }
     invalidatePreview();
@@ -1896,7 +1923,7 @@
 
   const HISTORY_KEY = 'assigner.history.v1';
   const readHistory = () => { try { const h = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]'); return Array.isArray(h) ? h : []; } catch (err) { return []; } };
-  const writeHistory = (h) => { try { localStorage.setItem(HISTORY_KEY, JSON.stringify(h)); return true; } catch (err) { return false; } };
+  const writeHistory = (h) => { try { localStorage.setItem(HISTORY_KEY, JSON.stringify(h)); historyChanged(); return true; } catch (err) { return false; } };
 
   function saveToHistory() {
     const a = state.assignments;
@@ -2007,6 +2034,7 @@
         '<tr><th scope="row">Team</th><td>' + esc(r.members.map((m) => m.name).join(', ')) + '</td></tr>' +
         '<tr><th scope="row">Files</th><td>' + r.wordCount + ' Word, ' + r.pptCount + ' PowerPoint</td></tr>' +
         '<tr><th scope="row">Working hours</th><td>' + hoursText(r) + '</td></tr>' +
+        '<tr><th scope="row">Progress</th><td>' + progressHtml(r) + '</td></tr>' +
       '</tbody></table>' +
       '<h4 class="hist-sub">Teams message</h4><div class="hist-msg">' + r.messageHtml + '</div>' +
       '</details>';
@@ -2025,6 +2053,7 @@
         '<button type="button" class="btn small" data-h="view">View Excel report</button>' +
         '<button type="button" class="btn small" data-h="excel">Download Excel</button>' +
         '<button type="button" class="btn small" data-h="hours">Working hours</button>' +
+        '<button type="button" class="btn small" data-h="remind">Copy reminder</button>' +
         '<button type="button" class="btn small danger" data-h="delete">Delete</button>' +
       '</div>' +
       '<p id="histMsg2" class="notice" role="status" hidden></p>' +
@@ -2200,9 +2229,9 @@
 
   /* ---------- Check for updates: reads the latest version from GitHub and rewrites the extension folder ---------- */
 
-  const UPDATE_REPO_DEFAULT = 'rsashwin225/Fix-Hyperlink';  // "owner/repository" — the update checker looks at this repo's assigner-tool branch first
+  const UPDATE_REPO_DEFAULT = 'rsashwin225/Fix-Hyperlink';              // "owner/repository", set when the repository is known
   const UPDATE_REPO_KEY = 'assigner.updateRepo.v1';
-  const APP_VERSION = '2.1.1';
+  const APP_VERSION = '2.2.0';
   const inExtension = typeof chrome !== 'undefined' && !!(chrome.runtime && chrome.runtime.id);
   const myVersion = () => { try { return inExtension ? chrome.runtime.getManifest().version : APP_VERSION; } catch (err) { return APP_VERSION; } };
   const updModal = $('updateModal');
@@ -2412,6 +2441,635 @@
     runCheck();
   });
 
+
+  /* ================= Effort, split bar, estimates, progress, reminders, Teams, dashboard ================= */
+
+  const dayMs = 864e5;
+  const isoOf = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const store = {
+    get: (k) => { try { return localStorage.getItem(k); } catch (err) { return null; } },
+    set: (k, v) => { try { localStorage.setItem(k, v); return true; } catch (err) { return false; } }
+  };
+
+  /* ---------- Effort: how long a Word file and a PowerPoint file take, from the saved Working hours ---------- */
+
+  let EFFORT = { word: 1, ppt: 1 };
+  const effortOf = (t) => (t.type === 'Word' ? EFFORT.word : EFFORT.ppt);
+  let effortCache = { raw: null, val: null };
+  function effortModel() {
+    let raw = null;
+    try { raw = localStorage.getItem(HISTORY_KEY); } catch (err) { raw = null; }
+    if (effortCache.raw === raw && effortCache.val) return effortCache.val;
+    let wh = 0; let wn = 0; let ph = 0; let pn = 0;
+    readHistory().forEach((r) => {
+      if (!r.hours) return;
+      if (r.hours.word > 0 && r.wordCount > 0) { wh += r.hours.word; wn += r.wordCount; }
+      if (r.hours.ppt > 0 && r.pptCount > 0) { ph += r.hours.ppt; pn += r.pptCount; }
+    });
+    effortCache = { raw: raw, val: { word: wn ? wh / wn : 0, ppt: pn ? ph / pn : 0 } };
+    return effortCache.val;
+  }
+
+  function refreshEffortOpt() {
+    const box = $('effortOn');
+    const m = effortModel();
+    const ch = included();
+    const hasBoth = sumBy(ch, 'words') > 0 && sumBy(ch, 'ppts') > 0;
+    const usable = m.word > 0 && m.ppt > 0 && hasBoth;
+    box.disabled = !usable;
+    if (!usable) box.checked = false;
+    $('effortHelp').textContent = usable
+      ? 'From your history, a Word file takes about ' + hrs(m.word) + ' h and a PowerPoint file about ' + hrs(m.ppt) + ' h, so everyone gets about the same hours.'
+      : (m.word > 0 && m.ppt > 0
+        ? 'Only matters when the course has both Word and PowerPoint files.'
+        : 'Needs Working hours saved for a few past courses that had both Word and PowerPoint files (History, then Working hours).');
+  }
+  $('effortOn').addEventListener('change', () => { state.manualEnds = null; invalidatePreview(); });
+
+  /* ---------- Balance the split: drag the dividers ---------- */
+
+  const SPLIT_COLORS = ['#4f86e8', '#d99a2b', '#34a98a', '#c7578f', '#8571e0', '#d0653c', '#3fa7c0', '#97ad3c', '#bf4f63'];
+  let splitDrag = null;
+
+  const splitWeights = (a) => a.tasks.map((t) => (a.effort && a.effortRates ? (t.type === 'Word' ? a.effortRates.word : a.effortRates.ppt) : 1));
+
+  function splitMemberHours(a, model, m) {
+    const l = a.load[m];
+    if ((l.word && !(model.word > 0)) || (l.ppt && !(model.ppt > 0))) return null;
+    return l.word * model.word + l.ppt * model.ppt;
+  }
+
+  function renderSplit() {
+    const a = state.assignments;
+    const bar = $('splitBar');
+    const k = a.ends.length;
+    const showHandles = k > 1;
+    bar.innerHTML = '';
+    for (let j = 0; j < k; j++) {
+      const seg = document.createElement('div');
+      seg.className = 'split-seg';
+      seg.dataset.j = j;
+      seg.style.background = SPLIT_COLORS[j % SPLIT_COLORS.length];
+      seg.innerHTML = '<span class="split-name"></span><span class="split-count"></span>';
+      bar.appendChild(seg);
+    }
+    if (showHandles) {
+      for (let j = 0; j < k - 1; j++) {
+        const hnd = document.createElement('button');
+        hnd.type = 'button';
+        hnd.className = 'split-handle';
+        hnd.dataset.j = j;
+        hnd.setAttribute('role', 'slider');
+        hnd.innerHTML = '<span aria-hidden="true"></span>';
+        bar.appendChild(hnd);
+      }
+    }
+    $('splitHelp').hidden = !showHandles;
+    layoutSplit(a.ends);
+    $('resetSplit').hidden = !a.manual;
+  }
+
+  // Sizes and labels for a given set of block ends (used while dragging, before anything is saved).
+  function layoutSplit(ends) {
+    const a = state.assignments;
+    const model = effortModel();
+    const w = splitWeights(a);
+    const prefix = [0];
+    w.forEach((v) => prefix.push(prefix[prefix.length - 1] + v));
+    const total = prefix[prefix.length - 1] || 1;
+    const bar = $('splitBar');
+    let start = 0;
+    const parts = [];
+    ends.forEach((end, j) => {
+      const seg = bar.querySelector('.split-seg[data-j="' + j + '"]');
+      if (!seg) return;
+      const mine = a.tasks.slice(start, end);
+      const word = mine.filter((t) => t.type === 'Word').length;
+      const ppt = mine.length - word;
+      const hrsText = (!word || model.word > 0) && (!ppt || model.ppt > 0) && (model.word > 0 || model.ppt > 0) ? ' \u00B7 ~' + hrs(word * model.word + ppt * model.ppt) + ' h' : '';
+      seg.style.flexGrow = String(Math.max(prefix[end] - prefix[start], 0.0001));
+      seg.querySelector('.split-name').textContent = a.members[j];
+      seg.querySelector('.split-count').textContent = mine.length + (mine.length === 1 ? ' file' : ' files') + hrsText;
+      seg.title = a.members[j] + ': ' + mine.length + ' files (' + word + ' Word, ' + ppt + ' PowerPoint)' + hrsText.replace(' \u00B7', ',');
+      parts.push(a.members[j] + ' ' + mine.length);
+      const hnd = bar.querySelector('.split-handle[data-j="' + j + '"]');
+      if (hnd) {
+        hnd.style.left = (prefix[end] / total * 100) + '%';
+        hnd.setAttribute('aria-valuemin', String((j ? ends[j - 1] : 0) + 1));
+        hnd.setAttribute('aria-valuemax', String(ends[j + 1] - 1));
+        hnd.setAttribute('aria-valuenow', String(end));
+        hnd.setAttribute('aria-valuetext', a.members[j] + ' ' + mine.length + ' files, ' + a.members[j + 1] + ' ' + (ends[j + 1] - end) + ' files');
+        hnd.setAttribute('aria-label', 'Divider between ' + a.members[j] + ' and ' + a.members[j + 1]);
+        hnd.title = 'Drag to move work between ' + a.members[j] + ' and ' + a.members[j + 1];
+      }
+      start = end;
+    });
+    $('splitInfo').textContent = (a.manual || splitDrag ? 'Your split: ' : 'Recommended split: ') + parts.join(', ') + (a.effort ? ' (bars show hours)' : '') + '.';
+  }
+
+  function applyEnds(ends, focusJ) {
+    const a = state.assignments;
+    if (!a) return;
+    const chapters = included();
+    const opt = { ends: ends.slice(), effort: !!a.effort };
+    if (a.effort && a.effortRates) EFFORT = a.effortRates;
+    const dist = a.method === 'file' ? distributeByFile(a.members, chapters, opt) : distributeByChapter(a.members, chapters, opt);
+    a.tasks = dist.tasks;
+    a.load = dist.load;
+    a.ends = dist.ends;
+    a.manual = true;
+    state.manualEnds = dist.ends.slice();
+    renderPreview(true);
+    if (focusJ !== undefined) { const f = $('splitBar').querySelector('.split-handle[data-j="' + focusJ + '"]'); if (f) f.focus(); }
+  }
+
+  (function wireSplit() {
+    const bar = $('splitBar');
+    const bounds = (ends, j) => ({ lo: (j ? ends[j - 1] : 0) + 1, hi: ends[j + 1] - 1 });
+    bar.addEventListener('pointerdown', (e) => {
+      const hnd = e.target.closest('.split-handle');
+      if (!hnd || !state.assignments) return;
+      e.preventDefault();
+      try { hnd.setPointerCapture(e.pointerId); } catch (err) { /* not needed */ }
+      splitDrag = { j: Number(hnd.dataset.j), ends: state.assignments.ends.slice(), start: state.assignments.ends.slice() };
+      hnd.classList.add('dragging');
+      hnd.focus();
+    });
+    bar.addEventListener('pointermove', (e) => {
+      if (!splitDrag) return;
+      const a = state.assignments;
+      const rect = bar.getBoundingClientRect();
+      const w = splitWeights(a);
+      const prefix = [0];
+      w.forEach((v) => prefix.push(prefix[prefix.length - 1] + v));
+      const target = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)) * prefix[prefix.length - 1];
+      const { lo, hi } = bounds(splitDrag.ends, splitDrag.j);
+      if (hi < lo) return;
+      let best = lo;
+      for (let i = lo; i <= hi; i++) if (Math.abs(prefix[i] - target) < Math.abs(prefix[best] - target)) best = i;
+      if (best === splitDrag.ends[splitDrag.j]) return;
+      splitDrag.ends[splitDrag.j] = best;
+      layoutSplit(splitDrag.ends);
+    });
+    const finish = () => {
+      if (!splitDrag) return;
+      const d = splitDrag;
+      splitDrag = null;
+      bar.querySelectorAll('.dragging').forEach((x) => x.classList.remove('dragging'));
+      if (d.ends.join() !== d.start.join()) applyEnds(d.ends, d.j);
+    };
+    bar.addEventListener('pointerup', finish);
+    bar.addEventListener('pointercancel', finish);
+    bar.addEventListener('keydown', (e) => {
+      const hnd = e.target.closest('.split-handle');
+      if (!hnd || !state.assignments) return;
+      const step = e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -1 : e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : 0;
+      if (!step) return;
+      e.preventDefault();
+      const j = Number(hnd.dataset.j);
+      const ends = state.assignments.ends.slice();
+      const { lo, hi } = bounds(ends, j);
+      const next = Math.min(hi, Math.max(lo, ends[j] + step * (e.shiftKey ? 5 : 1)));
+      if (next === ends[j]) return;
+      ends[j] = next;
+      applyEnds(ends, j);
+    });
+    $('resetSplit').addEventListener('click', () => {
+      state.manualEnds = null;
+      generateAssignments();
+      const f = $('splitBar').querySelector('.split-handle');
+      if (f) f.focus(); else $('resetSplit').blur();
+    });
+  })();
+
+  /* ---------- Estimated finish ---------- */
+
+  const HPD_KEY = 'assigner.hpd.v1';
+  const getHpd = () => { const v = parseFloat(store.get(HPD_KEY)); return v >= 1 && v <= 24 ? v : 6; };
+  const toWorkday = (d) => { const x = new Date(d); while (x.getDay() === 0 || x.getDay() === 6) x.setDate(x.getDate() + 1); return x; };
+  function readyDate(hours, hpd) {
+    let days = Math.max(1, Math.ceil(hours / hpd - 1e-9));
+    let d = toWorkday(new Date());
+    while (days > 1) { d.setDate(d.getDate() + 1); d = toWorkday(d); days--; }
+    return d;
+  }
+  const fmtDay = (d) => d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+
+  function renderForecast() {
+    const a = state.assignments;
+    const model = effortModel();
+    const needW = a.wordCount > 0;
+    const needP = a.pptCount > 0;
+    const ok = (!needW || model.word > 0) && (!needP || model.ppt > 0);
+    $('forecastTable').hidden = !ok;
+    $('forecastRow').hidden = !ok;
+    $('useSuggested').hidden = true;
+    if (!ok) {
+      $('forecastNote').textContent = 'Estimates appear once Working hours are saved for past courses with the same kinds of file (History, then Working hours).';
+      return;
+    }
+    const hpd = getHpd();
+    $('hoursPerDay').value = hpd;
+    let latest = null;
+    let late = 0;
+    $('forecastBody').innerHTML = a.members.filter((m) => a.load[m].word + a.load[m].ppt > 0).map((m) => {
+      const l = a.load[m];
+      const hours = l.word * model.word + l.ppt * model.ppt;
+      const ready = readyDate(hours, hpd);
+      if (!latest || ready > latest) latest = ready;
+      const after = a.dueDate && isoOf(ready) > a.dueDate;
+      if (after) late++;
+      return '<tr><td>' + esc(m) + '</td><td class="num">' + hrs(hours) + '</td><td>' + esc(fmtDay(ready)) + (after ? ' <span class="late">after the due date</span>' : '') + '</td></tr>';
+    }).join('');
+    let note = 'Based on your history (about ' + (needW ? hrs(model.word) + ' h per Word file' : '') + (needW && needP ? ' and ' : '') + (needP ? hrs(model.ppt) + ' h per PowerPoint file' : '') + '), counting Monday to Friday.';
+    if (latest) {
+      const iso = isoOf(latest);
+      if (!a.dueDate) note += ' Suggested due date: ' + formatDate(iso) + '.';
+      else if (late) note += ' ' + late + (late === 1 ? ' member' : ' members') + ' would finish after the due date. Suggested: ' + formatDate(iso) + '.';
+      else note += ' Everyone is expected to finish before the due date.';
+      const btn = $('useSuggested');
+      btn.hidden = !(!a.dueDate || late);
+      btn.dataset.iso = iso;
+      btn.textContent = 'Use ' + formatDate(iso) + ' as the due date';
+    }
+    $('forecastNote').textContent = note;
+  }
+  $('hoursPerDay').addEventListener('change', () => {
+    const v = parseFloat($('hoursPerDay').value);
+    if (v >= 1 && v <= 24) store.set(HPD_KEY, String(v));
+    if (state.assignments) renderForecast();
+  });
+  $('useSuggested').addEventListener('click', () => {
+    const iso = $('useSuggested').dataset.iso;
+    if (!iso || !state.assignments) return;
+    $('dueDate').value = iso;
+    state.assignments.dueDate = iso;
+    renderPreview(true);
+  });
+
+  /* ---------- Progress: read which files are done from the Ninja Scout course page ---------- */
+
+  function parseProgress(html) {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const files = {};
+    doc.querySelectorAll('.fcard').forEach((el) => {
+      const n = el.querySelector('.fcard__name');
+      const name = cleanText(n ? n.textContent : el.getAttribute('data-name'));
+      if (!name) return;
+      const done = el.getAttribute('data-state') === 'done' || el.classList.contains('fcard--done');
+      const who = cleanText((el.querySelector('.fcard__who') || {}).textContent || '').replace(/^completed by\s*/i, '');
+      const key = name.toLowerCase();
+      if (!files[key] || done) files[key] = { name: name, done: done, by: done ? who : '' };
+    });
+    return files;
+  }
+
+  function progressOf(rec) {
+    const tasks = (rec.assignment && rec.assignment.tasks) || [];
+    if (!rec.progress || !tasks.length) return null;
+    const done = rec.progress.done || {};
+    const people = rec.members.map((m) => m.name);
+    const per = people.map((name) => {
+      const mine = tasks.filter((t) => t.assignee === name);
+      const fin = mine.filter((t) => Object.prototype.hasOwnProperty.call(done, String(t.file).toLowerCase()));
+      return { name: name, total: mine.length, done: fin.length, pending: mine.filter((t) => fin.indexOf(t) < 0) };
+    });
+    const total = tasks.length;
+    const fin = per.reduce((n, p) => n + p.done, 0);
+    return { total: total, done: fin, per: per, at: rec.progress.at };
+  }
+
+  // Called with every course page that arrives: updates the newest matching assignment in History.
+  function recordProgress(html) {
+    const files = parseProgress(html);
+    if (!Object.keys(files).length) return null;
+    const h = readHistory();
+    let best = null;
+    h.forEach((r) => {
+      const tasks = r.assignment && r.assignment.tasks;
+      if (!tasks || !tasks.length) return;
+      const hit = tasks.filter((t) => files[String(t.file).toLowerCase()]).length;
+      if (hit / tasks.length >= 0.5 && (!best || new Date(r.savedAt) > new Date(best.savedAt))) best = r;
+    });
+    if (!best) return null;
+    const done = {};
+    Object.keys(files).forEach((k) => { if (files[k].done) done[k] = files[k].by || ''; });
+    best.progress = { at: new Date().toISOString(), done: done };
+    writeHistory(h);
+    return best;
+  }
+
+  let progressRec = null;
+  function showProgressNote(html) {
+    try {
+      const rec = recordProgress(html);
+      if (!rec) return;
+      const p = progressOf(rec);
+      progressRec = rec;
+      $('progressText').textContent = 'Progress updated for "' + rec.title + '": ' + p.done + ' of ' + p.total + ' files are done.';
+      $('progressNote').hidden = false;
+    } catch (err) { /* progress is a bonus, never blocks the page */ }
+  }
+  $('progressView').addEventListener('click', () => {
+    if (!progressRec) return;
+    openHistory();
+    showHistDetail(titleKey(progressRec.title), progressRec.id);
+  });
+
+  const meter = (pct, label) => '<span class="meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + pct + '" aria-label="' + esc(label) + '"><span style="width:' + pct + '%"></span></span>';
+
+  function progressHtml(r) {
+    if (!r.assignment || !r.assignment.tasks) return '<span class="hist-times" style="margin-left:0">Not available for an Excel import</span>';
+    const p = progressOf(r);
+    if (!p) return '<span class="hist-times" style="margin-left:0">Not checked yet. Open the course page in Ninja Scout and click the Assigner logo.</span>';
+    const pct = Math.round(p.done / p.total * 100);
+    return '<div class="prog"><div class="prog-line"><strong>' + p.done + ' of ' + p.total + ' done (' + pct + '%)</strong> <span class="hist-times">checked ' + esc(fmtStamp(p.at)) + '</span></div>' +
+      meter(pct, 'Overall progress') +
+      '<ul class="prog-list">' + p.per.map((m) => {
+        const mp = m.total ? Math.round(m.done / m.total * 100) : 0;
+        return '<li><span class="prog-name">' + esc(m.name) + '</span>' + meter(mp, m.name + ' progress') + '<span class="prog-n">' + m.done + ' of ' + m.total + '</span></li>';
+      }).join('') + '</ul></div>';
+  }
+
+  function reminderText(rec) {
+    const p = progressOf(rec);
+    const due = rec.dueDate ? ' The due date is ' + formatDate(rec.dueDate) + '.' : '';
+    const lines = ['Hi team, a gentle reminder about "' + rec.title + '".' + due];
+    if (p) {
+      const open = p.per.filter((m) => m.pending.length);
+      if (!open.length) return 'All files of "' + rec.title + '" are done. Thank you!';
+      lines.push('Still pending:');
+      open.forEach((m) => lines.push('- ' + m.name + ': ' + m.pending.length + (m.pending.length === 1 ? ' file' : ' files') + ' (' + shortFiles(rec.assignment, m.name) + ')'));
+    } else {
+      lines.push('Please share the status of your files:');
+      rec.members.forEach((m) => lines.push('- ' + m.name + ': ' + m.range));
+    }
+    lines.push('Thank you!');
+    return lines.join('\n');
+  }
+
+  /* ---------- Reminders: what is due soon or late ---------- */
+
+  const REMIND_KEY = 'assigner.remind.v1';
+  function dueItems() {
+    const today = new Date(todayISO() + 'T00:00:00');
+    const out = [];
+    readHistory().forEach((r) => {
+      if (!r.dueDate) return;
+      const days = Math.round((new Date(r.dueDate + 'T00:00:00') - today) / dayMs);
+      if (days > 1 || days < -14) return;
+      const p = progressOf(r);
+      if (p && p.done >= p.total) return;
+      out.push({ id: r.id, title: r.title, due: r.dueDate, days: days, pending: p ? p.total - p.done : null, total: p ? p.total : r.wordCount + r.pptCount });
+    });
+    return out.sort((x, y) => x.days - y.days);
+  }
+  const dueWord = (d) => (d < 0 ? 'overdue by ' + (-d) + (d === -1 ? ' day' : ' days') : d === 0 ? 'due today' : 'due tomorrow');
+
+  function updateDue() {
+    const items = dueItems();
+    const text = items.slice(0, 3).map((i) => i.title + ' (' + dueWord(i.days) + (i.pending !== null ? ', ' + i.pending + ' of ' + i.total + ' files pending' : '') + ')').join(' \u00B7 ') + (items.length > 3 ? ' \u00B7 and ' + (items.length - 3) + ' more' : '');
+    $('dueText').textContent = items.length ? 'Needs attention: ' + text : '';
+    $('dueNote').hidden = !items.length;
+    if (inExtension && chrome.storage && chrome.storage.local) {
+      try { chrome.storage.local.set({ assignerDue: items, assignerRemind: store.get(REMIND_KEY) !== 'off' }); } catch (err) { /* reminders are optional */ }
+    }
+  }
+  $('dueView').addEventListener('click', openHistory);
+
+  // Whenever History is written, the counts, estimates and reminders follow.
+  function historyChanged() {
+    try { refreshEffortOpt(); updateDue(); } catch (err) { /* not ready yet */ }
+  }
+
+  /* ---------- Post to Teams (a workflow web address) ---------- */
+
+  const TEAMS_KEY = 'assigner.teamsHook.v1';
+  const teamsModal = $('teamsModal');
+  let teamsFocus = null;
+  function openTeams() {
+    teamsFocus = document.activeElement;
+    $('teamsUrl').value = store.get(TEAMS_KEY) || '';
+    setMessage($('teamsError'), '');
+    teamsModal.hidden = false;
+    $('teamsUrl').focus();
+  }
+  function closeTeams() {
+    if (teamsModal.hidden) return;
+    teamsModal.hidden = true;
+    if (teamsFocus && typeof teamsFocus.focus === 'function') teamsFocus.focus();
+  }
+  async function saveTeamsUrl() {
+    const raw = $('teamsUrl').value.trim();
+    let url = null;
+    try { url = new URL(raw); } catch (err) { url = null; }
+    if (!url || url.protocol !== 'https:') { setMessage($('teamsError'), 'Paste the full web address, starting with https://'); $('teamsUrl').focus(); return false; }
+    if (inExtension && chrome.permissions && chrome.permissions.request) {
+      let granted = false;
+      try { granted = await chrome.permissions.request({ origins: [url.origin + '/*'] }); } catch (err) { granted = false; }
+      if (!granted) { setMessage($('teamsError'), 'Chrome needs your permission to send to that address. Try again and choose Allow.'); return false; }
+    }
+    store.set(TEAMS_KEY, url.href);
+    return true;
+  }
+  async function postToTeams() {
+    const a = state.assignments;
+    if (!a) return;
+    const url = store.get(TEAMS_KEY);
+    if (!url) { openTeams(); return; }
+    const out = $('exportMsg');
+    setMessage(out, 'Posting to Teams...');
+    const text = messageText(buildMessage(a));
+    const payload = {
+      type: 'message',
+      attachments: [{
+        contentType: 'application/vnd.microsoft.card.adaptive',
+        content: {
+          $schema: 'http://adaptivecards.io/schemas/adaptive-card.json',
+          type: 'AdaptiveCard',
+          version: '1.4',
+          body: text.split('\n').map((line) => ({ type: 'TextBlock', text: line || ' ', wrap: true, spacing: 'Small' }))
+        }
+      }]
+    };
+    try {
+      if (inExtension) {
+        const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+        if (!res.ok) throw new Error('Teams answered ' + res.status + '. Check the workflow address.');
+        setMessage(out, 'Posted to Teams.');
+      } else {
+        await fetch(url, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(payload) });
+        setMessage(out, 'Sent. This preview cannot confirm delivery, so check the Teams channel.');
+      }
+    } catch (err) {
+      setMessage(out, (err && err.message && !/Failed to fetch/i.test(err.message) ? err.message : 'Could not reach Teams. Check the internet connection and the workflow address.'));
+    }
+  }
+  $('postTeams').addEventListener('click', postToTeams);
+  $('teamsClose').addEventListener('click', closeTeams);
+  $('teamsCancel').addEventListener('click', closeTeams);
+  teamsModal.addEventListener('click', (e) => { if (e.target === teamsModal) closeTeams(); });
+  $('teamsForget').addEventListener('click', () => { try { localStorage.removeItem(TEAMS_KEY); } catch (err) { /* nothing */ } $('teamsUrl').value = ''; setMessage($('teamsError'), ''); });
+  $('teamsSave').addEventListener('click', async () => { if (await saveTeamsUrl()) { closeTeams(); setMessage($('exportMsg'), 'Teams address saved. Press Post to Teams to send the message.'); } });
+  $('teamsForm').addEventListener('submit', async (e) => { e.preventDefault(); if (await saveTeamsUrl()) { closeTeams(); postToTeams(); } });
+
+  /* ---------- Dashboard ---------- */
+
+  const dashModal = $('dashModal');
+  let dashFocus = null;
+  const C_WORD = '#6aa7ff';
+  const C_PPT = '#f0a35e';
+  const C_DONE = '#4fcf8a';
+
+  function dashData(days) {
+    const since = days ? Date.now() - days * dayMs : 0;
+    const recs = readHistory().filter((r) => new Date(r.savedAt).getTime() >= since);
+    const members = new Map();
+    const courses = new Set();
+    let word = 0; let ppt = 0; let done = 0; let checked = 0; let overdue = 0;
+    const today = todayISO();
+    const months = new Map();
+    const rows = [];
+    recs.forEach((r) => {
+      courses.add(titleKey(r.title));
+      word += r.wordCount; ppt += r.pptCount;
+      const mk = r.savedAt.slice(0, 7);
+      const mo = months.get(mk) || { word: 0, ppt: 0 };
+      mo.word += r.wordCount; mo.ppt += r.pptCount; months.set(mk, mo);
+      const p = progressOf(r);
+      r.members.forEach((m) => {
+        const e = members.get(m.name) || { name: m.name, word: 0, ppt: 0, runs: 0, assigned: 0, done: 0 };
+        e.word += m.word; e.ppt += m.ppt; e.runs += 1;
+        members.set(m.name, e);
+      });
+      if (p) {
+        checked += p.total; done += p.done;
+        p.per.forEach((m) => { const e = members.get(m.name); if (e) { e.assigned += m.total; e.done += m.done; } });
+      }
+      const complete = p && p.done >= p.total;
+      const late = !!r.dueDate && r.dueDate < today && !complete;
+      if (late) overdue++;
+      rows.push({ rec: r, p: p, complete: complete, late: late });
+    });
+    return { recs: recs, members: Array.from(members.values()), courses: courses.size, word: word, ppt: ppt, done: done, checked: checked, overdue: overdue, months: months, rows: rows };
+  }
+
+  function statusText(row) {
+    const p = row.p;
+    let s = !p ? 'Not checked' : row.complete ? 'Complete' : Math.round(p.done / p.total * 100) + '% done';
+    if (row.late) s += ', overdue';
+    return s;
+  }
+
+  function chartMonths(d) {
+    const keys = Array.from(d.months.keys()).sort().slice(-8);
+    if (!keys.length) return '<p class="help">No assignments in this period.</p>';
+    const max = Math.max.apply(null, keys.map((k) => d.months.get(k).word + d.months.get(k).ppt)) || 1;
+    const W = 560; const H = 190; const pad = 28; const bw = Math.min(46, (W - pad * 2) / keys.length - 14);
+    const step = (W - pad * 2) / keys.length;
+    let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Files assigned per month, Word and PowerPoint">';
+    keys.forEach((k, i) => {
+      const m = d.months.get(k);
+      const x = pad + step * i + (step - bw) / 2;
+      const hw = (H - 50) * m.word / max; const hp = (H - 50) * m.ppt / max;
+      const base = H - 24;
+      const lab = new Date(k + '-01T00:00:00').toLocaleDateString(undefined, { month: 'short', year: '2-digit' });
+      svg += '<rect x="' + x + '" y="' + (base - hw) + '" width="' + bw + '" height="' + hw + '" fill="' + C_WORD + '"><title>' + lab + ': ' + m.word + ' Word files</title></rect>' +
+        '<rect x="' + x + '" y="' + (base - hw - hp) + '" width="' + bw + '" height="' + hp + '" fill="' + C_PPT + '"><title>' + lab + ': ' + m.ppt + ' PowerPoint files</title></rect>' +
+        '<text x="' + (x + bw / 2) + '" y="' + (base - hw - hp - 6) + '" text-anchor="middle" class="ct-val">' + (m.word + m.ppt) + '</text>' +
+        '<text x="' + (x + bw / 2) + '" y="' + (H - 6) + '" text-anchor="middle" class="ct-lab">' + esc(lab) + '</text>';
+    });
+    return svg + '</svg>';
+  }
+
+  function chartMembers(d) {
+    const list = d.members.slice().sort((x, y) => (y.word + y.ppt) - (x.word + x.ppt)).slice(0, 12);
+    if (!list.length) return '<p class="help">No assignments in this period.</p>';
+    const max = Math.max.apply(null, list.map((m) => m.word + m.ppt)) || 1;
+    const rowH = 26; const left = 120; const W = 560; const H = list.length * rowH + 8;
+    let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Files per team member, Word and PowerPoint">';
+    list.forEach((m, i) => {
+      const y = 4 + i * rowH; const full = (W - left - 50);
+      const ww = full * m.word / max; const pw = full * m.ppt / max;
+      svg += '<text x="' + (left - 8) + '" y="' + (y + 16) + '" text-anchor="end" class="ct-lab">' + esc(m.name) + '</text>' +
+        '<rect x="' + left + '" y="' + y + '" width="' + ww + '" height="18" fill="' + C_WORD + '"><title>' + esc(m.name) + ': ' + m.word + ' Word files</title></rect>' +
+        '<rect x="' + (left + ww) + '" y="' + y + '" width="' + pw + '" height="18" fill="' + C_PPT + '"><title>' + esc(m.name) + ': ' + m.ppt + ' PowerPoint files</title></rect>' +
+        '<text x="' + (left + ww + pw + 6) + '" y="' + (y + 14) + '" class="ct-val">' + (m.word + m.ppt) + '</text>';
+    });
+    return svg + '</svg>';
+  }
+
+  function chartDone(d) {
+    const list = d.members.filter((m) => m.assigned > 0).sort((x, y) => (y.done / y.assigned) - (x.done / x.assigned));
+    if (!list.length) return '<p class="help">No progress read yet. Open a course page in Ninja Scout and click the Assigner logo to read which files are done.</p>';
+    const rowH = 26; const left = 120; const W = 560; const H = list.length * rowH + 8; const full = W - left - 130;
+    let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Share of assigned files that are done, per team member">';
+    list.forEach((m, i) => {
+      const y = 4 + i * rowH; const frac = m.done / m.assigned;
+      svg += '<text x="' + (left - 8) + '" y="' + (y + 16) + '" text-anchor="end" class="ct-lab">' + esc(m.name) + '</text>' +
+        '<rect x="' + left + '" y="' + y + '" width="' + full + '" height="18" fill="#2b2d31"/>' +
+        '<rect x="' + left + '" y="' + y + '" width="' + (full * frac) + '" height="18" fill="' + C_DONE + '"><title>' + esc(m.name) + ': ' + m.done + ' of ' + m.assigned + ' done</title></rect>' +
+        '<text x="' + (left + full + 8) + '" y="' + (y + 14) + '" class="ct-val">' + m.done + ' of ' + m.assigned + ' (' + Math.round(frac * 100) + '%)</text>';
+    });
+    return svg + '</svg>';
+  }
+
+  function renderDash() {
+    const d = dashData(Number($('dashPeriod').value));
+    const pct = d.checked ? Math.round(d.done / d.checked * 100) + '%' : 'n/a';
+    const tile = (label, value) => '<div class="stat"><span class="total-label">' + esc(label) + '</span><strong>' + esc(value) + '</strong></div>';
+    $('dashBody').innerHTML =
+      '<div class="stat-grid">' + tile('Courses', d.courses) + tile('Assignments', d.recs.length) + tile('Files assigned', d.word + d.ppt) + tile('Files done (checked)', pct) + tile('Overdue', d.overdue) + '</div>' +
+      '<div class="dash-legend"><span><i style="background:' + C_WORD + '"></i>Word</span><span><i style="background:' + C_PPT + '"></i>PowerPoint</span><span><i style="background:' + C_DONE + '"></i>Done</span></div>' +
+      '<div class="dash-grid">' +
+        '<section class="dash-card"><h3>Files assigned per month</h3>' + chartMonths(d) + '</section>' +
+        '<section class="dash-card"><h3>Files per team member</h3>' + chartMembers(d) + '</section>' +
+        '<section class="dash-card dash-wide"><h3>Completion by team member</h3>' + chartDone(d) + '</section>' +
+      '</div>' +
+      '<h3 class="subhead">Courses</h3>' +
+      (d.rows.length ? '<div class="table-wrap"><table><thead><tr><th scope="col">Course</th><th scope="col">Assigned</th><th scope="col">Due</th><th scope="col">Status</th></tr></thead><tbody>' +
+        d.rows.map((x) => '<tr><td>' + esc(x.rec.title) + '</td><td>' + esc(fmtStamp(x.rec.savedAt)) + '</td><td>' + (x.rec.dueDate ? esc(formatDate(x.rec.dueDate)) : '-') + '</td><td' + (x.late ? ' class="late"' : '') + '>' + esc(statusText(x)) + '</td></tr>').join('') +
+        '</tbody></table></div>' : '<p class="help">No assignments in this period. Press Completed on the last step to add one to History.</p>');
+  }
+
+  function dashExcel() {
+    if (typeof XLSX === 'undefined') { setMessage($('dashMsg'), 'The Excel library did not load. Reinstall Assigner with the setup file.'); return; }
+    const d = dashData(Number($('dashPeriod').value));
+    const wb = XLSX.utils.book_new();
+    const mem = [['Team member', 'Assignments', 'Word files', 'PowerPoint files', 'Total files', 'Files checked', 'Files done', 'Done %']];
+    d.members.sort((x, y) => (y.word + y.ppt) - (x.word + x.ppt)).forEach((m) => mem.push([m.name, m.runs, m.word, m.ppt, m.word + m.ppt, m.assigned || '', m.assigned ? m.done : '', m.assigned ? Math.round(m.done / m.assigned * 100) / 100 : '']));
+    const ws1 = XLSX.utils.aoa_to_sheet(mem);
+    ws1['!cols'] = [{ wch: 26 }, { wch: 13 }, { wch: 12 }, { wch: 16 }, { wch: 12 }, { wch: 14 }, { wch: 11 }, { wch: 9 }];
+    XLSX.utils.book_append_sheet(wb, ws1, 'Team members');
+    const cr = [['Course', 'Assigned on', 'Assigned by', 'Due date', 'Word files', 'PowerPoint files', 'Files done', 'Status']];
+    d.rows.forEach((x) => cr.push([x.rec.title, fmtStamp(x.rec.savedAt), x.rec.assignedBy || '', x.rec.dueDate || '', x.rec.wordCount, x.rec.pptCount, x.p ? x.p.done : '', statusText(x)]));
+    const ws2 = XLSX.utils.aoa_to_sheet(cr);
+    ws2['!cols'] = [{ wch: 50 }, { wch: 22 }, { wch: 18 }, { wch: 12 }, { wch: 11 }, { wch: 16 }, { wch: 11 }, { wch: 22 }];
+    XLSX.utils.book_append_sheet(wb, ws2, 'Courses');
+    XLSX.writeFile(wb, 'Assigner dashboard summary.xlsx');
+    setMessage($('dashMsg'), 'Summary downloaded.');
+  }
+
+  function openDash() {
+    dashFocus = document.activeElement;
+    $('remindOn').checked = store.get(REMIND_KEY) !== 'off';
+    setMessage($('dashMsg'), '');
+    renderDash();
+    dashModal.hidden = false;
+    $('dashPeriod').focus();
+  }
+  function closeDash() {
+    if (dashModal.hidden) return;
+    dashModal.hidden = true;
+    if (dashFocus && typeof dashFocus.focus === 'function') dashFocus.focus();
+  }
+  $('openDash').addEventListener('click', openDash);
+  $('dashClose').addEventListener('click', closeDash);
+  dashModal.addEventListener('click', (e) => { if (e.target === dashModal) closeDash(); });
+  $('dashPeriod').addEventListener('change', renderDash);
+  $('dashExcel').addEventListener('click', dashExcel);
+  $('remindOn').addEventListener('change', () => { store.set(REMIND_KEY, $('remindOn').checked ? 'on' : 'off'); updateDue(); });
+
   /* ---------- Read the Excel report inside the tool ---------- */
 
   const sModal = $('sheetModal');
@@ -2484,6 +3142,11 @@
       else openSheet(rec);
     } else if (btn.dataset.h === 'excel') {
       say(downloadRecExcel(rec) ? 'Excel sheet downloaded.' : ($('exportMsg').textContent || 'Could not make the Excel sheet.'));
+    } else if (btn.dataset.h === 'remind') {
+      const text = reminderText(rec);
+      let ok = false;
+      try { await navigator.clipboard.writeText(text); ok = true; } catch (err) { ok = false; }
+      say(ok ? 'Reminder copied. Paste it into Teams with Ctrl+V.' : 'Copying was blocked by the browser.');
     } else if (btn.dataset.h === 'copy') {
       const ok = await copyRich(rec.messageHtml, rec.messageText);
       say(ok ? 'Message copied. Paste it into Teams with Ctrl+V.' : 'Copying was blocked by the browser.');
@@ -2657,6 +3320,7 @@
 
   function showStep(n) {
     currentStep = Math.max(1, Math.min(5, n));
+    if (currentStep === 3) refreshEffortOpt();
     if (currentStep === 3 && pendingCourse) {
       const html = pendingCourse;
       pendingCourse = '';
@@ -2757,4 +3421,6 @@
       });
     }, { passive: true });
   }
+  refreshEffortOpt();
+  updateDue();
 })();

@@ -673,3 +673,59 @@ fieldset.method legend { font-weight: 600; font-size: .92rem; margin-bottom: 8px
 #updateModal .btn-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
 #updRepoForm { margin: 8px 0 4px; }
 #updStatus { margin: 12px 0 0; }
+
+/* Effort option */
+.effort-opt { display: flex; gap: 12px; align-items: flex-start; margin: 14px 0 4px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
+.effort-opt input { margin-top: 4px; width: 18px; height: 18px; flex: none; }
+.effort-opt input:disabled + span { opacity: .6; }
+.effort-opt .help { display: block; margin-top: 2px; }
+
+/* Notes with a button */
+.note-row { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; justify-content: space-between; }
+
+/* Split bar */
+.splitbar { position: relative; display: flex; height: 70px; margin: 14px 0 6px; border-radius: 10px; }
+.split-seg { flex: 1 1 0; min-width: 0; padding: 10px 12px; color: #fff; overflow: hidden; display: flex; flex-direction: column; justify-content: center; gap: 2px; transition: flex-grow .12s linear; }
+.split-seg:first-child { border-radius: 10px 0 0 10px; }
+.split-seg:last-of-type { border-radius: 0 10px 10px 0; }
+.split-seg:only-of-type { border-radius: 10px; }
+.split-name { font-weight: 700; font-size: .95rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 2px rgba(0,0,0,.55); }
+.split-count { font-size: .82rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 2px rgba(0,0,0,.55); }
+.split-handle { position: absolute; top: -6px; bottom: -6px; width: 22px; transform: translateX(-50%); padding: 0; border: 0; background: transparent; cursor: ew-resize; touch-action: none; z-index: 2; }
+.split-handle span { display: block; margin: 0 auto; width: 6px; height: 100%; border-radius: 4px; background: #f0f1f2; box-shadow: 0 0 0 2px #0b0b0c; }
+.split-handle:hover span, .split-handle.dragging span { background: #fff; width: 8px; }
+.split-handle:focus-visible { outline: 2px solid #fff; outline-offset: 2px; border-radius: 6px; }
+
+/* Estimated finish */
+.forecast { margin-top: 22px; }
+.forecast-row { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin-top: 12px; }
+.forecast-row input { width: 90px; }
+.late { color: #ff8a8a; font-weight: 600; font-size: .9em; }
+
+/* Progress */
+.meter { display: block; height: 8px; border-radius: 6px; background: #2b2d31; overflow: hidden; }
+.meter > span { display: block; height: 100%; background: #4fcf8a; border-radius: 6px; }
+.prog-line { margin-bottom: 6px; }
+.prog-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.prog-list li { display: grid; grid-template-columns: minmax(90px, 160px) 1fr 70px; gap: 12px; align-items: center; }
+.prog-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prog-n { text-align: right; font-variant-numeric: tabular-nums; opacity: .85; font-size: .9rem; }
+
+/* Dashboard */
+.modal-wide { max-width: 980px; width: calc(100vw - 40px); }
+.dash-tools { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin: 4px 0 12px; }
+.dash-tools select { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: #0f1012; color: inherit; }
+.dash-remind { margin-left: auto; display: inline-flex; gap: 8px; align-items: center; }
+.dash-body { max-height: 66vh; overflow: auto; padding-right: 4px; }
+.dash-legend { display: flex; gap: 18px; margin: 14px 0 6px; font-size: .9rem; opacity: .9; }
+.dash-legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.dash-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 8px; }
+.dash-card { border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; background: rgba(255,255,255,.02); min-width: 0; }
+.dash-card h3 { margin: 0 0 10px; font-size: 1rem; }
+.dash-wide { grid-column: 1 / -1; }
+.dash-card svg { width: 100%; height: auto; display: block; }
+.ct-lab { fill: #c9cbcf; font-size: 12px; }
+.ct-val { fill: #f0f1f2; font-size: 12px; font-weight: 600; }
+@media (max-width: 760px) { .dash-grid { grid-template-columns: 1fr; } .prog-list li { grid-template-columns: 1fr; } .prog-n { text-align: left; } }
+@media (prefers-reduced-motion: reduce) { .split-seg { transition: none; } }
+.dash-card svg { max-width: 640px; margin: 0 auto; }

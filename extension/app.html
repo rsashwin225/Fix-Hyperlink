@@ -19,6 +19,7 @@
       <p class="subtitle">Share Word and PowerPoint remediation work equally across your team, then export a detailed Excel report.</p>
     </div>
     <div class="header-actions">
+      <button type="button" class="btn history-open" id="openDash" aria-haspopup="dialog">Dashboard</button>
       <button type="button" class="btn history-open" id="checkUpdates" aria-haspopup="dialog">Check for updates</button>
       <button type="button" class="btn history-open" id="openHistory" aria-haspopup="dialog">History <span class="hist-count" id="histCount" hidden>0</span></button>
     </div>
@@ -26,6 +27,8 @@
 
   <main id="main" class="layout">
     <p id="pendingNote" class="notice pending-note" role="status" hidden></p>
+    <div id="progressNote" class="notice pending-note note-row" role="status" hidden><span id="progressText"></span> <button type="button" class="btn small" id="progressView">View progress</button></div>
+    <div id="dueNote" class="notice pending-note note-row" role="status" hidden><span id="dueText"></span> <button type="button" class="btn small" id="dueView">Open History</button></div>
     <nav class="steps-nav" aria-label="Steps">
       <ol>
         <li><button type="button" class="step-tab" data-go="1"><span class="step-n">1</span>Details</button></li>
@@ -195,6 +198,11 @@
         </label>
       </fieldset>
       <p id="methodHint" class="notice" role="status" hidden></p>
+      <label class="effort-opt" id="effortOpt">
+        <input type="checkbox" id="effortOn" disabled>
+        <span><strong>Balance by effort, not file count</strong>
+        <span class="help" id="effortHelp">Needs Working hours saved for a few past courses (History, then Working hours).</span></span>
+      </label>
 
       <div class="btn-row">
         <button type="button" class="btn primary" id="generate">Generate Assignments</button>
@@ -204,6 +212,12 @@
       <div id="previewWrap" hidden>
         <div class="stat-grid" id="summaryGrid"></div>
 
+        <h3 class="subhead">Balance the split</h3>
+        <p class="help" id="splitHelp">Drag a divider, or focus it and press the arrow keys, to give a member more or fewer files.</p>
+        <div id="splitBar" class="splitbar" role="group" aria-label="Split of the work between team members"></div>
+        <p id="splitInfo" class="help" role="status" aria-live="polite"></p>
+        <div class="btn-row"><button type="button" class="btn small" id="resetSplit" hidden>Reset to the recommended split</button></div>
+
         <h3 class="subhead">Workload per member</h3>
         <div class="table-wrap">
           <table>
@@ -212,6 +226,22 @@
             </thead>
             <tbody id="workloadBody"></tbody>
           </table>
+        </div>
+
+        <div id="forecast" class="forecast">
+          <h3 class="subhead">Estimated finish</h3>
+          <p class="help" id="forecastNote"></p>
+          <div class="table-wrap" id="forecastTable" hidden>
+            <table>
+              <thead><tr><th scope="col">Team member</th><th scope="col" class="num">Estimated hours</th><th scope="col">Ready by</th></tr></thead>
+              <tbody id="forecastBody"></tbody>
+            </table>
+          </div>
+          <div class="forecast-row" id="forecastRow" hidden>
+            <label for="hoursPerDay">Working hours per day</label>
+            <input type="number" id="hoursPerDay" min="1" max="24" step="0.5" inputmode="decimal">
+            <button type="button" class="btn small" id="useSuggested" hidden>Use the suggested due date</button>
+          </div>
         </div>
 
       </div>
@@ -226,6 +256,7 @@
         </div>
         <div class="btn-row">
           <button type="button" class="btn primary" id="copyAll">Copy Message &amp; Download Excel</button>
+          <button type="button" class="btn" id="postTeams">Post to Teams</button>
         </div>
       </div>
       <p id="exportMsg" class="notice" role="status" hidden></p>
@@ -371,6 +402,57 @@
           <button type="button" class="btn" id="hoursCancel">Cancel</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Teams post settings -->
+  <div class="modal-backdrop" id="teamsModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="teamsTitle">
+      <div class="modal-head">
+        <h2 id="teamsTitle">Post to Teams</h2>
+        <button type="button" class="icon-btn" id="teamsClose" aria-label="Close Post to Teams">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <p class="help">Paste the web address of a Teams workflow (Power Automate: "When a Teams webhook request is received"). It is saved in this browser and the message is sent to the channel that workflow posts in.</p>
+      <form id="teamsForm" novalidate>
+        <div class="field">
+          <label for="teamsUrl">Workflow web address</label>
+          <input type="url" id="teamsUrl" autocomplete="off" spellcheck="false" placeholder="https://...">
+        </div>
+        <p id="teamsError" class="error" role="alert" hidden></p>
+        <div class="btn-row">
+          <button type="submit" class="btn primary">Save and post</button>
+          <button type="button" class="btn" id="teamsSave">Save only</button>
+          <button type="button" class="btn" id="teamsForget">Remove address</button>
+          <button type="button" class="btn" id="teamsCancel">Cancel</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Dashboard -->
+  <div class="modal-backdrop" id="dashModal" hidden>
+    <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="dashTitle">
+      <div class="modal-head">
+        <h2 id="dashTitle">Team dashboard</h2>
+        <button type="button" class="icon-btn" id="dashClose" aria-label="Close dashboard">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="dash-tools">
+        <label for="dashPeriod">Period</label>
+        <select id="dashPeriod">
+          <option value="30">Last 30 days</option>
+          <option value="90" selected>Last 90 days</option>
+          <option value="365">Last 12 months</option>
+          <option value="0">All time</option>
+        </select>
+        <button type="button" class="btn small" id="dashExcel">Download summary (Excel)</button>
+        <label class="dash-remind"><input type="checkbox" id="remindOn" checked> Remind me on due days</label>
+      </div>
+      <p id="dashMsg" class="notice" role="status" hidden></p>
+      <div id="dashBody" class="dash-body"></div>
     </div>
   </div>
 
