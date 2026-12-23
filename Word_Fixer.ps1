@@ -21,7 +21,7 @@
 # sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow, list numbers and their look) and puts
 # back anything that changed, again and again until nothing is left (up to 5 rounds). Only the heading styles and the list levels
 # differ from the original. Paragraphs are never joined. (Version 5.4: the page check in Word was removed.)
-$WF_VERSION = '7.0'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '7.1'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- zip repair: .NET Framework "Update" mode keeps the "data descriptor" flag of entries it copies but drops the descriptor itself,
 #      so PowerPoint/Word say the file is damaged and offer to repair it. This clears that flag again (header bytes only; no data is touched).
 function Repair-ZipFlags([string]$Path) {
@@ -114,6 +114,10 @@ function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
 #
 # Version 7.0: a second model, trained on 20 finished LPLN lesson plans, decides their headings and title. In lesson plans the list level comes from the
 # order of the bullets inside each list (first bullet = level 1, the next kind of bullet = level 2 ...), without gaps. LOUT works exactly as before.
+#
+# Version 7.1: "Edit document" / "Remediate manually" show tables side by side as in Word (column widths, merged cells, shading), with the right page
+# number for every cell. "Copy format" on that page also gives a line the bullet of the line it was copied from.
+# Words that only carry an underline colour (no underline in Word) are no longer shown, or copied, as underlined.
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
@@ -3210,12 +3214,19 @@ function Read-MainParas([string]$path) {
         if ($stx) { foreach ($st in $stx.GetElementsByTagName('style', $W)) { $id = $st.GetAttribute('styleId', $W); $nn = $st.GetElementsByTagName('name', $W); if ($nn.Count -gt 0) { $styName[$id] = $nn[0].GetAttribute('val', $W) }; if ($st.GetElementsByTagName('numId', $W).Count -gt 0) { $styNum[$id] = $true } } }
         $hasLR = ($xml.GetElementsByTagName('lastRenderedPageBreak', $W).Count -gt 0)
         $res.hasPages = $hasLR
-        $page = 1; $main = 0
+        $page = 1; $main = 0; $open = New-Object System.Collections.Generic.List[object]     # the table cells this line is in, outside to inside
         foreach ($p in $xml.GetElementsByTagName('p', $W)) {
-            $skip = $false; $inTx = $false; $inTbl = $false
-            for ($x = $p.ParentNode; $x -ne $null; $x = $x.ParentNode) { $ln = $x.LocalName; if ($ln -eq 'txbxContent') { $inTx = $true } elseif ($ln -eq 'Fallback' -or $ln -eq 'del' -or $ln -eq 'moveFrom') { $skip = $true } elseif ($ln -eq 'tbl') { $inTbl = $true } }
+            $skip = $false; $inTx = $false; $inTbl = $false; $in = New-Object System.Collections.Generic.List[object]; $tc = $null
+            for ($x = $p.ParentNode; $x -ne $null; $x = $x.ParentNode) { $ln = $x.LocalName; if ($ln -eq 'txbxContent') { $inTx = $true } elseif ($ln -eq 'Fallback' -or $ln -eq 'del' -or $ln -eq 'moveFrom') { $skip = $true } elseif ($ln -eq 'tbl') { $inTbl = $true } elseif ($ln -eq 'tc') { $tc = $x } elseif ($ln -eq 'tr' -and $tc) { $in.Insert(0, @($x, $tc)); $tc = $null } }
             if ($skip) { continue }
             if ($inTx) { continue }
+            # the cells of a row stand side by side: every cell starts on the page where the row starts, and the next row starts where the longest cell ends
+            $sm = 0; while ($sm -lt $open.Count -and $sm -lt $in.Count -and $open[$sm].tc -eq $in[$sm][1]) { $sm++ }
+            for ($q = $open.Count - 1; $q -ge $sm; $q--) {
+                $lv = $open[$q]; if ($page -gt $lv.max) { $lv.max = $page }
+                if ($q -eq $sm -and $q -lt $in.Count -and $lv.tr -eq $in[$q][0]) { $page = $lv.from; $lv.tc = $in[$q][1] } else { $page = $lv.max; $open.RemoveAt($q) }
+            }
+            for ($q = $open.Count; $q -lt $in.Count; $q++) { $open.Add(@{ tr = $in[$q][0]; tc = $in[$q][1]; from = $page; max = $page }) }
             $sid = ''; $hasNum = $false; $pbb = $false
             $ppr = $null; foreach ($c in $p.ChildNodes) { if ($c.LocalName -eq 'pPr') { $ppr = $c; break } }
             if ($ppr) {
@@ -4173,8 +4184,10 @@ function Invoke-PageEdits([string]$path, $spec) {
                 if ($isList) { $shape = Get-LevelShape $cur.lvl $ni.il $nnsm; $like = $cur.lvl }
                 if ($f -ceq 'bul') {
                     if (-not $shape -or $shape.fmt -ne 'bullet') {
-                        $shape = $null; $like = $null
-                        foreach ($c in $cand) { $g = Get-ListLevelNode $num $nnsm $sty $snsm $c $L; if ($g) { $s2 = Get-LevelShape $g.lvl $L $nnsm; if ($s2 -and $s2.fmt -eq 'bullet' -and (-not [string]$e.pat -or -not [string]$e.mk -or $s2.txt -ceq [string]$e.pat)) { $shape = $s2; $like = $g.lvl; break } } }
+                        $shape = $null; $like = $null; $src = [string]$e.like -match '^\d+$' -and [int]$e.like -lt $paras.Count     # "Copy format" from a list line: the same bullet as that line
+                        if ($src) { $q1 = Get-ParaNumInfo $paras[[int]$e.like] $nsm $info $defStyle; if ($q1.nid -and $q1.nid -ne '0') { $g = Get-ListLevelNode $num $nnsm $sty $snsm ([string]$q1.nid) ([int]$q1.il); if ($g) { $s2 = Get-LevelShape $g.lvl ([int]$q1.il) $nnsm; if ($s2 -and $s2.fmt -eq 'bullet' -and $s2.txt -ceq [string]$e.pat) { $shape = $s2; $like = $g.lvl } } } }
+                        if (-not $shape -and $src) { foreach ($g in $num.SelectNodes('/w:numbering/w:abstractNum/w:lvl[w:numFmt/@w:val="bullet"]', $nnsm)) { if ((WAttr (SSN $g 'w:lvlText' $nnsm) 'val') -ceq [string]$e.pat) { $shape = Get-LevelShape $g ([int](WAttr $g 'ilvl')) $nnsm; $like = $g; break } } }
+                        if (-not $shape) { foreach ($c in $cand) { $g = Get-ListLevelNode $num $nnsm $sty $snsm $c $L; if ($g) { $s2 = Get-LevelShape $g.lvl $L $nnsm; if ($s2 -and $s2.fmt -eq 'bullet' -and (-not [string]$e.pat -or -not [string]$e.mk -or $s2.txt -ceq [string]$e.pat)) { $shape = $s2; $like = $g.lvl; break } } } }
                         if (-not $shape) { $shape = @{ fmt = 'bullet'; txt = $(if ([string]$e.pat) { [string]$e.pat } else { [string][char]0x2022 }) } }
                     }
                 } elseif ($f) {
@@ -4626,7 +4639,7 @@ namespace S4CLook
                 else if (ToggleSet.Contains(n)) { if (styleLayer && tog != null) tog[n] = OnOff(c); else d[n] = OnOff(c); }
                 else if (n == "rtl" || n == "cs" || n == "specVanish") d[n] = OnOff(c);
                 else if (n == "color") d["color"] = (A(c, "val") ?? "auto") + "|" + (A(c, "themeColor") ?? "") + "|" + (A(c, "themeTint") ?? "") + "|" + (A(c, "themeShade") ?? "");
-                else if (n == "u") d["u"] = (A(c, "val") ?? "single") + ((A(c, "val") ?? "single") == "none" ? "" : "|" + (A(c, "color") ?? "") + "|" + (A(c, "themeColor") ?? ""));
+                else if (n == "u") d["u"] = (A(c, "val") ?? "none") + ((A(c, "val") ?? "none") == "none" ? "" : "|" + (A(c, "color") ?? "") + "|" + (A(c, "themeColor") ?? ""));
                 else if (n == "sz" || n == "szCs" || n == "spacing" || n == "w" || n == "kern" || n == "position") d[n] = Num(A(c, "val") ?? "0");
                 else if (n == "highlight" || n == "effect" || n == "vertAlign" || n == "em") d[n] = A(c, "val") ?? "";
                 else if (n == "shd") d[n] = ShdKey(c);
@@ -6194,13 +6207,50 @@ int pl = L[k].Want[1] - '0'; if (pl > 8) pl = 8;
             if (k != "bul" && t.Replace("%" + (p.Ilvl + 1), "").Contains("%")) return "oth";   // "1.1": made of several levels
             return k;
         }
+        // the tables: column widths, merged cells, shading, and which paragraphs stand in each cell (the page shows them side by side)
+        static void KidsOf(XmlNode e, string name, List<XmlElement> to)
+        {
+            foreach (XmlNode c in e.ChildNodes)
+            {
+                var x = c as XmlElement; if (x == null) continue;
+                if (x.LocalName == name) to.Add(x); else if (x.LocalName == "sdt" || x.LocalName == "sdtContent" || x.LocalName == "customXml" || x.LocalName == "ins" || x.LocalName == "moveTo") KidsOf(x, name, to);
+            }
+        }
+        static bool Drawn(XmlElement b) { return b != null && b.ChildNodes.OfType<XmlElement>().Any(x => { var v = A(x, "val"); return !string.IsNullOrEmpty(v) && v != "nil" && v != "none"; }); }
+        static string TablesJson(Pkg R, List<PInfo> rl)
+        {
+            var ix = new Dictionary<XmlNode, int>(); for (int i = 0; i < rl.Count; i++) ix[rl[i].P] = i;
+            var sb = new StringBuilder(); var tl = new List<XmlElement>(); KidsOf(Kid(R.Get("word/document.xml").DocumentElement, "body"), "tbl", tl);
+            foreach (var t in tl)
+            {
+                var pr = Kid(t, "tblPr"); var gr = Kid(t, "tblGrid"); var mar = Kid(pr, "tblCellMar"); bool bd = Drawn(Kid(pr, "tblBorders")); var rows = new StringBuilder(); var trs = new List<XmlElement>(); KidsOf(t, "tr", trs);
+                if (!bd) for (string sid = A(Kid(pr, "tblStyle"), "val"); !string.IsNullOrEmpty(sid) && !bd; ) { var st = R.Get("word/styles.xml") == null ? null : R.Get("word/styles.xml").GetElementsByTagName("style", W).OfType<XmlElement>().FirstOrDefault(x => A(x, "styleId") == sid); if (st == null) break; bd = Drawn(Kid(Kid(st, "tblPr"), "tblBorders")); var up = A(Kid(st, "basedOn"), "val"); if (up == sid) break; sid = up; }
+                foreach (var tr in trs)
+                {
+                    var tp = Kid(tr, "trPr"); var cells = new StringBuilder(); var tcs = new List<XmlElement>(); KidsOf(tr, "tc", tcs);
+                    foreach (var tc in tcs)
+                    {
+                        var cp = Kid(tc, "tcPr"); var vm = Kid(cp, "vMerge"); var sh = Kid(cp, "shd"); var tw = Kid(cp, "tcW"); string fill = sh == null ? "" : A(sh, "fill") ?? ""; if ((fill.Length != 6 || !fill.All(Uri.IsHexDigit)) || fill.ToUpperInvariant() == "FFFFFF") fill = "";
+                        if (Drawn(Kid(cp, "tcBorders"))) bd = true;
+                        int a = -1, z = -1; foreach (XmlNode p in tc.GetElementsByTagName("p", W)) { int k; if (ix.TryGetValue(p, out k)) { if (a < 0) a = k; z = k; } }
+                        string wt = tw == null ? "" : A(tw, "type") ?? "dxa";
+                        cells.Append((cells.Length > 0 ? "," : "") + "{\"n\":" + Math.Max(1, Int(A(Kid(cp, "gridSpan"), "val") ?? "1")) + ",\"w\":" + (wt == "dxa" ? Int(A(tw, "w") ?? "0") : 0) + ",\"v\":" + (vm == null ? 0 : A(vm, "val") == "restart" ? 1 : 2) + ",\"s\":" + J(fill) + ",\"a\":" + J(A(Kid(cp, "vAlign"), "val") ?? "") + ",\"p\":[" + (a < 0 ? "" : a + "," + z) + "]}");
+                    }
+                    var th = Kid(tp, "tblHeader"); string hv = th == null ? "0" : A(th, "val") ?? "1";
+                    rows.Append((rows.Length > 0 ? "," : "") + "{\"h\":" + Int(A(Kid(tp, "trHeight"), "val") ?? "0") + ",\"hd\":" + (hv == "0" || hv == "false" || hv == "off" ? 0 : 1) + (Kid(tp, "gridBefore") != null ? ",\"gb\":" + Int(A(Kid(tp, "gridBefore"), "val") ?? "0") : "") + ",\"c\":[" + cells + "]}");
+                }
+                if (rows.Length == 0) continue;
+                sb.Append((sb.Length > 0 ? "," : "") + "{\"g\":[" + (gr == null ? "" : string.Join(",", gr.ChildNodes.OfType<XmlElement>().Where(x => x.LocalName == "gridCol").Select(x => Int(A(x, "w") ?? "0").ToString()).ToArray())) + "],\"ind\":" + Int(A(Kid(pr, "tblInd"), "w") ?? "0") + ",\"bd\":" + (bd ? 1 : 0) + ",\"ml\":" + Int(A(Kid(mar, "left") ?? Kid(mar, "start"), "w") ?? "108") + ",\"mr\":" + Int(A(Kid(mar, "right") ?? Kid(mar, "end"), "w") ?? "108") + ",\"r\":[" + rows + "]}");
+            }
+            return "[" + sb + "]";
+        }
         // every paragraph with text, as the page shows it. origPath may be null. pages = page of each main paragraph (or empty)
         public static string View(string origPath, string fixedPath, int[] pages)
         {
             var R = Pkg.Load(fixedPath); var rl = MainParas(R); List<PInfo> ol = null; Pkg O = null;
             if (origPath != null) { O = Pkg.Load(origPath); ol = MainParas(O); if (ol.Count != rl.Count) ol = null; }
             int tw = 9360; var sp = R.Get("word/document.xml").GetElementsByTagName("sectPr", W); if (sp.Count > 0) { var se = (XmlElement)sp[sp.Count - 1]; var pz = Kid(se, "pgSz"); var pm = Kid(se, "pgMar"); if (pz != null && pm != null) { int q = Int(A(pz, "w") ?? "0") - Int(A(pm, "left") ?? "0") - Int(A(pm, "right") ?? "0"); if (q > 3000 && q < 16000) tw = q; } }
-            var sb = new StringBuilder("{\"orig\":" + (ol != null ? "true" : "false") + ",\"tw\":" + tw + ",\"dt\":" + R.DefaultTab + ",\"p\":["); bool first = true;
+            var sb = new StringBuilder("{\"orig\":" + (ol != null ? "true" : "false") + ",\"tw\":" + tw + ",\"dt\":" + R.DefaultTab + ",\"tb\":" + TablesJson(R, rl) + ",\"p\":["); bool first = true;
             var cells = new Dictionary<XmlNode, int>(); var ci = System.Globalization.CultureInfo.InvariantCulture;
             for (int i = 0; i < rl.Count; i++)
             {
