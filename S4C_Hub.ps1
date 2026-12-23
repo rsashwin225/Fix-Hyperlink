@@ -1,11 +1,13 @@
 # S4C HUB SCRIPT - the S4C Tools window. Runs a small page on this PC only (http://localhost) and opens it
-# S4C-FILE-VERSION: 6.5
+# S4C-FILE-VERSION: 6.6
 # in the browser. From the page you pick a tool, it checks GitHub for that one tool, then opens the tool
 # in its own window exactly as before. Close this window to close S4C Tools.
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 $exe = (Get-Process -Id $PID).Path
 $script:EditAllowed = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+$script:ManualFrom = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::OrdinalIgnoreCase)   # "Remediate manually": the copy that is not made yet -> the original it will be made from
+$script:ManualMade = New-Object 'System.Collections.Generic.Dictionary[string,string]' ([StringComparer]::OrdinalIgnoreCase)   # the copy made by a first save -> its original (for Undo)
 $ci = [Globalization.CultureInfo]::InvariantCulture
 # ---- keep running: a closed or locked-down console must never stop this program
 function Write-Host { try { Microsoft.PowerShell.Utility\Write-Host @args } catch {} }
@@ -342,7 +344,7 @@ function Get-JobProgress($j) {
         elseif ($t -match '^Progress:\s*(\d+)/(\d+)') { if ([int]$Matches[2] -gt 0) { $p.sub = [math]::Round([int]$Matches[1] / [int]$Matches[2], 3) } }
         elseif ($t -match '^Checking the text of ') { $p.checking = $true }
         elseif ($t -match '^Looking up (\d+) of (\d+)') { $p.lookDone = [int]$Matches[1]; $p.lookTotal = [int]$Matches[2] }
-        elseif ($t -match '^Saved:\s*(.+?)\s*$') { $sv = $Matches[1]; if ($sv -match '(?i)\.xlsx$') { $p.issueReport = $sv } else { $p.saved++; if ($sv -match '(?i)\.docx$') { $p.savedFiles += , $sv; try { [void]$script:EditAllowed.Add([IO.Path]::GetFullPath($sv)) } catch { } } } }
+        elseif ($t -match '^Saved:\s*(.+?)\s*$') { $sv = $Matches[1]; if ($sv -match '(?i)\.xlsx$') { $p.issueReport = $sv } else { $p.saved++; if ($sv -match '(?i)\.docx$') { $p.savedFiles += , $sv; try { $sf0 = [IO.Path]::GetFullPath($sv); [void]$script:EditAllowed.Add($sf0); if (-not $j.Noted) { $j.Noted = @{} }; if (-not $j.Noted.ContainsKey($sf0)) { $j.Noted[$sf0] = $true; [void]$script:ManualFrom.Remove($sf0); [void]$script:ManualMade.Remove($sf0) } } catch { } } } }
         elseif ($t -match '^Slides:\s*(\d+)\s*$') { $p.units += [int]$Matches[1] }
         elseif ($t -match 'The review page is open at') { $p.serving = $true }
         elseif ($t -match '^Look:\s*(\{.*\})\s*$') { try { $p.look = ($Matches[1] | ConvertFrom-Json) } catch { } }
@@ -840,16 +842,54 @@ while ($listener.IsListening -and -not $quit) {
                 }
                 Send $res 200 'application/json; charset=utf-8' (ToJson @{ ok = $true; sure = $sure; seen = $seen; saves = $saves; off = $off }) $null
             }
+            '/api/manual' {
+                # "Remediate manually": nothing is fixed and nothing is written here. The copy "<name> Remediated.docx" is made by the first save.
+                # fresh = originals to start again from although a remediated copy exists (the earlier copy is kept by the first save)
+                $b = $null; try { $b = (Read-Body $req) | ConvertFrom-Json } catch { }
+                $fresh = @($b.fresh | Where-Object { $_ }); $out = @(); $seenOut = @{}
+                foreach ($f in @($b.files | Where-Object { $_ })) {
+                    $full = $null; try { $full = [IO.Path]::GetFullPath([string]$f) } catch { }
+                    if (-not $full -or $full -notmatch '(?i)\.docx$' -or -not (Test-Path -LiteralPath $full -PathType Leaf)) { $out += [ordered]@{ name = [IO.Path]::GetFileName([string]$f); src = [string]$f; error = 'The file was not found. Add it again.' }; continue }
+                    $leaf = [IO.Path]::GetFileName($full); $za = $null; $zs = $null; $why = ''
+                    try {
+                        Add-Type -AssemblyName System.IO.Compression -ErrorAction SilentlyContinue
+                        $zs = [IO.File]::Open($full, 'Open', 'Read', 'ReadWrite'); $za = New-Object System.IO.Compression.ZipArchive($zs, [System.IO.Compression.ZipArchiveMode]::Read)
+                        if (-not $za.GetEntry('word/document.xml')) { $why = 'This is not a Word document.' }
+                    } catch { $why = 'It could not be opened. It may be damaged or not a real Word file: open it in Word, save it again and retry.' }
+                    finally { if ($za) { $za.Dispose() }; if ($zs) { $zs.Dispose() } }
+                    if ($why) { $out += [ordered]@{ name = $leaf; src = $full; error = $why }; continue }
+                    $stem = [IO.Path]::GetFileNameWithoutExtension($full); $state = 'new'
+                    if ($stem -match '(?i) (Remediated|Fixed)( \(\d+\))?$') { $cp = $full; $state = 'copy'; [void]$script:ManualFrom.Remove($cp) }
+                    else {
+                        $cp = Join-Path ([IO.Path]::GetDirectoryName($full)) ($stem + ' Remediated.docx')
+                        if ((Test-Path -LiteralPath $cp -PathType Leaf) -and $fresh -notcontains [string]$f -and $fresh -notcontains $full) { $state = 'exists'; [void]$script:ManualFrom.Remove($cp) }
+                        else { $script:ManualFrom[$cp] = $full; if (Test-Path -LiteralPath $cp -PathType Leaf) { $state = 'fresh' } }
+                    }
+                    if ($seenOut.ContainsKey($cp)) { continue }; $seenOut[$cp] = $true
+                    [void]$script:EditAllowed.Add($cp)
+                    $when = ''; if ($state -eq 'exists') { try { $when = (Get-Item -LiteralPath $cp).LastWriteTime.ToString('d MMM, HH:mm', $ci) } catch { } }
+                    $out += [ordered]@{ name = $leaf; src = $full; out = $cp; state = $state; when = $when }
+                }
+                Send $res 200 'application/json; charset=utf-8' (ToJson @{ files = @($out) }) $null
+            }
             '/api/wfedit' {
                 # "Edit list levels" / "Fix": the Word tool lists the lines of a remediated file or applies the person's changes to it (only files this page just saved)
                 $b = $null; try { $b = (Read-Body $req) | ConvertFrom-Json } catch { }
                 $mode = if ($b) { ([string]$b.mode).ToUpperInvariant() } else { '' }
                 $full = $null; try { $full = [IO.Path]::GetFullPath([string]$b.file) } catch { }
-                if (-not $full -or -not $script:EditAllowed.Contains($full) -or -not (Test-Path -LiteralPath $full -PathType Leaf)) { Send $res 400 'application/json; charset=utf-8' (ToJson @{ ok = $false; error = 'This file was not saved by this page, so it cannot be edited here.' }) $null; break }
+                $from = if ($full -and $script:ManualFrom.ContainsKey($full)) { $script:ManualFrom[$full] } else { '' }     # manual work, nothing saved yet: the original is read
+                if ($from -and -not (Test-Path -LiteralPath $from -PathType Leaf)) { Send $res 200 'application/json; charset=utf-8' (ToJson @{ ok = $false; error = 'The original file is not there any more. Choose it again.' }) $null; break }
+                if (-not $full -or -not $script:EditAllowed.Contains($full) -or (-not $from -and -not (Test-Path -LiteralPath $full -PathType Leaf))) { Send $res 400 'application/json; charset=utf-8' (ToJson @{ ok = $false; error = 'This file was not saved by this page, so it cannot be edited here.' }) $null; break }
+                if ($mode -eq 'UNDO' -and [string]$b.backup -eq '*original') {
+                    # the first manual save is taken back: the copy it made goes away and the page shows the original again
+                    if (-not $script:ManualMade.ContainsKey($full) -or -not (Test-Path -LiteralPath $script:ManualMade[$full] -PathType Leaf)) { Send $res 400 'application/json; charset=utf-8' (ToJson @{ ok = $false; error = 'The earlier copy was not found.' }) $null; break }
+                    try { Remove-Item -LiteralPath $full -Force -ErrorAction Stop; $script:ManualFrom[$full] = $script:ManualMade[$full]; [void]$script:ManualMade.Remove($full); Send $res 200 'application/json; charset=utf-8' (ToJson @{ ok = $true }) $null } catch { Send $res 200 'application/json; charset=utf-8' (ToJson @{ ok = $false; error = 'The remediated copy is open in Word. Close it there, then try again.' }) $null }
+                    break
+                }
                 if ($mode -eq 'UNDO') {
                     $bk = $null; try { $bk = [IO.Path]::GetFullPath([string]$b.backup) } catch { }
                     if (-not $bk -or [IO.Path]::GetDirectoryName($bk) -ne [IO.Path]::GetDirectoryName($full) -or ([IO.Path]::GetFileName($bk) -notlike '* (before level edits*).docx') -or -not (Test-Path -LiteralPath $bk -PathType Leaf)) { Send $res 400 'application/json; charset=utf-8' (ToJson @{ ok = $false; error = 'The earlier copy was not found.' }) $null; break }
-                    try { Copy-Item -LiteralPath $bk -Destination $full -Force; Send $res 200 'application/json; charset=utf-8' (ToJson @{ ok = $true }) $null } catch { Send $res 200 'application/json; charset=utf-8' (ToJson @{ ok = $false; error = $_.Exception.Message }) $null }
+                    try { Copy-Item -LiteralPath $bk -Destination $full -Force; if ($script:ManualMade.ContainsKey($full)) { $script:ManualFrom[$full] = $script:ManualMade[$full]; [void]$script:ManualMade.Remove($full) }; Send $res 200 'application/json; charset=utf-8' (ToJson @{ ok = $true }) $null } catch { Send $res 200 'application/json; charset=utf-8' (ToJson @{ ok = $false; error = $_.Exception.Message }) $null }
                     break
                 }
                 if ($mode -ne 'OUTLINE' -and $mode -ne 'APPLY') { Send $res 400 'text/plain' 'bad mode' $null; break }
@@ -860,7 +900,7 @@ while ($listener.IsListening -and -not $quit) {
                 }
                 $lg = Join-Path ([IO.Path]::GetTempPath()) ('s4c_wfedit_' + [guid]::NewGuid().ToString('N') + '.log')
                 $oj = $lg + '.json'; $env:WF_OUT_JSON = $oj
-                $env:WF_FORMAT = $mode; $env:WF_FILES = $full; $env:S4C_AUTO = '1'; if ($ef) { $env:WF_EDITS = $ef }
+                $env:WF_FORMAT = $mode; $env:WF_FILES = $(if ($from) { $from } else { $full }); if ($from) { $env:WF_MANUAL_SRC = '1'; if ($mode -eq 'APPLY') { $env:WF_MANUAL_OUT = $full } }; $env:S4C_AUTO = '1'; if ($ef) { $env:WF_EDITS = $ef }
                 if ($mode -eq 'OUTLINE' -and $b.extra) { $env:WF_EXTRA = (@($b.extra | Where-Object { "$_" -match '^\d+$' }) -join ',') }
                 $outLine = $null
                 try {
@@ -871,8 +911,10 @@ while ($listener.IsListening -and -not $quit) {
                     foreach ($ln in ([IO.File]::ReadAllLines($lg, [Text.Encoding]::UTF8))) { if ($ln -match '^(Outline|Applied|Failed):\s*(.*)$') { $outLine = @{ k = $Matches[1]; v = $Matches[2] } } }
                     if ($outLine -and $outLine.k -ne 'Failed' -and (Test-Path -LiteralPath $oj)) { $outLine.v = [IO.File]::ReadAllText($oj, [Text.Encoding]::UTF8) }
                 } catch { Write-HubLog ('wfedit: ' + $_.Exception.Message) }
-                Remove-Item Env:WF_FORMAT, Env:WF_FILES, Env:S4C_AUTO, Env:WF_EDITS, Env:WF_EXTRA, Env:WF_OUT_JSON -ErrorAction SilentlyContinue
+                Remove-Item Env:WF_FORMAT, Env:WF_FILES, Env:S4C_AUTO, Env:WF_EDITS, Env:WF_EXTRA, Env:WF_OUT_JSON, Env:WF_MANUAL_SRC, Env:WF_MANUAL_OUT -ErrorAction SilentlyContinue
                 Remove-Item -LiteralPath $lg, ($lg + '.err'), $oj -ErrorAction SilentlyContinue; if ($ef) { Remove-Item -LiteralPath $ef -ErrorAction SilentlyContinue }
+                # the first save made the copy: from now on the page works on that copy
+                if ($mode -eq 'APPLY' -and $outLine -and $outLine.k -eq 'Applied' -and $outLine.v -match '^\{"ok":true' -and (Test-Path -LiteralPath $full -PathType Leaf)) { if ($from) { [void]$script:ManualFrom.Remove($full); $script:ManualMade[$full] = $from } else { [void]$script:ManualMade.Remove($full) } }
                 if (-not $outLine) { Send $res 200 'application/json; charset=utf-8' (ToJson @{ ok = $false; error = 'The Word tool did not answer. Try again.' }) $null }
                 elseif ($outLine.k -eq 'Failed') { Send $res 200 'application/json; charset=utf-8' (ToJson @{ ok = $false; error = $outLine.v }) $null }
                 else { Send $res 200 'application/json; charset=utf-8' $outLine.v $null }
