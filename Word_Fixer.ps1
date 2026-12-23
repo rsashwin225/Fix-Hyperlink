@@ -21,7 +21,7 @@
 # sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow, list numbers and their look) and puts
 # back anything that changed, again and again until nothing is left (up to 5 rounds). Only the heading styles and the list levels
 # differ from the original. Paragraphs are never joined. (Version 5.4: the page check in Word was removed.)
-$WF_VERSION = '6.7'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '6.8'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- zip repair: .NET Framework "Update" mode keeps the "data descriptor" flag of entries it copies but drops the descriptor itself,
 #      so PowerPoint/Word say the file is damaged and offer to repair it. This clears that flag again (header bytes only; no data is touched).
 function Repair-ZipFlags([string]$Path) {
@@ -105,6 +105,9 @@ function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
 #
 # Version 6.7: "Edit list levels" is now a page that looks like Word. The save sets exactly the levels and numbers shown on that page, keeps the
 # look of every line, and checks words, levels and numbers in the saved file (before, the numbers after a change could differ from the page).
+#
+# Version 6.8: the page also changes paragraphs (indents, spacing, alignment) and format (font, size, bold, colour ...). Those changes are written on
+# the chosen lines only; the save checks that they are there and that no other line changed. Exceptions set with "Numbers and levels" are not learned.
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
@@ -3950,7 +3953,7 @@ function Invoke-ApplyEdits([string]$path, [string]$editsPath, [switch]$NoBackup,
     }
 }
 
-# ----------------------------------------------------------------- "Edit list levels" as a page (version 6.7)
+# ----------------------------------------------------------------- "Edit list levels" as a page (version 6.7; paragraph and format changes 6.8)
 # The S4C Tools page shows the whole document like Word. OUTLINE also sends every paragraph (words, bold / italic, headings, list level, number,
 # page, and what the original showed); APPLY with v = 2 sets exactly the levels and numbers the page showed, then checks the saved file.
 # the original this file was made from: "<name>.docx" next to "<name> Remediated.docx" ('' when it is not there)
@@ -3990,7 +3993,7 @@ function Invoke-PageEdits([string]$path, $spec) {
     $olBefore = $null; try { $olBefore = Get-OutlineData $path } catch { $olBefore = $null }
     Copy-Item -LiteralPath $path -Destination $bk
     $skipped = New-Object System.Collections.Generic.List[string]; $done = 0
-    $newText = New-Object 'System.Collections.Generic.Dictionary[int,string]'; $level = @{}; $typedLab = @{}
+    $newText = New-Object 'System.Collections.Generic.Dictionary[int,string]'; $level = @{}; $typedLab = @{}; $looks = New-Object 'System.Collections.Generic.List[S4CLook.LookEdit]'
     $squash = { param([string]$s) return ($s -replace '[\s\u00a0]+', '') }
     try {
         $zip = [IO.Compression.ZipFile]::Open($path, 'Update')
@@ -4005,10 +4008,17 @@ function Invoke-PageEdits([string]$path, $spec) {
             $isHead = @{}; for ($i = 0; $i -lt $paras.Count; $i++) { $k = (Get-ParaKind $paras[$i] $nsm $info $defStyle).k; if ($k -eq 'head' -or $k -eq 'title') { $isHead[$i] = $true } }
             foreach ($e in $edits) {
                 $i = [int]$e.m; $t0 = [string]$e.t0; $lab0 = ($t0.Trim() -replace '\s+', ' '); if ($lab0.Length -gt 40) { $lab0 = $lab0.Substring(0, 37) + '...' }
-                if ($i -lt 0 -or $i -ge $paras.Count -or $isHead.ContainsKey($i)) { $skipped.Add('"' + $lab0 + '": this line was not found in the file'); continue }
+                if ($i -lt 0 -or $i -ge $paras.Count -or ($isHead.ContainsKey($i) -and ([string]$e.lvl -ne '' -or $null -ne $e.text))) { $skipped.Add('"' + $lab0 + '": this line was not found in the file'); continue }
                 $p = $paras[$i]
                 if ($t0 -and -not (& $squash (Get-ParaText $p $nsm)).StartsWith((& $squash $t0), [StringComparison]::Ordinal)) { $skipped.Add('"' + $lab0 + '": the file changed since the page was opened, line left as it was'); continue }
                 if ($null -ne $e.text) { $newText[$i] = [string]$e.text }
+                if ($e.p -or $e.segs -or $e.num) {
+                    $le = New-Object S4CLook.LookEdit; $le.Main = $i
+                    if ($e.p) { foreach ($pr in $e.p.PSObject.Properties) { $le.P[$pr.Name] = [string]$pr.Value } }
+                    if ($e.segs) { $le.Text = [string]$e.now; foreach ($sg in @($e.segs)) { $le.Segs.Add([string]$sg) } }
+                    if ($e.num) { $le.Num = [string]$e.num }
+                    $looks.Add($le)
+                }
                 $ni = Get-ParaNumInfo $p $nsm $info $defStyle; $cur = $null
                 if ($ni.nid -and $ni.nid -ne '0') { $cur = Get-ListLevelNode $num $nnsm $sty $snsm $ni.nid $ni.il }
                 $isList = [bool]$cur; $lv = [string]$e.lvl
@@ -4062,6 +4072,18 @@ function Invoke-PageEdits([string]$path, $spec) {
         if ($lk.Error) { $skipped.Add('The look check stopped (' + $lk.Error + '): compare the file with the original by eye') }
         else { $odd = @($lk.Log | Where-Object { $_.Status -eq 'Still different' -and [string]$_.Kind -notmatch '^(?i)(text|punctuation|list number$)' }); foreach ($o1 in @($odd | Select-Object -First 5)) { $skipped.Add('"' + $o1.Where + '" may look slightly different (' + ([string]$o1.Kind).ToLowerInvariant() + ')') }; if ($odd.Count -gt 5) { $skipped.Add('and ' + ($odd.Count - 5) + ' more') } }
         $bad = [S4CLook.Engine]::SetNumbers($path, $wantN)
+        # the paragraph and format changes made on the page: written last, on the line itself, and no other line may change
+        if ($looks.Count -gt 0) {
+            $was = [S4CLook.Engine]::LookKeys($path)
+            [void][S4CLook.Engine]::SetLooks($path, $looks)
+            $bad = [S4CLook.Engine]::SetNumbers($path, $wantN)
+            $now = [S4CLook.Engine]::LookKeys($path); $mine = @{}; foreach ($le in $looks) { $mine[$le.Main] = $true }
+            if ($was.Length -ne $now.Length) { throw 'The check found a different number of lines, so nothing was changed.' }
+            for ($i = 0; $i -lt $was.Length; $i++) { if (-not $mine.ContainsKey($i) -and $was[$i] -cne $now[$i]) { throw ('The check found that line ' + ($i + 1) + ' would change too, so nothing was changed.') } }
+            $wrong = @([S4CLook.Engine]::LooksWrong($path, $looks)); $wn = 0
+            foreach ($x in $wrong) { $a = ([string]$x).Split('|'); $wn++; if ($wn -le 5) { $lt = @($looks | Where-Object { $_.Main -eq [int]$a[0] })[0].Text; if ($lt.Length -gt 40) { $lt = $lt.Substring(0, 37) + '...' }; $skipped.Add($(if ($lt) { '"' + $lt + '"' } else { 'Line ' + ([int]$a[0] + 1) }) + ': the ' + $a[1] + ' could not be set exactly') } }
+            if ($wn -gt 5) { $skipped.Add('and ' + ($wn - 5) + ' more') }
+        }
         # check the saved file: words, levels, numbers
         $w = [S4CLook.Engine]::WordsKept($bk, $path, $newText)
         if ($w -ge 0) { throw ('The text check found a difference at line ' + ($w + 1) + ', so nothing was changed.') }
@@ -4071,8 +4093,13 @@ function Invoke-PageEdits([string]$path, $spec) {
         foreach ($k in $level.Keys) { $kd = Get-ParaKind $p3[$k] $n3 $i3 $f3; $have = if ($kd.k -eq 'list') { [int]$kd.n - 1 } else { -1 }; if ($have -ne [int]$level[$k]) { $offL++ } }
         if ($offL -gt 0) { throw ('' + $offL + ' line(s) did not get the level chosen on the page, so nothing was changed.') }
         $offN = 0; foreach ($k in $wantN.Keys) { if ($shown.ContainsKey($k) -and (& $squash $shown[$k]) -cne (& $squash $wantN[$k]) -and $wantN[$k] -match '[A-Za-z0-9]') { $offN++; if ($offN -le 3) { $skipped.Add('Line ' + ($k + 1) + ' shows "' + $shown[$k] + '" and not "' + $wantN[$k] + '"') } } }
-        $learnedN = 0; if ($olBefore) { try { $learnedN = Add-LearnedFromEdits $olBefore $edits (Get-WfFormat $path) } catch { $learnedN = 0 } }
-        return [ordered]@{ ok = $true; changed = $done; skipped = @($skipped.ToArray()); backup = $bk; learned = $learnedN; text = $(if ($offN -gt 0) { 'Checked after saving: the words and levels are the ones shown on the page, but ' + $offN + ' number(s) are not.' } else { 'Checked after saving: the words, levels and numbers in the file are the ones shown on the page.' }) }
+        # an exception set for this file only ("Numbers and levels") is not something to learn from
+        $learnedN = 0; $own = @{}; foreach ($e in $edits) { if ($e.nolearn) { $own[[int]$e.m] = $true } }
+        if ($olBefore -and @($edits | Where-Object { [string]$_.lvl -ne '' -and -not $_.nolearn }).Count -gt 0) {
+            if ($own.Count -gt 0) { $olBefore.lines = @($olBefore.lines | Where-Object { -not $own.ContainsKey([int]$_.m) }) }
+            try { $learnedN = Add-LearnedFromEdits $olBefore @($edits | Where-Object { -not $_.nolearn }) (Get-WfFormat $path) } catch { $learnedN = 0 }
+        }
+        return [ordered]@{ ok = $true; changed = $done; skipped = @($skipped.ToArray()); backup = $bk; learned = $learnedN; text = $(if ($offN -gt 0) { 'Checked after saving: the words and levels are the ones shown on the page, but ' + $offN + ' number(s) are not.' } else { $(if ($looks.Count -gt 0) { 'Checked after saving: the words, levels, numbers, indents and format in the file are the ones shown on the page.' } else { 'Checked after saving: the words, levels and numbers in the file are the ones shown on the page.' }) }) }
     } catch {
         try { Copy-Item -LiteralPath $bk -Destination $path -Force; Remove-Item -LiteralPath $bk -Force -ErrorAction SilentlyContinue } catch { }
         return [ordered]@{ ok = $false; error = ($_.Exception.Message + ' The file is as it was.') }
@@ -4553,7 +4580,7 @@ namespace S4CLook
                 default: return n.ToString();
             }
         }
-        class NumState { public Dictionary<string, int[]> Cnt = new Dictionary<string, int[]>(); public HashSet<string> Seen = new HashSet<string>(); public Dictionary<string, bool[]> Imp = new Dictionary<string, bool[]>(); }
+        class NumState { public Dictionary<string, int[]> Cnt = new Dictionary<string, int[]>(); public HashSet<string> Seen = new HashSet<string>(); public Dictionary<string, bool[]> Imp = new Dictionary<string, bool[]>(); public Dictionary<string, bool[]> Soft = new Dictionary<string, bool[]>(); }
         static void Labels(Pkg pk, List<PInfo> paras)
         {
             var st = new NumState();
@@ -4562,8 +4589,8 @@ namespace S4CLook
                 if (pi.NumId == null) continue;
                 var ab = pk.AbsOf(pi.NumId); if (ab == null) { pi.NumId = null; continue; }
                 var key = A(ab, "abstractNumId") ?? "";
-                int[] c; if (!st.Cnt.TryGetValue(key, out c)) { c = new int[9]; for (int i = 0; i < 9; i++) c[i] = int.MinValue; st.Cnt[key] = c; st.Imp[key] = new bool[9]; }
-                var imp = st.Imp[key];
+                int[] c; if (!st.Cnt.TryGetValue(key, out c)) { c = new int[9]; for (int i = 0; i < 9; i++) c[i] = int.MinValue; st.Cnt[key] = c; st.Imp[key] = new bool[9]; st.Soft[key] = new bool[9]; }
+                var imp = st.Imp[key]; var soft = st.Soft[key];
                 var lvls = new XmlElement[9]; for (int i = 0; i < 9; i++) lvls[i] = pk.Lvl(pi.NumId, i);
                 if (!st.Seen.Contains(pi.NumId))
                 {
@@ -4575,13 +4602,14 @@ namespace S4CLook
                         int ol = Int(A(o, "ilvl") ?? "0"); var so = Kid(o, "startOverride");
                         var ovl = Kid(o, "lvl");
                         if (so == null && ovl != null) so = Kid(ovl, "start");
-                        if (so != null && ol >= 0 && ol < 9) { c[ol] = Int(A(so, "val") ?? "1") - 1; for (int j = ol + 1; j < 9; j++) c[j] = int.MinValue; for (int j = ol; j < 9; j++) imp[j] = false; }
+                        if (so != null && ol >= 0 && ol < 9) { c[ol] = Int(A(so, "val") ?? "1") - 1; soft[ol] = false; for (int j = ol + 1; j < 9; j++) { if (c[j] != int.MinValue) soft[j] = true; c[j] = int.MinValue; } for (int j = ol; j < 9; j++) imp[j] = false; }
                     }
                 }
                 int L = pi.Ilvl;
                 var lv = lvls[L];
                 int start = 1; var se = Kid(lv, "start"); if (se != null) start = Int(A(se, "val") ?? "1");
-                pi.Unsure = c[L] == int.MinValue && imp[L];
+                pi.Unsure = c[L] == int.MinValue && (imp[L] || soft[L]);   // soft: only the start of a higher level restarted it
+                for (int j = L; j < 9; j++) soft[j] = false;
                 for (int j = 0; j < 9; j++) { if (j < L) { if (c[j] == int.MinValue) imp[j] = true; } else imp[j] = false; }
                 c[L] = (c[L] == int.MinValue ? start - 1 : c[L]) + 1;
                 for (int j = L + 1; j < 9; j++)
@@ -5608,6 +5636,7 @@ namespace S4CLook
         public Dictionary<string, double> Num = new Dictionary<string, double>();
         public string Want = ""; public string Why = ""; public string Best = ""; public double Conf; public bool Known = true;
     }
+    public class LookEdit { public int Main; public Dictionary<string, string> P = new Dictionary<string, string>(); public string Text = ""; public List<string> Segs = new List<string>(); public string Num = ""; }
     public static partial class Engine
     {
         static string StyleName(Pkg pk, string sid) { XmlElement s; if (sid == null || !pk.StyleById.TryGetValue(sid, out s)) return ""; return A(Kid(s, "name"), "val") ?? ""; }
@@ -5933,7 +5962,8 @@ int pl = L[k].Want[1] - '0'; if (pl > 8) pl = 8;
         {
             var R = Pkg.Load(fixedPath); var rl = MainParas(R); List<PInfo> ol = null; Pkg O = null;
             if (origPath != null) { O = Pkg.Load(origPath); ol = MainParas(O); if (ol.Count != rl.Count) ol = null; }
-            var sb = new StringBuilder("{\"orig\":" + (ol != null ? "true" : "false") + ",\"p\":["); bool first = true;
+            int tw = 9360; var sp = R.Get("word/document.xml").GetElementsByTagName("sectPr", W); if (sp.Count > 0) { var se = (XmlElement)sp[sp.Count - 1]; var pz = Kid(se, "pgSz"); var pm = Kid(se, "pgMar"); if (pz != null && pm != null) { int q = Int(A(pz, "w") ?? "0") - Int(A(pm, "left") ?? "0") - Int(A(pm, "right") ?? "0"); if (q > 3000 && q < 16000) tw = q; } }
+            var sb = new StringBuilder("{\"orig\":" + (ol != null ? "true" : "false") + ",\"tw\":" + tw + ",\"dt\":" + R.DefaultTab + ",\"p\":["); bool first = true;
             var cells = new Dictionary<XmlNode, int>(); var ci = System.Globalization.CultureInfo.InvariantCulture;
             for (int i = 0; i < rl.Count; i++)
             {
@@ -5946,7 +5976,7 @@ int pl = L[k].Want[1] - '0'; if (pl > 8) pl = 8;
                     var c = r.Chars[k]; Dictionary<string, string> q;
                     if (!cache.TryGetValue(c.Run, out q)) { q = ResolveR(R, r.Style, Kid(c.Run, "rPr"), null); cache[c.Run] = q; }
                     double z = Int(q["sz"]) / 2.0; if (z > sz) sz = z;
-                    string key = ((q["b"] == "1" ? 1 : 0) + (q["i"] == "1" ? 2 : 0)).ToString();
+                    string key = ((q["b"] == "1" ? 1 : 0) + (q["i"] == "1" ? 2 : 0) + (ULine(q["u"]) ? 4 : 0) + (q["vertAlign"] == "superscript" ? 8 : q["vertAlign"] == "subscript" ? 16 : 0) + (q["strike"] == "1" ? 32 : 0)).ToString() + "," + J(ColorHex(q["color"])) + "," + J(ThemeFont(R, q["f.a"])) + "," + z.ToString(ci) + "," + J(q["highlight"]);
                     if (key != cur) { flush(); cur = key; }
                     acc.Append(c.C == '\t' || c.C == '\n' || c.C == '\f' || c.C == '\v' ? ' ' : c.C == '\ufffc' ? ' ' : c.C);
                 }
@@ -5961,8 +5991,11 @@ int pl = L[k].Want[1] - '0'; if (pl > 8) pl = 8;
                 }
                 int cell = 0; for (var x = r.P.ParentNode; x != null; x = x.ParentNode) if (x.LocalName == "tc") { if (!cells.TryGetValue(x, out cell)) { cell = cells.Count + 1; cells[x] = cell; } break; }
                 string shd; r.PP.TryGetValue("shd", out shd);
+                Func<PInfo, bool> gap = x => { var g = x.NumId != null && x.Label.Length > 0 ? null : MkRx.Match(x.Text); return g != null && g.Success && g.Value.TrimStart().Contains("\t"); };   // a typed number followed by a tab
+                Func<PInfo, Pkg, string> pp = (x, K) => { var lead = new string(x.Text.TakeWhile(ch => ch == '\t' || ch == ' ').ToArray()); string sf = ""; if (x.NumId != null) { var su = Kid(K.Lvl(x.NumId, x.Ilvl), "suff"); sf = x.Label.Length == 0 ? "" : su == null ? "tab" : A(su, "val"); }
+                    string sa; return "[" + x.PP["ind.l"] + "," + x.PP["ind.fl"] + "," + x.PP["ind.r"] + "," + Twips(x.PP["eff.b"]) + "," + Twips(x.PP["eff.a"]) + "," + x.PP["sp.l"] + "," + J(x.PP["sp.lr"]) + "," + J(x.PP["jc"]) + "," + J(x.PP.TryGetValue("tabs", out sa) ? sa : "") + "," + J(lead) + "," + J(sf) + "]"; };
                 sb.Append((first ? "" : ",") + "{\"m\":" + i + ",\"k\":" + J(kind) + ",\"f\":" + J(NumKind(R, r)) + ",\"lab\":" + J(lab) + ",\"olab\":" + J(olab) + ",\"r\":[" + runs + "],\"sz\":" + sz.ToString(ci)
-                    + ",\"op\":" + op + (oty == 1 ? ",\"ty\":1" : "") + (r.PP["jc"] == "center" ? ",\"c\":1" : "") + (string.IsNullOrEmpty(shd) ? "" : ",\"bar\":1") + (r.PP["pBdr.bottom"] != "" ? ",\"ln\":1" : "") + (cell > 0 ? ",\"cell\":" + cell : "")
+                    + ",\"pp\":" + pp(r, R) + (ol != null ? ",\"opp\":" + pp(ol[i], O) + (gap(ol[i]) ? ",\"og\":1" : "") : "") + (gap(r) ? ",\"tg\":1" : "") + ",\"nl\":" + (r.NumId != null && r.Label.Length > 0 ? "[" + ((r.LabelR["b"] == "1" ? 1 : 0) + (r.LabelR["i"] == "1" ? 2 : 0) + (ULine(r.LabelR["u"]) ? 4 : 0) + (r.LabelR["vertAlign"] == "superscript" ? 8 : r.LabelR["vertAlign"] == "subscript" ? 16 : 0) + (r.LabelR["strike"] == "1" ? 32 : 0)) + "," + J(ColorHex(r.LabelR["color"])) + "," + J(ThemeFont(R, r.LabelR["f.a"])) + "," + (Int(r.LabelR["sz"]) / 2.0).ToString(ci) + "]" : "null") + ",\"op\":" + op + (oty == 1 ? ",\"ty\":1" : "") + (r.PP["jc"] == "center" ? ",\"c\":1" : "") + (string.IsNullOrEmpty(shd) ? "" : ",\"bar\":1") + (r.PP["pBdr.bottom"] != "" ? ",\"ln\":1" : "") + (cell > 0 ? ",\"cell\":" + cell : "")
                     + (otx != null ? ",\"ot\":" + J(otx) : "") + (pages != null && i < pages.Length ? ",\"pg\":" + pages[i] : "") + "}");
                 first = false;
             }
@@ -6041,6 +6074,165 @@ int pl = L[k].Want[1] - '0'; if (pl > 8) pl = 8;
                 return i;
             }
             return -1;
+        }
+        // ================================================================ paragraph and format changes made on the page (version 6.8)
+        // everything is written on the line itself, so no other line changes. One LookEdit per line.
+        static string ThemeFont(Pkg pk, string v)
+        {
+            if (v == null || !v.StartsWith("t:")) return v ?? "";
+            var th = pk.Get("word/theme/theme1.xml"); if (th == null) return "";
+            string t = v.Substring(2), group = t.StartsWith("major", StringComparison.Ordinal) ? "majorFont" : "minorFont", part = t.EndsWith("EastAsia", StringComparison.Ordinal) ? "ea" : t.EndsWith("Bidi", StringComparison.Ordinal) ? "cs" : "latin";
+            foreach (XmlNode g in th.GetElementsByTagName("*")) if (g.LocalName == group) foreach (XmlNode k in g.ChildNodes) { var e = k as XmlElement; if (e != null && e.LocalName == part) return e.GetAttribute("typeface"); }
+            return "";
+        }
+        static bool PicFont(string f) { f = (f ?? "").ToLowerInvariant(); return f.StartsWith("symbol") || f.StartsWith("wingdings") || f.StartsWith("webdings") || f.StartsWith("zapfdingbats") || f.StartsWith("mt extra"); }
+        static string ColorHex(string c) { var v = (c ?? "auto").Split('|')[0]; return v == "" ? "auto" : v == "auto" ? v : v.ToUpperInvariant(); }
+        static bool ULine(string u) { return !string.IsNullOrEmpty(u) && u != "none"; }
+        static string Twips(string v) { if (v == "auto") return "280"; if (v.StartsWith("L")) return (Int(v.Substring(1)) * 240 / 100).ToString(); return Int(v).ToString(); }
+        // what has to be written so that a run with the look `have` gets the look chosen on the page: "flags \t colour \t font \t size"
+        static Dictionary<string, string> LookDiff(Pkg pk, Dictionary<string, string> have, string look, bool noFont)
+        {
+            var w = new Dictionary<string, string>(); var a = look.Split('\t'); int f = Int(a[0]);
+            string b = (f & 1) != 0 ? "1" : "0", it = (f & 2) != 0 ? "1" : "0", st = (f & 32) != 0 ? "1" : "0";
+            if (have["b"] != b) { w["b"] = b; w["bCs"] = b; }
+            if (have["i"] != it) { w["i"] = it; w["iCs"] = it; }
+            if (have["strike"] != st) w["strike"] = st;
+            if (ULine(have["u"]) != ((f & 4) != 0)) w["u"] = (f & 4) != 0 ? "single" : "none";
+            string va = (f & 8) != 0 ? "superscript" : (f & 16) != 0 ? "subscript" : "baseline", hv = have["vertAlign"] == "superscript" || have["vertAlign"] == "subscript" ? have["vertAlign"] : "baseline";
+            if (va != hv) w["vertAlign"] = va;
+            string c = a[1] == "auto" ? "auto" : a[1].ToUpperInvariant(); if (ColorHex(have["color"]) != c) w["color"] = c;
+            string cur = ThemeFont(pk, have["f.a"]); if (!noFont && a[2] != "" && !PicFont(cur) && !string.Equals(cur, a[2], StringComparison.OrdinalIgnoreCase)) { w["f.a"] = a[2]; w["f.h"] = a[2]; w["f.c"] = a[2]; }
+            double z; if (double.TryParse(a[3], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out z) && z >= 1) { string sz = ((int)Math.Round(z * 2)).ToString(); if (have["sz"] != sz) { w["sz"] = sz; w["szCs"] = sz; } }
+            return w;
+        }
+        static string DiffKey(Dictionary<string, string> d) { return string.Join(";", d.OrderBy(q => q.Key, StringComparer.Ordinal).Select(q => q.Key + "=" + q.Value).ToArray()); }
+        static char Flat(char c) { return c == '\t' || c == '\n' || c == '\u00a0' || c == '\f' || c == '\v' || c == '\ufffc' ? ' ' : c; }
+        // where the words shown on the page start in the paragraph (after its number or leading spaces), or -1
+        static int WordsAt(PInfo r, string text)
+        {
+            var sb = new StringBuilder(); foreach (var ch in r.Text) sb.Append(Flat(ch)); string all = sb.ToString(); sb.Clear(); foreach (var ch in text) sb.Append(Flat(ch)); string t = sb.ToString();
+            if (t.Length == 0) return -1; int off = 0; while (off < all.Length && (all[off] == ' ')) off++;
+            if (string.CompareOrdinal(all, off, t, 0, t.Length) == 0 && off + t.Length <= all.Length) return off;
+            return all.IndexOf(t, StringComparison.Ordinal);
+        }
+        // the look wanted for every character of the paragraph (null = leave it)
+        static string[] Wanted(PInfo r, LookEdit e, int at)
+        {
+            var w = new string[r.Chars.Count];
+            if (at >= 0) foreach (var s in e.Segs) { var p = s.Split(new[] { '\t' }, 3); int a = at + Int(p[0]), b = at + Int(p[1]); for (int i = Math.Max(0, a); i < b && i < w.Length; i++) w[i] = p[2]; }
+            if (e.Num != "" && (r.NumId == null || r.Label.Length == 0)) { int end = at > 0 ? at : 0; for (int i = 0; i < end; i++) w[i] = e.Num; }     // a number that is typed text
+            return w;
+        }
+        static void WriteRuns(Pkg pk, PInfo r, string[] want)
+        {
+            var d = r.P.OwnerDocument; int i = 0;
+            while (i < r.Chars.Count)
+            {
+                var run = r.Chars[i].Run; int j = i; while (j < r.Chars.Count && r.Chars[j].Run == run) j++;
+                var have = ResolveR(pk, r.Style, Kid(run, "rPr"), null); var diffs = new Dictionary<string, Dictionary<string, string>>(); var key = new string[j - i];
+                for (int k = i; k < j; k++) { var df = want[k] == null || r.Chars[k].C == '\ufffc' ? new Dictionary<string, string>() : LookDiff(pk, have, want[k], r.Chars[k].Src.LocalName == "sym"); var ks = DiffKey(df); key[k - i] = ks; diffs[ks] = df; }
+                if (key.All(q => q == key[0])) { if (key[0] != "") WriteR(RPrOf(run), diffs[key[0]], diffs[key[0]].Keys.ToList()); i = j; continue; }
+                // parts of the run differ: it is split, every part keeps the run's own settings
+                var pieces = new List<KeyValuePair<string, List<XmlNode>>>();
+                Action<string, XmlNode> add = (q, n) => { if (pieces.Count == 0 || pieces[pieces.Count - 1].Key != q) pieces.Add(new KeyValuePair<string, List<XmlNode>>(q, new List<XmlNode>())); pieces[pieces.Count - 1].Value.Add(n); };
+                foreach (XmlNode n in run.ChildNodes.Cast<XmlNode>().ToList())
+                {
+                    var x = n as XmlElement; if (x == null || x.LocalName == "rPr") continue;
+                    var mine = new List<int>(); for (int k = i; k < j; k++) if (r.Chars[k].Src == x) mine.Add(k);
+                    if (mine.Count == 0) { add(pieces.Count > 0 ? pieces[pieces.Count - 1].Key : "", x); continue; }
+                    if (x.LocalName != "t") { add(key[mine[0] - i], x); continue; }
+                    string s = x.InnerText; int a = 0;
+                    while (a < mine.Count) { int b = a; while (b < mine.Count && key[mine[b] - i] == key[mine[a] - i]) b++; var t = NewW(d, "t"); t.SetAttribute("xml:space", "preserve"); t.InnerText = s.Substring(a, b - a); add(key[mine[a] - i], t); a = b; }
+                }
+                foreach (var pc in pieces)
+                {
+                    var nr = (XmlElement)run.CloneNode(false); var old = Kid(run, "rPr"); if (old != null) nr.AppendChild(old.CloneNode(true));
+                    foreach (var n in pc.Value) nr.AppendChild(n);
+                    if (pc.Key != "") WriteR(RPrOf(nr), diffs[pc.Key], diffs[pc.Key].Keys.ToList());
+                    run.ParentNode.InsertBefore(nr, run);
+                }
+                run.ParentNode.RemoveChild(run); i = j;
+            }
+        }
+        static Dictionary<string, string> WantP(PInfo r, LookEdit e, HashSet<string> keys)
+        {
+            var w = new Dictionary<string, string>(r.PP); string v;
+            if (e.P.ContainsKey("l") || e.P.ContainsKey("fl") || e.P.ContainsKey("r"))
+            {
+                if (e.P.TryGetValue("l", out v)) w["ind.l"] = v; if (e.P.TryGetValue("fl", out v)) w["ind.fl"] = v; if (e.P.TryGetValue("r", out v)) w["ind.r"] = v;
+                w["ind.lc"] = "0"; w["ind.rc"] = "0"; w["ind.flc"] = "0"; keys.Add("ind.l");
+                // a tab stop between the number and its text would stop the text before the place chosen on the page
+                int l = Int(w["ind.l"]), n = l + Int(w["ind.fl"]); var t = ParseTabs(w["tabs"]); var drop = t.Keys.Where(q => q > n && q < l).ToList();
+                if (r.NumId != null && r.Label.Length > 0 && drop.Count > 0) { foreach (var q in drop) t.Remove(q); w["tabs"] = TabsKey(t); keys.Add("tabs"); }
+            }
+            if (e.P.ContainsKey("sb") || e.P.ContainsKey("sa") || e.P.ContainsKey("ls") || e.P.ContainsKey("lr"))
+            {
+                if (e.P.TryGetValue("sb", out v)) w["eff.b"] = v; if (e.P.TryGetValue("sa", out v)) w["eff.a"] = v; if (e.P.TryGetValue("ls", out v)) w["sp.l"] = v; if (e.P.TryGetValue("lr", out v)) w["sp.lr"] = v; keys.Add("eff");
+            }
+            if (e.P.TryGetValue("jc", out v)) { w["jc"] = v; keys.Add("jc"); }
+            return w;
+        }
+        public static List<string> SetLooks(string path, List<LookEdit> edits)
+        {
+            var bad = new List<string>(); var R = Pkg.Load(path); var all = ReadPart(R, R.Get("word/document.xml")); Fill(R, all);
+            var by = new Dictionary<int, PInfo>(); foreach (var q in all) if (q.Main >= 0) by[q.Main] = q;
+            var shared = new Dictionary<string, string>(); bool lists = false;
+            foreach (var e in edits)
+            {
+                PInfo r; if (!by.TryGetValue(e.Main, out r)) { bad.Add(e.Main + "|line"); continue; }
+                try
+                {
+                    if (e.P.Count > 0) { var ks = new HashSet<string>(); var w = WantP(r, e, ks); WriteP(r, w, ks, new Dictionary<string, XmlElement>()); }
+                    int at = e.Text == "" ? -1 : WordsAt(r, e.Text); if (e.Segs.Count > 0 && at < 0) bad.Add(e.Main + "|words");
+                    if ((e.Segs.Count > 0 && at >= 0) || (e.Num != "" && (r.NumId == null || r.Label.Length == 0))) WriteRuns(R, r, Wanted(r, e, at));
+                    if (e.Num != "" && r.NumId != null && r.Label.Length > 0) lists |= WriteNumberLook(R, r, e.Num, all, edits, shared);
+                }
+                catch (Exception x) { bad.Add(e.Main + "|" + x.Message); }
+            }
+            R.Dirty.Add("word/document.xml"); if (lists) R.Dirty.Add("word/numbering.xml"); R.Save(path); return bad;
+        }
+        // the look of a list number: on the paragraph mark; where the list level itself says otherwise, the line gets a list of its own (same number, same place)
+        static bool WriteNumberLook(Pkg R, PInfo r, string look, List<PInfo> all, List<LookEdit> edits, Dictionary<string, string> shared)
+        {
+            bool pic = NumKind(R, r) == "bul"; var d = LookDiff(R, r.LabelR, look, pic); if (d.Count == 0) return false;
+            var m = Ensure(PPrOf(r.P), "rPr", PPrOrder); WriteR(m, d, d.Keys.ToList());
+            var lvl = R.Lvl(r.NumId, r.Ilvl); var lr = Kid(lvl, "rPr"); if (lr == null) return false;
+            var lv = new Dictionary<string, string>(); ApplyRPr(lv, lr, null, false); var over = d.Keys.Where(k => lv.ContainsKey(k) && lv[k] != d[k]).ToList(); if (over.Count == 0) return false;
+            string ab = R.AbsId(r.NumId), id = r.NumId + "/" + r.Ilvl + "/" + DiffKey(d); string own;
+            if (shared.TryGetValue(id, out own))      // a line before it, from the same list and with the same change, already has the copy
+            {
+                var np = Ensure(PPrOf(r.P), "numPr", PPrOrder); np.RemoveAll(); var il = NewW(r.P.OwnerDocument, "ilvl"); SetA(il, "val", r.Ilvl.ToString()); np.AppendChild(il); var ni = NewW(r.P.OwnerDocument, "numId"); SetA(ni, "val", own); np.AppendChild(ni); return true;
+            }
+            var users = all.Where(q => q.NumId != null && q.Ilvl == r.Ilvl && R.AbsId(q.NumId) == ab).ToList(); var same = new HashSet<int>(edits.Where(q => q.Num == look).Select(q => q.Main));
+            if (!users.All(q => q.Main >= 0 && same.Contains(q.Main))) { string was = r.NumId; Isolate(R, r); shared[id] = r.NumId; lr = Kid(R.Lvl(r.NumId, r.Ilvl), "rPr"); }
+            foreach (var k in over) RemoveRKey(lr, k);
+            return true;
+        }
+        // one key per line: place, spacing, number and look. Two files (or two moments) are compared with it
+        public static string[] LookKeys(string path)
+        {
+            var R = Pkg.Load(path); return MainParas(R).Select(p =>
+            {
+                var sb = new StringBuilder(); foreach (var k in PKeys) { if (k.StartsWith("sp.b") || k.StartsWith("sp.a") || k == "contextualSpacing") continue; sb.Append(p.PP[k]).Append('|'); }
+                sb.Append(p.PP["eff.b"]).Append('|').Append(p.PP["eff.a"]).Append('|').Append(p.Label).Append('|').Append(p.Suff).Append('|').Append(p.LabelSig).Append('|'); string last = null; foreach (var c in p.Chars) { if (c.Sig != last) { sb.Append('{').Append(c.Sig).Append('}'); last = c.Sig; } sb.Append(c.C); } return sb.ToString();
+            }).ToArray();
+        }
+        // the lines whose saved look is not the one chosen on the page: "line|what"
+        public static List<string> LooksWrong(string path, List<LookEdit> edits)
+        {
+            var bad = new List<string>(); var R = Pkg.Load(path); var l = MainParas(R);
+            foreach (var e in edits)
+            {
+                if (e.Main < 0 || e.Main >= l.Count) { bad.Add(e.Main + "|line"); continue; } var r = l[e.Main]; string v;
+                if ((e.P.TryGetValue("l", out v) && r.PP["ind.l"] != v) || (e.P.TryGetValue("fl", out v) && r.PP["ind.fl"] != v) || (e.P.TryGetValue("r", out v) && r.PP["ind.r"] != v)) bad.Add(e.Main + "|indent");
+                if ((e.P.TryGetValue("sb", out v) && r.PP["eff.b"] != v) || (e.P.TryGetValue("sa", out v) && r.PP["eff.a"] != v) || (e.P.TryGetValue("ls", out v) && r.PP["sp.l"] != v) || (e.P.TryGetValue("lr", out v) && r.PP["sp.lr"] != v)) bad.Add(e.Main + "|spacing");
+                if (e.P.TryGetValue("jc", out v) && r.PP["jc"] != v) bad.Add(e.Main + "|alignment");
+                int at = e.Text == "" ? -1 : WordsAt(r, e.Text); var w = Wanted(r, e, at); bool off = e.Segs.Count > 0 && at < 0; XmlElement run = null; Dictionary<string, string> h = null;
+                for (int i = 0; i < w.Length && !off; i++) { if (w[i] == null || r.Chars[i].C == '\ufffc') continue; if (r.Chars[i].Run != run) { run = r.Chars[i].Run; h = ResolveR(R, r.Style, Kid(run, "rPr"), null); } if (LookDiff(R, h, w[i], r.Chars[i].Src.LocalName == "sym").Count > 0) off = true; }
+                if (off) bad.Add(e.Main + "|format");
+                if (e.Num != "" && r.NumId != null && r.Label.Length > 0 && LookDiff(R, r.LabelR, e.Num, NumKind(R, r) == "bul").Count > 0) bad.Add(e.Main + "|number format");
+            }
+            return bad;
         }
     }
 }
