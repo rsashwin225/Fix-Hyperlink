@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>S4C Tools</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="s4c-hub-version" content="5.6">
+<meta name="s4c-hub-version" content="5.7">
 <style>
 :root{--sans:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
 --bg:#f4f6fb;--bg2:#ffffff;--card:#ffffff;--card2:#eef1f8;--line:#dfe4ee;--fg:#152033;--fg2:#44506a;--fg3:#77839b;
@@ -148,7 +148,7 @@ h1 em{font-style:normal}
 .outhint{font-size:13px;color:var(--fg2);margin-top:12px}.outhint b{color:var(--fg)}
 .lnk{all:unset;cursor:pointer;color:var(--a);font-weight:700;font-size:13px;margin-left:6px;border-bottom:1px dashed var(--a)}
 .tver{margin-left:auto;font-size:11.5px;font-weight:700;color:var(--fg3)}.tver.new{color:var(--wa)}
-.row.fail{grid-template-columns:minmax(0,1.1fr) minmax(0,1.3fr) auto}.row.fail b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;font-size:13.5px}
+.row.fail{grid-template-columns:minmax(0,1.1fr) minmax(0,1.3fr) auto}.row.doc{grid-template-columns:minmax(0,1fr) auto auto}.row.doc b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;font-size:13.5px}.row.fail b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;font-size:13.5px}
 .tabs2{display:flex;gap:8px;margin:14px 0 8px}.tabs2 button{border:1.5px solid var(--line);background:var(--card);color:var(--fg2);border-radius:999px;padding:5px 14px;font-weight:700;font-size:13px}.tabs2 button.on{background:var(--a);border-color:var(--a);color:var(--ink)}
 .radio{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--line);font-size:13.5px;cursor:pointer}.radio input{margin-top:3px}
 .radio small{display:block;color:var(--fg3);font-size:12px}
@@ -400,7 +400,7 @@ body.dark .w-win{--desk:color-mix(in srgb,var(--bg) 80%,#000)}
 </div></section>
 
 <section id="res" class="hide">
- <div class="win glass" id="winBar"><div style="font-size:22px;font-weight:800;color:var(--ok);line-height:1" id="winIcon">&#10003;</div><div><b id="winTitle">Integrity check passed</b><span style="color:var(--fg2)" id="outNote"></span></div><div class="sp"></div><button class="btn sm hide" id="edBtn" onclick="edOpen()">Edit list levels</button><button class="btn sm hide" id="openIssue" onclick="openIssue()">Open issue report</button><button class="btn pri sm" id="openReport" onclick="openReport()">Open Excel report</button><button class="btn sm" id="openFolder" onclick="openFolder()">Open folder</button></div>
+ <div class="win glass" id="winBar"><div style="font-size:22px;font-weight:800;color:var(--ok);line-height:1" id="winIcon">&#10003;</div><div><b id="winTitle">Integrity check passed</b><span style="color:var(--fg2)" id="outNote"></span></div><div class="sp"></div><button class="btn pri sm hide" id="edBtn" onclick="edOpen()">Open document</button><button class="btn sm hide" id="openIssue" onclick="openIssue()">Open issue report</button><button class="btn pri sm" id="openReport" onclick="openReport()">Open Excel report</button><button class="btn sm" id="openFolder" onclick="openFolder()">Open folder</button></div>
  <div class="stats" id="statsRow">
   <div class="stat glass g"><div class="n" id="n1">0</div><small id="n1l">Fixed</small></div>
   <div class="stat glass y"><div class="n" id="n2">0</div><small id="n2l">Needs review</small></div>
@@ -425,7 +425,7 @@ body.dark .w-win{--desk:color-mix(in srgb,var(--bg) 80%,#000)}
 /* ========== S4C Hub v2.0 — wired to real backend ========== */
 var TOKEN='__S4C_TOKEN__';
 var $=function(i){return document.getElementById(i)};
-var PAGE_VER='5.6';
+var PAGE_VER='5.7';
 
 /* ---- tool metadata ---- */
 var TOOLS=[
@@ -457,7 +457,7 @@ var VER=[],HIDDEN=[],UNDO_FILES=[],PREV={},TUS={};
 var JOB=null,JOB_POLL=null,JP=null;
 var GH_STATE='chk',OUT='folder',REMOVED=null;
 var SUF=/(\s+(Remediated|AltText|Links|Fixed)|_BEFORE_IMBKfix\d*)+$/i;
-var OUTTXT={folder:'a “Remediated” folder next to each original (same file name)',name:'next to each original, with “Remediated” added to the name'};
+var OUTTXT={folder:'next to each original, under a new name (Remediated, Links or Fixed)',name:'next to each original, under a new name (Remediated, Links or Fixed)'};
 
 /* ---- API helper ---- */
 function api(path,opts){
@@ -611,7 +611,7 @@ function toolChk(n){var t=TOOLS.filter(function(x){return x.n===n})[0];if(!t)ret
 function pollToolJob(jid,n){var iv=setInterval(function(){api('/api/job?id='+jid,{quiet:true}).then(function(d){if(d.state==='done'){clearInterval(iv);var v=vOf(n);if(v&&d.version)v[1]=d.version;if(d.update){if(d.update.status==='available'){var v2=vOf(n);if(v2){var m=d.update.message.match(/version (\S+)/);if(m)v2[2]=m[1]}}else if(d.update.status==='updated'){var v2=vOf(n);if(v2&&d.version){v2[1]=d.version;v2[2]=d.version}}setGH(d.update.status==='offline'?'off':'ok')}TUS[n]='checked';refresh()}}).catch(function(){clearInterval(iv);TUS[n]='';tupd()})},800)}
 function toolUpd(n){var t=TOOLS.filter(function(x){return x.n===n})[0];if(!t)return;TUS[n]='upd';tupd();api('/api/run?tool='+encodeURIComponent(t.file)+'&launch=0&check=0').then(function(d){if(d&&d.id)pollToolJob(d.id,n)}).catch(function(){TUS[n]='';tupd()})}
 function toolUndo(n){var t=TOOLS.filter(function(x){return x.n===n})[0];if(!t)return;api('/api/undoupdate?file='+encodeURIComponent(t.file)).then(function(d){if(d&&d.ok){delete PREV[n];TUS[n]='';loadState()}}).catch(function(){})}
-function outHint(){var h=$('outHint');if(h)h.innerHTML='Fixed copies go to: <b>'+OUTTXT[OUT]+'</b><button class="lnk" onclick="openSet()">Change</button>'}
+function outHint(){var h=$('outHint');if(h)h.innerHTML='Fixed copies go to: <b>'+OUTTXT[OUT]+'</b>'}
 function refresh(){tupd();tiles();if(!anyNew())$('updBtn').textContent='Check for updates';if(!$('updPop').classList.contains('hide'))$('updPop').innerHTML=updHtml()}
 
 /* ---- run tool ---- */
@@ -676,10 +676,10 @@ function showResults(d){var t=TOOLS[cur],p=d.progress||{};if(PCREEP){clearInterv
  if(isSD){$('winTitle').textContent='Heading 1 and Title saved';$('openReport').style.display='none'}
  else if(p.integrityFailed){$('winTitle').textContent='Integrity check could not finish';$('winIcon').innerHTML='!';$('winIcon').style.color='var(--wa)';$('winBar').style.background='var(--wabg)';$('winBar').style.borderColor='var(--wa)'}
  else{$('winTitle').textContent=flagged?flagged+' text change'+(flagged>1?'s':'')+' flagged':'Integrity check passed';$('openReport').style.display='';$('winIcon').innerHTML='✓';$('winIcon').style.color='var(--ok)';$('winBar').style.background='var(--okbg)';$('winBar').style.borderColor='var(--ok)'}
- $('outNote').textContent=saved+' file'+(saved!==1?'s':'')+' saved in '+OUTTXT[OUT]+'.';
+ $('outNote').textContent=saved+' file'+(saved!==1?'s':'')+' saved '+(p.savedFiles&&p.savedFiles.length===1?'next to the original as “'+p.savedFiles[0].split(/[\\/]/).pop()+'”':OUTTXT[OUT])+'.';
  if(isBatch){$('n1l').textContent='Saved';$('n2l').textContent='Not saved';animN('n1',saved);animN('n2',failed);animN('n3',total);$('n3l').textContent='Files given';animN('n4',flagged)}
  else{var results=p.results||[];var fx=results.filter(function(r){return r.status&&r.status.match(/fixed|set|added|moved/i)}).length;var rv=results.filter(function(r){return r.status&&r.status.match(/review|needs|check/i)}).length;var checked=t.file==='Issue_Fixer.ps1'?results.length:(p.units||p.done||p.total||0);$('n1l').textContent='Fixed';$('n2l').textContent='Needs review';animN('n1',fx);animN('n2',rv);animN('n3',checked);$('n3l').textContent=t.unit;animN('n4',flagged)}
- if(isBatch){$('btabs').classList.remove('hide');BVIEW=0;bView(0);$('retryBtn').classList.toggle('hide',!failed)}
+ if(isBatch){$('btabs').classList.remove('hide');BVIEW=0;bView(0);$('retryBtn').classList.toggle('hide',!failed);if(!failed)bView(1)}
  else{$('btabs').classList.add('hide');$('retryBtn').classList.add('hide');RGROUPS=groupResults(p.results||[]);var nr=RGROUPS.filter(function(g){return g.chip==='r'}).length;RFILT=nr?'r':'a';rRows()}
  var ck=(t.k==='word'||isSD)?t.after.map(function(x){return[x,0]}):PPT_CL.map(function(c){return[c[0],0,c[1]]});window.CK=ck;$('ck').classList.remove('open');$('ckTab').setAttribute('aria-expanded','false');drawCK();drawLook(t.k==='word'&&!isBatch?p.look:null);if(window.edShow)edShow(p,t);loadState()}
 var RGROUPS=[],RFILT='a';
@@ -699,7 +699,7 @@ function rRows(){var G=RGROUPS,cr=0,cf=0,cp=0;G.forEach(function(g){if(g.chip===
 function bView(v){BVIEW=v;$('rtabs').classList.add('hide');$('rows').classList.remove('scroll');$('tbF').className=v?'':'on';$('tbA').className=v?'on':'';bRows()}
 function bRows(){var p=JP||{},fl=p.failed||[],saved=p.saved||0,total=p.total||0;$('tbF').textContent='Needs attention ('+fl.length+')';$('tbA').textContent='All files ('+total+')';
  if(!BVIEW){$('rows').innerHTML=fl.length?fl.map(function(r,i){return '<div class="row fail" style="animation-delay:'+(i*70)+'ms"><b title="'+esc(r.name)+'">'+esc(r.name)+'</b><span>'+esc(r.why)+'</span><span class="chipx r">Not saved</span></div>'}).join(''):'<div class="row fail"><b>All '+total+' files saved.</b><span>Nothing needs attention.</span><span class="chipx f">Done</span></div>'}
- else{$('rows').innerHTML='<div class="row fail"><b>'+saved+' files saved</b><span></span><span class="chipx f">Saved</span></div>'+fl.map(function(r){return '<div class="row fail"><b>'+esc(r.name)+'</b><span>'+esc(r.why)+'</span><span class="chipx r">Not saved</span></div>'}).join('')}}
+ else{var sf=cur!==null&&TOOLS[cur]&&TOOLS[cur].file==='Word_Fixer.ps1'?p.savedFiles||[]:[];$('rows').classList.toggle('scroll',sf.length+fl.length>8);$('rows').innerHTML=(sf.length?'':'<div class="row fail"><b>'+saved+' files saved</b><span></span><span class="chipx f">Saved</span></div>')+fl.map(function(r){return '<div class="row fail"><b>'+esc(r.name)+'</b><span>'+esc(r.why)+'</span><span class="chipx r">Not saved</span></div>'}).join('')+sf.map(function(f,i){var n=f.split(/[\\/]/).pop();return '<div class="row doc"><b title="'+esc(n)+'">'+esc(n)+'</b><span class="chipx f">'+(window.EDF&&EDF[f]?'Saved, edited by you':'Saved')+'</span><button class="btn sm" onclick="edOpen(null,JP.savedFiles['+i+'])" aria-label="Open '+esc(n)+'">Open document</button></div>'}).join('')}}
 function retryFailed(){var fl=(JP||{}).failed||[];if(!fl.length)return;chosenFiles=fl.map(function(f){return f.name});BATCH=fl.length;runTool()}
 function animN(id,to){var el=$(id);if(!el)return;var v=0;if(!to){el.textContent='0';return}var s=setInterval(function(){v+=Math.max(1,Math.ceil(to/16));if(v>=to){v=to;clearInterval(s)}el.textContent=v},40)}
 
@@ -783,7 +783,7 @@ function drawLook(L){var c=$('lookCard');if(!L||!L.rounds){c.classList.add('hide
  $('lkR').innerHTML=(work.length?work.map(function(r,i){return '<li><i>Round '+(i+1)+'</i><span><b>'+r.found+'</b> difference'+(r.found>1?'s':'')+' found, <b>'+r.fixed+'</b> put back</span></li>'}).join(''):'<li class="z"><i>Round 1</i><span><b>No differences</b> found</span></li>')+(left?'<li><i>Left</i><span>'+left+' could not be put back automatically (kept as is)</span></li>':(work.length?'<li class="z"><i>Round '+(work.length+1)+'</i><span><b>No differences</b> left</span></li>':''));
  $('lkA').innerHTML=(L.allowed||[]).map(function(a){return '<li>'+esc(a)+'</li>'}).join('')||'<li>None</li>';
  var oldV=$('lkV');if(oldV&&oldV.parentNode)oldV.parentNode.removeChild(oldV);
- var rv=L.review||[];if(rv.length){var dv=document.createElement('div');dv.id='lkV';dv.innerHTML='<p style="margin:12px 0 4px;font-weight:600">List review: '+rv.length+' place'+(rv.length>1?'s':'')+' to check by hand</p><ul>'+rv.slice(0,80).map(function(v){return '<li>'+(v.page!=null?'Page '+esc(String(v.page)):'Page unknown')+(v.heading?' (under &ldquo;'+esc(v.heading)+'&rdquo;)':'')+' - <b>'+esc(v.kind)+'</b>: &ldquo;'+esc(v.text)+'&rdquo; '+esc(v.why)+(v.main!=null&&JP&&JP.savedFiles&&JP.savedFiles.length===1?' <button class="btn sm" onclick="edOpen('+v.main+')">Fix</button>':'')+'</li>'}).join('')+'</ul>';$('lkA').parentNode.appendChild(dv)}
+ var rv=L.review||[];if(rv.length){var dv=document.createElement('div');dv.id='lkV';dv.innerHTML='<p style="margin:12px 0 4px;font-weight:600">List review: '+rv.length+' place'+(rv.length>1?'s':'')+' to check by hand</p><ul>'+rv.slice(0,80).map(function(v){return '<li>'+(v.page!=null?'Page '+esc(String(v.page)):'Page unknown')+(v.heading?' (under &ldquo;'+esc(v.heading)+'&rdquo;)':'')+' - <b>'+esc(v.kind)+'</b>: &ldquo;'+esc(v.text)+'&rdquo; '+esc(v.why)+(v.main!=null&&JP&&JP.savedFiles&&JP.savedFiles.length===1?' <button class="btn sm" onclick="edOpen('+v.main+')">Fix</button>':'')+'</li>'}).join('')+'</ul>';$('lkA').parentNode.appendChild(dv)}else if(JP&&JP.savedFiles&&JP.savedFiles.length===1){var dn=document.createElement('div');dn.id='lkV';dn.innerHTML='<p style="margin:12px 0 4px;font-weight:600">List review: nothing to check by hand</p><p style="margin:0 0 10px;color:var(--fg2)">You can still open the document and change anything you want.</p><button class="btn sm" onclick="edOpen()">Open document</button>';$('lkA').parentNode.appendChild(dn)}
  $('lkBtn').style.display=JP&&JP.integrityReport?'':'none'}
 function openLook(){repOpen('integrity','Look check')}
 
@@ -864,7 +864,7 @@ function loadWorkLog(){api('/api/state'+(DAY&&DAY!==TODAY?'?day='+encodeURICompo
  if(d.restart&&!d.canRestart){if(!window._toldReopen){window._toldReopen=1;toast('A new version of S4C Tools is ready. Close it and open it again.')}return}
  applyHubUpdate({restart:d.restart,canRestart:d.canRestart,version:d.version})}).catch(function(){})},20000)})();
 </script><script>
-/* ---- Edit list levels: the document on a page, like Word (hub 5.6, needs Word Fixer 6.8) ---- */
+/* ---- Edit list levels: the document on a page, like Word (hub 5.7, needs Word Fixer 6.8) ---- */
 (function(){
 var F8=['I','A','1','a','i','(a','(i','(1'],P8=['%L.','%L.','%L.','%L.','%L.','(%L)','(%L)','(%L)'],SMP=['I.','A.','1.','a.','i.','(a)','(i)','(1)',''];
 var D=[],C={},UN=[],RE=[],SEL=[],ANC=-1,HV=-1,TAB='check',Q='',ORIG=false,DARK=false,EDIT=-1,R=[],FILE='',DATA=null,HAS=false,SAVED=null,BUSY=false,OPEN=false,ASK=false,ERR='';
@@ -1125,7 +1125,7 @@ function msg(h){plain(true);g('edDesk').innerHTML='<div class="w-msg">'+h+'</div
 function load(m){DATA=null;SAVED=null;ERR='';ASK=false;msg('<p>Reading the document...</p>');top_();
  api('/api/wfedit',{body:{mode:'OUTLINE',file:FILE}}).then(function(d){if(!OPEN)return;if(!d||!d.lines){msg('<h4>The file could not be read</h4><p>'+esc((d&&d.error)||'The Word tool did not answer.')+'</p>');return}
   if(!d.view||!d.view.p.length||!d.view.p[0].pp){msg('<h4>The Word tool needs its update first</h4><p>This page needs Word Fixer 6.8 or newer. Run the Word tool once with internet on (it updates itself), then open this page again.</p>');return}
-  plain(false);prepare(d);TAB='check';g('edS').textContent=d.name;g('edDesk').scrollTop=0;draw();var c=checks(),i=-1;if(m!=null)D.forEach(function(l){if(l.m<=m&&can(l.i))i=l.i});else if(c.length)i=c[0].i;if(i>=0)go(i);focus_()}).catch(function(x){msg('<h4>The file could not be read</h4><p>'+esc((x&&x.message)||x)+'. Close this page and try again. If it happens again, send this message to Hari.</p>')})}
+  plain(false);prepare(d);TAB=checks().length?'check':'head';g('edS').textContent=d.name;g('edDesk').scrollTop=0;draw();var c=checks(),i=-1;if(m!=null)D.forEach(function(l){if(l.m<=m&&can(l.i))i=l.i});else if(c.length)i=c[0].i;if(i>=0)go(i);focus_()}).catch(function(x){msg('<h4>The file could not be read</h4><p>'+esc((x&&x.message)||x)+'. Close this page and try again. If it happens again, send this message to Hari.</p>')})}
 function save(){var edits=[],want={};if(BUSY)return;R=run(true);
  D.forEach(function(l,i){var c=C[i],r=R[i];if(r.lvl&&!bul(r.st)&&!oth(r.st)&&(changed(i)||r.lab!==l.lab))want[l.m]=r.lab;if(!changed(i))return;
   var o={m:l.m,q:l.q,t0:(/^[^\u2020\u2011\ue000-\uf8ff]*/.exec(l.t0)[0]).slice(0,30),lvl:''},nl=c.lvl!=null,ns=r.lvl&&r.st!==l.st;
@@ -1136,16 +1136,16 @@ function save(){var edits=[],want={};if(BUSY)return;R=run(true);
  if(!edits.length)return;BUSY=true;ERR='';ASK=false;top_();
  api('/api/wfedit',{body:{mode:'APPLY',file:FILE,edits:[{v:2,json:JSON.stringify({v:2,edits:edits,want:want})}]}}).then(function(d){BUSY=false;if(!d||!d.ok){ERR=(d&&d.error)||'The changes could not be saved.';top_();return}
   try{var ow=JSON.parse(localStorage.getItem('s4c_lv_ok')||'{}'),om={};D.forEach(function(l){var v=R[l.i].lvl;if(v&&(C[l.i]&&C[l.i].ok||l.ok===v))om[l.m]=v});delete ow[FILE];if(Object.keys(om).length)ow[FILE]=om;Object.keys(ow).slice(0,-40).forEach(function(k){delete ow[k]});localStorage.setItem('s4c_lv_ok',JSON.stringify(ow))}catch(x){}
-  SAVED=d;msg('<h4>Saved to '+esc(DATA.name)+'</h4><p>'+d.changed+' line'+(d.changed===1?'':'s')+' changed. '+esc(d.text||'')+'</p>'+((d.skipped||[]).length?'<div class="ed-note">Please check: '+esc(d.skipped.join('; '))+'</div>':'')+'<p>The earlier version is kept in the same folder as \u201c'+esc(String(d.backup||'').split(/[\\/]/).pop())+'\u201d.</p><p><button class="w-btn w-p" id="edDone">Done</button> <button class="w-btn" id="edMoreE">Keep editing</button> '+(d.backup?'<button class="w-btn" id="edBack">Undo these changes</button>':'')+'</p><div id="edLearn" class="ed-note" style="background:var(--card2);color:var(--fg)" hidden></div>');
+  EDF[FILE]=1;SAVED=d;msg('<h4>Saved to '+esc(DATA.name)+'</h4><p>'+d.changed+' line'+(d.changed===1?'':'s')+' changed. '+esc(d.text||'')+'</p>'+((d.skipped||[]).length?'<div class="ed-note">Please check: '+esc(d.skipped.join('; '))+'</div>':'')+'<p>The earlier version is kept in the same folder as \u201c'+esc(String(d.backup||'').split(/[\\/]/).pop())+'\u201d.</p><p><button class="w-btn w-p" id="edDone">Done</button> <button class="w-btn" id="edMoreE">Keep editing</button> '+(d.backup?'<button class="w-btn" id="edBack">Undo these changes</button>':'')+'</p><div id="edLearn" class="ed-note" style="background:var(--card2);color:var(--fg)" hidden></div>');
   g('edDone').onclick=function(){edClose(true)};g('edMoreE').onclick=function(){load()};if(g('edBack'))g('edBack').onclick=edUndo;top_();g('edDone').focus();if(d.learned>0)learnNote(d.learned)}).catch(function(){BUSY=false;ERR='The S4C Tools page could not reach the tool. Your changes are still here; try Save again.';top_()})}
-window.edOpen=function(m){var f=(window.JP&&JP.savedFiles&&JP.savedFiles.length===1)?JP.savedFiles[0]:'';if(!f){toast('Edit list levels works on one saved file at a time');return}FILE=f;OPEN=true;ORIG=false;g('edS').textContent='';g('edB').classList.add('open');load(m)};
-window.edClose=function(sure){if(BUSY)return;if(!sure&&DATA&&!SAVED&&list_().length){ASK=true;top_();return}OPEN=false;shut();g('edB').classList.remove('open')};
+window.EDF={};window.edOpen=function(m,f){f=f||((window.JP&&JP.savedFiles&&JP.savedFiles.length===1)?JP.savedFiles[0]:'');if(!f){toast('Choose one of the saved files first');return}FILE=f;OPEN=true;ORIG=false;g('edS').textContent='';g('edB').classList.add('open');load(m)};
+window.edClose=function(sure){if(BUSY)return;if(!sure&&DATA&&!SAVED&&list_().length){ERR='';ASK=true;top_();return}OPEN=false;shut();g('edB').classList.remove('open');if(!g('btabs').classList.contains('hide')&&!g('res').classList.contains('hide'))bRows()};
 window.learnNote=function(n){api('/api/learned',{body:{action:''},quiet:true}).then(function(s){var x=g('edLearn');if(!x||!s)return;x.hidden=false;
  x.innerHTML='<b>The tool learned from '+n+' of your changes.</b> When the same kind of line is changed the same way at least 3 times, the next run corrects it by itself. '+(s.off?'Learning is <b>off</b>.':'Ready to apply now: '+s.sure+' kind'+(s.sure===1?'':'s')+' of correction.')+' <button class="w-btn" onclick="learnAct(\'clear\')">Forget what it learned</button> <button class="w-btn" onclick="learnAct(\''+(s.off?'on':'off')+'\')">'+(s.off?'Turn learning on':'Turn learning off')+'</button>'})};
 window.learnAct=function(a){api('/api/learned',{body:{action:a}}).then(function(s){toast(a==='clear'?'Forgotten. The tool starts learning again from your next changes.':(a==='off'?'Learning is off':'Learning is on'));var x=g('edLearn');if(x)x.innerHTML='Learning is '+(s&&s.off?'<b>off</b>':'on')+'; '+(s?s.sure:0)+' kind(s) of correction ready.'})};
-window.edUndo=function(){if(!SAVED||!SAVED.backup)return;api('/api/wfedit',{body:{mode:'UNDO',file:FILE,backup:SAVED.backup}}).then(function(d){if(d&&d.ok){toast('The earlier version was put back');load()}else toast((d&&d.error)||'Could not put the earlier version back')})};
-window.edShow=function(p,t){var b=g('edBtn');if(!b)return;b.classList.toggle('hide',!(t&&t.file==='Word_Fixer.ps1'&&p&&p.savedFiles&&p.savedFiles.length===1))};
-document.body.insertAdjacentHTML('beforeend','<div class="edb" id="edB"><div class="w-win w-plain" id="edWin" role="dialog" aria-modal="true" aria-labelledby="edT"><div class="w-top"><h3 id="edT">Edit list levels</h3><small id="edS"></small><button class="w-btn" onclick="edClose()">Close</button><button class="w-btn w-p" id="edSave" disabled>Save to the file</button></div><div id="edAsk"></div><div class="w-rt" id="edRt" role="tablist" aria-label="Tools"></div><div class="w-rib" id="edRib" role="toolbar" aria-label="Tools"></div><div class="w-mid" id="edMid"><div class="w-nav"><input id="edQ" type="search" placeholder="Search words or page number" aria-label="Search the document"><div class="w-tabs" id="edTabs"></div><div class="w-list" id="edList"></div></div><div class="w-desk" id="edDesk" tabindex="0" aria-label="Document"></div></div><div class="w-st" id="edSt" aria-live="polite"></div></div></div>');
+window.edUndo=function(){if(!SAVED||!SAVED.backup)return;api('/api/wfedit',{body:{mode:'UNDO',file:FILE,backup:SAVED.backup}}).then(function(d){if(d&&d.ok){delete EDF[FILE];toast('The earlier version was put back');load()}else toast((d&&d.error)||'Could not put the earlier version back')})};
+window.edShow=function(p,t){var b=g('edBtn');if(!b)return;var on=!!(t&&t.file==='Word_Fixer.ps1'&&p&&p.savedFiles&&p.savedFiles.length===1);b.classList.toggle('hide',!on);g('openReport').classList.toggle('pri',!on)};
+document.body.insertAdjacentHTML('beforeend','<div class="edb" id="edB"><div class="w-win w-plain" id="edWin" role="dialog" aria-modal="true" aria-labelledby="edT"><div class="w-top"><h3 id="edT">Edit document</h3><small id="edS"></small><button class="w-btn" onclick="edClose()">Close</button><button class="w-btn w-p" id="edSave" disabled>Save to the file</button></div><div id="edAsk"></div><div class="w-rt" id="edRt" role="tablist" aria-label="Tools"></div><div class="w-rib" id="edRib" role="toolbar" aria-label="Tools"></div><div class="w-mid" id="edMid"><div class="w-nav"><input id="edQ" type="search" placeholder="Search words or page number" aria-label="Search the document"><div class="w-tabs" id="edTabs"></div><div class="w-list" id="edList"></div></div><div class="w-desk" id="edDesk" tabindex="0" aria-label="Document"></div></div><div class="w-st" id="edSt" aria-live="polite"></div></div></div>');
 /* mouse and keys */
 var drag=false,desk=g('edDesk');g('edSave').onclick=save;
 desk.addEventListener('mousedown',function(e){if(!DATA||SAVED||BUSY||e.target.closest('#edEd'))return;done_();if(e.button===2){var q=e.target.closest('.w-ln[id]');if(q&&SEL.indexOf(+q.dataset.m)<0)pick(+q.dataset.m);return}if(rulerDown(e))return;var c=e.target.closest('[data-c]'),l=e.target.closest('.w-ln');shut();
