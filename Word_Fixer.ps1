@@ -21,7 +21,7 @@
 # sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow, list numbers and their look) and puts
 # back anything that changed, again and again until nothing is left (up to 5 rounds). Only the heading styles and the list levels
 # differ from the original. Paragraphs are never joined. (Version 5.4: the page check in Word was removed.)
-$WF_VERSION = '6.9'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '7.0'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- zip repair: .NET Framework "Update" mode keeps the "data descriptor" flag of entries it copies but drops the descriptor itself,
 #      so PowerPoint/Word say the file is damaged and offer to repair it. This clears that flag again (header bytes only; no data is touched).
 function Repair-ZipFlags([string]$Path) {
@@ -111,6 +111,9 @@ function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
 #
 # Version 6.9: "Remediate manually" on the S4C Tools page. The page opens the original as it is; the first save makes "<name> Remediated.docx" from it
 # (WF_MANUAL_SRC for reading, WF_MANUAL_OUT for the first save). Lines can also become Title, Heading 1-6 or normal text; the line keeps its look.
+#
+# Version 7.0: a second model, trained on 20 finished LPLN lesson plans, decides their headings and title. In lesson plans the list level comes from the
+# order of the bullets inside each list (first bullet = level 1, the next kind of bullet = level 2 ...), without gaps. LOUT works exactly as before.
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
@@ -1930,6 +1933,12 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                 $pPr = $q.SelectSingleNode('w:pPr', $nsm); if (-not $pPr) { $pPr = New-W $doc 'pPr'; [void]$q.PrependChild($pPr) }
                 $pn = New-W $doc 'numPr'; $il = New-W $doc 'ilvl'; Set-WAttr $il 'val' '0'; [void]$pn.AppendChild($il)
                 $ni = New-W $doc 'numId'; Set-WAttr $ni 'val' ([string]$uNumId); [void]$pn.AppendChild($ni)
+                # an indent that only comes from the style is written on the line too, so every program shows it in the same place
+                $ci = (Get-ChainProps $info $snsm (& $pStyleOf $q) 'pPr')['ind']
+                if ($ci) {
+                    $di = $pPr.SelectSingleNode('w:ind', $nsm); if (-not $di) { $di = New-W $doc 'ind'; [void]$pPr.AppendChild($di) }
+                    foreach ($g in @(@('left', 'start'), @('right', 'end'), @('hanging', 'firstLine'))) { if (-not (WAttr $di $g[0]) -and -not (WAttr $di $g[1])) { foreach ($k in $g) { $v = WAttr $ci $k; if ($v) { Set-WAttr $di $k $v; break } } } }
+                }
                 foreach ($x in @($pPr.SelectNodes('w:numPr', $nsm))) { [void]$pPr.RemoveChild($x) }
                 [void]$pPr.AppendChild($pn); Sort-Kids $pPr $PPR_ORDER
                 $script:MarkerAdded[$q] = $true; $unmarked++
@@ -3392,14 +3401,14 @@ function Invoke-LookCheck([string]$orig, [string]$fixed, [switch]$NoPageCheck) {
 # It runs after the rules and changes only the lines it is sure about; the look check after it puts back every number, indent and font.
 # It runs only for the book formats it was trained on; every other format works exactly as in version 6.5.
 # WF_MODEL=0 switches it off. WF_MODEL_FILE = another model file (for testing).
-$script:Forest = $null
-function Get-ModelForest {
-    if ($script:Forest) { return $script:Forest }
-    $txt = $script:ModelText
+$script:Forests = @{}
+function Get-ModelForest([string]$fmt) {
+    if ($script:Forests.ContainsKey($fmt)) { return $script:Forests[$fmt] }
+    $txt = if ($fmt -eq 'LPLN') { $script:ModelTextPlan } else { $script:ModelText }
     if ($env:WF_MODEL_FILE -and (Test-Path -LiteralPath $env:WF_MODEL_FILE)) { $txt = [IO.File]::ReadAllText($env:WF_MODEL_FILE) }
     if (-not $txt) { return $null }
-    $script:Forest = [S4CLook.Engine]::LoadForest($txt)
-    return $script:Forest
+    $script:Forests[$fmt] = [S4CLook.Engine]::LoadForest($txt)
+    return $script:Forests[$fmt]
 }
 # the level definition Word uses for a list paragraph (level overrides and list styles followed): the w:abstractNum and its w:lvl
 function Get-ListLevelNode($num, $nnsm, $sty, $snsm, [string]$nid, [int]$il) {
@@ -3422,7 +3431,8 @@ function Get-LevelShape($lvl, [int]$il, $nnsm) {
     $f = WAttr (SSN $lvl 'w:numFmt' $nnsm) 'val'; if (-not $f) { $f = 'decimal' }
     $t = [string](WAttr (SSN $lvl 'w:lvlText' $nnsm) 'val')
     if ($f -ne 'bullet') { $t = $t.Replace('%' + ($il + 1), '%L'); if ($t -match '%\d') { return $null } }
-    return @{ fmt = $f; txt = $t }
+    $jc = WAttr (SSN $lvl 'w:lvlJc' $nnsm) 'val'; if (-not $jc -or $jc -eq 'start') { $jc = 'left' }; if ($jc -eq 'end') { $jc = 'right' }
+    return @{ fmt = $f; txt = $t; jc = $jc }
 }
 $script:KindFmt = New-Object 'System.Collections.Generic.Dictionary[string,string]'
 foreach ($kf in @(@('I', 'upperRoman'), @('A', 'upperLetter'), @('1', 'decimal'), @('a', 'lowerLetter'), @('i', 'lowerRoman'))) { $script:KindFmt[$kf[0]] = $kf[1] }
@@ -3482,7 +3492,7 @@ function Set-ListLevel($cx, $p, [int]$lvN, $shape, $like, $cand, [string]$own) {
         $g = Get-ListLevelNode $num $nnsm $sty $snsm $c $lvN; if (-not $g) { continue }
         if (-not $host1) { $host1 = @{ nid = $c; g = $g } }
         $s2 = Get-LevelShape $g.lvl $lvN $nnsm
-        if ($s2 -and $s2.fmt -ceq $shape.fmt -and $s2.txt -ceq $shape.txt) { $useNid = $c; break }
+        if ($s2 -and $s2.fmt -ceq $shape.fmt -and $s2.txt -ceq $shape.txt -and (-not $shape.jc -or $shape.jc -ceq $s2.jc)) { $useNid = $c; break }
     }
     if (-not $useNid -and $host1) {
         # the list above has no such level in use: give it one, so parent and child stay ONE list
@@ -3501,14 +3511,15 @@ function Invoke-ModelStep([string]$orig, [string]$fixed) {
     if ([string]$env:WF_MODEL -eq '0') { return }
     $fmt = Get-WfFormat $orig
     if (-not (Get-LookEngine)) { return }
-    $forest = Get-ModelForest
+    $forest = Get-ModelForest $fmt
     if (-not $forest) { return }
     if (-not $forest.Formats.Contains($fmt)) { Write-Host ('  Trained model: not trained on ' + $fmt + ' files yet, so the rules decide (as in version 6.5)'); return }
     $L = [S4CLook.Engine]::ReadLines($orig, $fixed)
     if ($null -eq $L -or $L.Count -eq 0) { Write-Host '  Trained model: the paragraphs could not be matched with the original, so the rules decide'; return }
-    [S4CLook.Engine]::Predict($forest, $L); [S4CLook.Engine]::Decide($L)
+    [S4CLook.Engine]::Predict($forest, $L); [S4CLook.Engine]::Decide($forest, $L)
+    if (-not $forest.Fits) { Write-Host '  Trained model: this lesson plan uses another template than the ones it was trained on, so the rules decide its table headings' }
     $todo = @($L | Where-Object { $_.Want -cne $_.Rule })
-    $unsure = @($L | Where-Object { $_.Why -and -not ($_.Want -cne $_.Rule -and $_.Want -ceq $_.Orig) })
+    $unsure = @($L | Where-Object { $_.Why -and -not ($_.Why -cne 'join' -and $_.Want -cne $_.Rule -and $_.Want -ceq $_.Orig) })
     if ($todo.Count -eq 0) { Write-Host '  Trained model: agrees with the rules on every line'; return }
     $bk = Join-Path ([IO.Path]::GetTempPath()) ('s4c_model_' + [guid]::NewGuid().ToString('N') + '.docx')
     Copy-Item -LiteralPath $fixed -Destination $bk -Force
@@ -3571,6 +3582,9 @@ function Invoke-ModelStep([string]$orig, [string]$fixed) {
             if ($num) { Write-Entry $zip 'word/numbering.xml' $num.OuterXml }
         } finally { $zip.Dispose() }
         Repair-ZipFlags $fixed
+        # lines that changed between heading and text keep the look they had in the original, line breaks and spaces included
+        $hl = New-Object 'System.Collections.Generic.Dictionary[int,string]'; foreach ($m in $todo) { if ($m.Want[0] -cne 'L' -and -not $m.Typed) { $hl[[int]$m.Main] = '' } }
+        if ($hl.Count -gt 0 -and $forest.Mode -eq 'plan') { try { [void][S4CLook.Engine]::HeadLook($orig, $fixed, $hl, $true) } catch { } }
         $d = [S4CLook.Engine]::WordsDiffer($orig, $fixed)
         if ($d -ge 0) { throw ('the text check found a difference at paragraph ' + ($d + 1)) }
         $parts = @()
@@ -3586,7 +3600,7 @@ function Invoke-ModelStep([string]$orig, [string]$fixed) {
             foreach ($m in $unsure) {
                 $pg = 'Page unknown'; if ($op.hasPages -and $m.Main -lt $op.paras.Count) { $pg = 'Page ' + $op.paras[$m.Main].Page }
                 $lab = (([string]$m.Text).Trim() -replace '\s+', ' '); if ($lab.Length -gt 60) { $lab = $lab.Substring(0, 57) + '...' }
-                $why = if ($m.Why -ceq '?') { 'set to ' + (& $kindName $m.Want) } else { 'kept as ' + (& $kindName $m.Want) + ', could be ' + (& $kindName $m.Why) }
+                $why = if ($m.Why -ceq 'join') { 'belongs to the heading above it. In Word, put the cursor at the end of that heading and press Delete to join them (then check that it is still Heading 2)' } elseif ($m.Why -ceq '?') { 'set to ' + (& $kindName $m.Want) } else { 'kept as ' + (& $kindName $m.Want) + ', could be ' + (& $kindName $m.Why) }
                 Write-Host ('  CHECK: ' + $pg + ' - "' + $lab + '": ' + $why) -ForegroundColor Yellow
                 Write-Host ('Result: ' + $pg + '|Please check the heading or level|Needs review|"' + (($lab + '" - ' + $why) -replace '[|\r\n]', ' '))
             }
@@ -4574,8 +4588,9 @@ namespace S4CLook
             foreach (var t in TableParts(pk, pi)) ApplyPPr(d, tabs, Kid(t, "pPr"), raw);
             var chain = pk.StyleChain(pi.Style);
             XmlElement lvl = pi.NumId != null ? pk.Lvl(pi.NumId, pi.Ilvl) : null;
-            if (lvl != null && pi.NumFromStyle) ApplyPPr(d, tabs, Kid(lvl, "pPr"), raw);
-            foreach (var s in chain) ApplyPPr(d, tabs, Kid(s, "pPr"), raw);
+            int at = -1; if (lvl != null && pi.NumFromStyle) { at = 0; for (int i = 0; i < chain.Count; i++) if (Kid(Kid(chain[i], "pPr"), "numPr") != null) at = i; }
+            for (int i = 0; i < chain.Count; i++) { if (i == at) ApplyPPr(d, tabs, Kid(lvl, "pPr"), raw); ApplyPPr(d, tabs, Kid(chain[i], "pPr"), raw); }
+            if (at == 0 && chain.Count == 0) ApplyPPr(d, tabs, Kid(lvl, "pPr"), raw);
             if (lvl != null && !pi.NumFromStyle) ApplyPPr(d, tabs, Kid(lvl, "pPr"), raw);
             pi.PPInherited = new Dictionary<string, string>(d); pi.TabsInherited = new SortedDictionary<int, string>(tabs);
             pi.PPInherited["tabs"] = TabsKey(tabs);
@@ -5651,6 +5666,14 @@ namespace S4CLook
                 }
                 have = ResolveR(R, r, m, lrPr);
                 dk = DiffKeys(want, have, r.Label);
+                if (dk.Any(k => k.StartsWith("x:")) && o.NumId != null && O.Lvl(o.NumId, o.Ilvl) != null)
+                {
+                    if (!CanChangeLevel(R, r, origAbs, rAll)) { Isolate(R, r); lvl = R.Lvl(r.NumId, r.Ilvl); }
+                    var on = Kid(O.Lvl(o.NumId, o.Ilvl), "rPr"); var cu = Kid(lvl, "rPr"); if (cu != null) lvl.RemoveChild(cu);
+                    var op = Kid(O.Lvl(o.NumId, o.Ilvl), "pPr"); var cp = Kid(lvl, "pPr"); if (cp != null) lvl.RemoveChild(cp); if (op != null) lvl.AppendChild((XmlElement)lvl.OwnerDocument.ImportNode(op, true));
+                    if (on != null) lvl.AppendChild((XmlElement)lvl.OwnerDocument.ImportNode(on, true)); R.Dirty.Add("word/numbering.xml");
+                    lrPr = Kid(lvl, "rPr"); have = ResolveR(R, r, m, lrPr); dk = DiffKeys(want, have, r.Label);
+                }
                 if (dk.Count > 0) WriteR(m, want, dk);
             };
         }
@@ -5763,7 +5786,7 @@ namespace S4CLook
     // ---------------------------------------------------------------- the trained model (version 6.6)
     // One line of the document as the model sees it: what it looks like in the original, and what the rules (Repair-Docx) made of it.
     public class MLine
-    {
+    { public int Rung;
         public int Main; public string Text = ""; public string Style = ""; public string Orig = "P"; public string Rule = "P";
         public string Mk = ""; public int Val; public bool Typed; public string MkText = ""; public bool Outline; public int Section; public int Depth = -1;
         public bool Table; public string Team = "";
@@ -5938,7 +5961,44 @@ namespace S4CLook
                 m.Num["plist"] = p != null && p.Mk != "" ? 1 : 0; m.Num["nlist"] = n != null && n.Mk != "" ? 1 : 0;
                 int sib = 0; if (m.Mk != "" && m.Mk != "bul") for (int k = 0; k < res.Count; k++) if (k != i && res[k].Section == m.Section && res[k].Mk == m.Mk) { sib = 1; break; } m.Num["sib"] = sib;
             }
+            Rungs(res, info);
             return res;
+        }
+
+        // ---- lists that show their level by the marker (version 7.0): the first marker of a list is level 1, a new marker below it one deeper, a marker used before goes back to its level
+        static string GlyphKey(MLine m)
+        {
+            if (m.Mk != "bul" && m.Mk != "oth") return m.Mk;
+            var t = m.MkText.Trim(); if (t.Length != 1) return System.Text.RegularExpressions.Regex.Replace(t, "[0-9]+", "1");
+            switch (t[0])
+            {
+                case '\uf076': case '\u2756': return "V";                                        // four small diamonds
+                case '\uf0a8': case '\u2666': case '\uf075': case '\u25c6': return "D";          // diamond (two fonts)
+                case 'o': case '\u25cb': case '\u25e6': return "o";
+                case '\uf0b7': case '\u2022': case '\u00b7': case '\u25cf': return ".";
+                case '\uf0a7': case '\u25aa': case '\u25a0': return "#";
+                default: return t;
+            }
+        }
+        static int GlyphRank(string g) { return g == "V" ? 0 : g == "D" ? 1 : g == "o" ? 2 : g == "#" ? 3 : g == "." ? 4 : -1; }
+        static void Rungs(List<MLine> L, List<PInfo> info)
+        {
+            var st = new List<KeyValuePair<string, double>>(); XmlNode cell = null; int sec = -1;
+            for (int i = 0; i < L.Count; i++)
+            {
+                var m = L[i]; XmlNode tc = null, tr = null; for (var x = info[i].P.ParentNode; x != null; x = x.ParentNode) { if (x.LocalName == "tc" && tc == null) tc = x; else if (x.LocalName == "tr" && tr == null) tr = x; if (x.LocalName == "tbl") break; }
+                int col = -1, row = -1; if (tc != null) { col = 0; for (var x = tc.PreviousSibling; x != null; x = x.PreviousSibling) if (x.LocalName == "tc") col++; }
+                if (tr != null) { row = 0; for (var x = tr.PreviousSibling; x != null; x = x.PreviousSibling) if (x.LocalName == "tr") row++; }
+                m.Num["tcol"] = col; m.Num["trow"] = row > 3 ? 3 : row; m.Cat["glyph"] = "";
+                if (tc != cell || m.Section != sec) { st.Clear(); cell = tc; sec = m.Section; }
+                if (m.Mk == "") { m.Num["rung"] = 0; continue; }
+                string g = GlyphKey(m); double at = m.Num["left"]; int k = st.FindIndex(q => q.Key == g), rk = GlyphRank(g); m.Cat["glyph"] = g;
+                // the usual bullets of Word come round again further in (dot, circle, square, dot ...)
+                if (k >= 0 && k < st.Count - 1 && rk >= 2 && at > st.Skip(k).Max(q => q.Value) + 100) k = -1;
+                else if (k < 0) while (st.Count > 0 && st[st.Count - 1].Value > at + 100 && !(rk >= 0 && GlyphRank(st[st.Count - 1].Key) >= 0 && GlyphRank(st[st.Count - 1].Key) < rk)) st.RemoveAt(st.Count - 1);
+                if (k >= 0) st.RemoveRange(k + 1, st.Count - k - 1); else st.Add(new KeyValuePair<string, double>(g, at));
+                m.Rung = Math.Min(st.Count, 9); m.Num["rung"] = m.Rung;
+            }
         }
 
         // the words of every paragraph (typed numbers left out), to prove nothing but numbering and styles changed. -1 = same, else the first paragraph that differs
@@ -5960,7 +6020,7 @@ namespace S4CLook
         public class Node { public int C = -1; public double T; public int L, R; public int[] K; public double[] P; }
         public class Forest
         {
-            public string Version = ""; public string[] Classes, Cols; public HashSet<string> Styles = new HashSet<string>(), Formats = new HashSet<string>();
+            public string Version = "", Mode = ""; public bool Fits = true; public Dictionary<string, double> Template = new Dictionary<string, double>(); public string[] Classes, Cols; public HashSet<string> Styles = new HashSet<string>(), Formats = new HashSet<string>();
             internal List<Node[]> Trees = new List<Node[]>(); internal Dictionary<string, int> Ix = new Dictionary<string, int>();
         }
         static string Unesc(string s) { return System.Text.RegularExpressions.Regex.Replace(s, @"\\u([0-9a-f]{4})", q => ((char)Convert.ToInt32(q.Groups[1].Value, 16)).ToString()); }
@@ -5972,6 +6032,8 @@ namespace S4CLook
                 var ln = raw.TrimEnd('\r'); if (ln.Length == 0) continue;
                 var a = ln.Split('|');
                 if (a[0] == "S4CMODEL") { if (a[1] != "1") return null; f.Version = a[2]; }
+                else if (a[0] == "mode") f.Mode = a[1];
+                else if (a[0] == "template") foreach (var q in a.Skip(1)) { int z = q.LastIndexOf(':'); f.Template[Unesc(q.Substring(0, z)).ToLowerInvariant()] = double.Parse(q.Substring(z + 1), ci); }
                 else if (a[0] == "classes") f.Classes = a.Skip(1).ToArray();
                 else if (a[0] == "cols") { f.Cols = a.Skip(1).Select(Unesc).ToArray(); for (int i = 0; i < f.Cols.Length; i++) f.Ix[f.Cols[i]] = i; }
                 else if (a[0] == "styles") foreach (var q in a.Skip(1)) f.Styles.Add(Unesc(q));
@@ -6010,7 +6072,47 @@ namespace S4CLook
                 m.Best = f.Classes[b]; m.Conf = p[b] / s; m.Known = f.Styles.Contains(m.Style);
             }
         }
+        // ---- lesson plans (LPLN, version 7.0): everything is inside tables. The order of the bullets says the list level, the model says the headings and the title
+        // The model only speaks when the file is made with the template it was trained on (the same mix of paragraph styles); the standard all finished lesson plans share is set in every one.
+        static readonly System.Text.RegularExpressions.Regex ObjRx = new System.Text.RegularExpressions.Regex(@"^\s*Objectives?\s+\d+\s*[-\u2013.]\s*\d+", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        static readonly System.Text.RegularExpressions.Regex PartRx = new System.Text.RegularExpressions.Regex(@"^\s*(Goals of the Lesson|Selected Key Terms|Learning Objectives|You Will Need)\s*:?\s*$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        static double TemplateFit(Forest f, List<MLine> L)
+        {
+            var c = new Dictionary<string, int>(); foreach (var m in L) { var k = m.Style.ToLowerInvariant(); int v; c.TryGetValue(k, out v); c[k] = v + 1; }
+            double s = 0, t; foreach (var kv in c) if (kv.Key != "normal" && f.Template.TryGetValue(kv.Key, out t)) s += Math.Min(t, (double)kv.Value / L.Count); return s;
+        }
+        static void DecidePlan(Forest f, List<MLine> L)
+        {
+            f.Fits = f.Template.Count == 0 || TemplateFit(f, L) >= 0.45;
+            foreach (var m in L)
+            {
+                m.Want = m.Rule; m.Why = "";
+                if (m.Mk != "") { if (!m.Typed && Starts(m.Rule, 'L') && m.Rung > 0) m.Want = "L" + m.Rung; continue; }
+                if (!f.Fits || !m.Known || Starts(m.Best, 'L') || Starts(m.Rule, 'L')) continue;      // another template, a style the model never saw, or a real list: the rules decide
+                if (m.Best == m.Rule) continue;
+                if (m.Conf >= (m.Best == "P" ? 0.6 : 0.5)) { m.Want = m.Best; if (m.Conf < 0.65) m.Why = "?"; }
+                else if (m.Conf >= 0.45) m.Why = m.Best;
+            }
+            // the standard: title lines on top, the parts and "Objective 2-4" are Heading 1, the sentence of the objective is Heading 2
+            int goals = L.FindIndex(q => !q.Table && PartRx.IsMatch(q.Text));
+            if (goals > 0 && goals <= 4 && L.Take(goals).All(q => !q.Table && q.Mk == "" && q.Num["bold"] > 0.95 && q.Num["words"] <= 20)) for (int i = 0; i < goals; i++) { L[i].Want = "T"; L[i].Why = ""; }
+            for (int i = 0; i < L.Count; i++)
+            {
+                var m = L[i]; if (m.Table || m.Mk != "") continue; bool bold = m.Num["bold"] > 0.95 || Starts(m.Orig, 'H');
+                if (bold && PartRx.IsMatch(m.Text)) { m.Want = "H1"; m.Why = ""; continue; }
+                if (!bold || m.Num["words"] > 6 || !ObjRx.IsMatch(m.Text)) continue;
+                m.Want = "H1"; m.Why = "";
+                for (int k = i + 1; k < L.Count && k <= i + 3 && !L[k].Table && L[k].Mk == "" && !ObjRx.IsMatch(L[k].Text) && (L[k].Num["bold"] > 0.5 || Starts(L[k].Orig, 'H')); k++)
+                {
+                    string w = L[k].Text.Replace("Date:", "").Trim(' ', '\t', '\u00a0', '\n', '_', '.');
+                    if (k == i + 1) { L[k].Want = "H2"; L[k].Why = ""; }
+                    else { L[k].Want = "P"; L[k].Why = w.Length == 0 ? "" : "join"; }                  // only "Date:", or the sentence goes on in a second paragraph
+                }
+            }
+            int prev = 0; foreach (var m in L) { if (!Starts(m.Want, 'H')) continue; int h = m.Want[1] - '0'; if (h > prev + 1) { h = prev + 1; m.Want = "H" + h; } prev = h; }
+        }
         // ---- what each line becomes: the model decides, inside rules it may not break
+        public static void Decide(Forest f, List<MLine> L) { if (f != null && f.Mode == "plan") DecidePlan(f, L); else Decide(L); }
         public static void Decide(List<MLine> L)
         {
             for (int i = 0; i < L.Count; i++)
@@ -6259,6 +6361,9 @@ int pl = L[k].Want[1] - '0'; if (pl > 8) pl = 8;
                     {
                         var have = ResolveR(R, r, Kid(run, "rPr"), null); var dk = DiffKeys(want, have, chars);
                         if (fix && TableParts(R, r).Count > 0) { var own = new Dictionary<string, string>(); ApplyRPr(own, Kid(run, "rPr"), null, false); var tt = new Dictionary<string, string>(); foreach (var t in TableParts(R, r)) ApplyRPr(tt, Kid(t, "rPr"), null, false); foreach (var k in tt.Keys) if (ToggleSet.Contains(k) && !own.ContainsKey(k) && !dk.Contains(k)) dk.Add(k); }
+                        if (fix && dk.Count > 0)
+                            foreach (var g in new[] { new[] { "f.a", "f.h", "f.e", "f.c" }, new[] { "b", "bCs" }, new[] { "i", "iCs" }, new[] { "sz", "szCs" } })      // the parts that belong together are written together
+                                if (g.Any(k => dk.Contains(k))) foreach (var k in g) { string x, y; if (!dk.Contains(k) && want.TryGetValue(k, out x) && have.TryGetValue(k, out y) && x != y) dk.Add(k); }
                         if (dk.Count > 0) { if (fix) { WriteR(RPrOf(run), want, dk); dirty = true; } else foreach (var k in dk) done.Add(RName(k)); }
                     }
                     i = j;
@@ -6562,6 +6667,97 @@ t|149<2.5 24 1 155<-0.5 145<0.5 156<0.5 162<8 61 =9 =1 167<0.08 126 =8 167<0.009
 t|25 157<0.5 164<12.5 129 169<7.5 155<-0.5 =8 24 162<57.5 15 =4 130 =3 162<47 =4 =3 =4 162<50.5 =5 =3 74 146<0.035 149<0.5 32 =3 =3:50,4:50 =4:67,5:33 =8 90 =8 =4 146<0.787 155<-0.5 169<5.5 =0 =8 80 81 151<-540 61 =3:75,4:25 =3:75,4:25 167<0.016 128 161<0.5 162<43 167<0.015 162<38.5 =3 =3:67,8:33 =3:83,8:17 =3 146<0.01 =3 =3:50,8:50 =3 =3 =3:64,4:9,5:27 22 162<27 =3 =3:24,4:76 =3 96 153<0.5 14 =1 =1:75,2:25 =1:40,2:60 153<0.5 162<43 =1:29,8:71 =1 21 19 =2 =2:50,8:50 =2 141 162<8 160<2 =9 169<5 159<0.5 =1 161<2.5 79 113 45 =1 =1:80,2:20 69 =1:64,2:36 =1:33,2:67 =1:33,2:67 =1 =2 17 =1 =0 126 =1 =2 28 149<3.5 146<0.009 164<14.5 =6 =3 17 167<0.015 =4 =4:80,5:20 =4 =7 81 162<37 169<3.5 3 =5 =5:80,8:20 =5 167<0.01 4 =5 =5:75,8:25 =5 =5 =6
 t|25 24 129 149<3.5 23 110 168<1.5 32 156<0.5 =8 161<-0.5 =6:25,7:75 =3:33,8:67 =4 162<131.5 =3 =3:40,5:60 149<2.5 146<0.5 28 =3 =5 =4 =6 15 55 =4 =4:78,5:22 101 165<16.671 150<180 =3 =3:75,5:25 =4 =4 =7 154<142 6 155<-0.5 156<0.5 169<7 58 85 1 =1 167<0.093 =1:83,8:17 =1 =9 46 =8:50,9:50 =9 128 165<15.503 165<14.859 =8 =3:33,8:67 =8 =8 19 96 127 =1:8,2:92 123 =2 =1 27 74 61 =2 169<2.5 165<2.417 =2 =2:80,8:20 =2 =2 =1:50,8:50 59 44 100 69 =1 79 =1:90,2:10 =1:88,2:12 42 =1 =1:36,2:64 =1:56,8:44 =1:20,2:80 104 =3 92 =3 =1:40,3:60 =0 22 96 17 =3:75,4:25 =3 99 70 =3:25,4:75 =4 165<21.267 108 120 =3:60,4:40 =4 =3:70,4:30 =4 128 165<31.483 162<43 162<39.5 =3 169<12.5 =3 =3:50,8:50 =3 146<0.038 =3:67,8:33 =3 52 165<10.044 118 =3:75,8:25 =3 =3 100 =3 =3:50,8:50 118 154<540 70 =5 151<180 =5 169<18.5 54 =5 162<40 =5:60,8:40 =5 54 =5 =5:62,8:38 99 =3 166<0.5 =5 =6 =3:93,5:7 =6
 t|31 24 164<11.5 154<360 =1:67,4:33 =7 22 157<0.5 6 155<-0.5 27 161<3.5 156<0.5 19 20 =1 =1:88,2:12 =1 123 164<13.5 140 143 165<14.727 19 69 169<2.5 =2 =1:33,2:67 =2 =2:62,8:38 99 =1:14,2:71,8:14 =1 =1 =1:71,8:29 69 165<3.125 =1:89,2:11 =1 101 =1:20,2:80 51 =1:20,2:80 =1 =1 =9 146<0.64 64 =8 123 165<15.503 =3:33,8:67 =8 =8 76 165<10.596 =1:67,9:33 =1 =9 154<540 80 131 146<0.508 =3 162<19 =1:33,3:67 =3 =3:25,4:75 =3:17,4:83 15 =4 84 76 165<13.915 =4 167<0.112 165<16.671 169<3.5 =3:75,4:25 =3 130 =3:50,4:50 =4 169<4.5 =3:40,4:60 =4 =3:50,4:50 =3:17,4:83 =0 83 29 101 151<-180 =7 =3:33,5:33,7:33 167<0.048 =5 =3:75,5:25 =4 =7 165<31.483 149<1 100 128 167<0.01 165<16.408 165<13.946 =3 =3:50,8:50 =3 110 =3 165<15.434 162<44.5 168<2.5 =3:50,8:50 =3 =3 =3 =3 169<4.5 =3:56,8:44 =3 =5 146<0.038 146<0.014 =3:60,8:40 =3:50,8:50 =3 168<0.5 162<50.5 61 =5 =3:67,5:33 =3 135 167<0.01 167<0.01 =5 162<118.5 =5:80,8:20 =5 =5 167<0.106 =5 =5:93,8:7 166<0.5 =4 =6
+'@
+
+# the same for lesson plans (LPLN)
+$script:ModelTextPlan = @'
+S4CMODEL|1|LPLN, 20 chapters, Dec 2026
+mode|plan
+template|bl2:0.1532|bl3:0.1412|heading 2:0.1063|col subhead:0.0977|bl1:0.0833|h3:0.0820|heading 1:0.0345|objective list:0.0304|obj text:0.0199|list paragraph:0.0072|bl4:0.0052
+classes|H1|H2|H3|L1|L2|L3|L4|P|T
+cols|style=BL1|style=BL2|style=BL3|style=BL4|style=H3|style=Normal|style=Obj Text|style=heading 1|style=heading 2|orig=H1|orig=H2|orig=H3|orig=L1|orig=L2|orig=L3|orig=L4|orig=P|rule=H1|rule=H2|rule=H3|rule=L1|rule=L2|rule=L3|rule=L4|rule=P|rule=T|mk=bul|pstyle=-|pstyle=BL1|pstyle=BL2|pstyle=BL3|pstyle=BL4|pstyle=Col Subhead|pstyle=H3|pstyle=List Paragraph|pstyle=Normal|pstyle=Obj Text|pstyle=heading 1|nstyle=BL1|nstyle=BL2|nstyle=BL3|nstyle=BL4|nstyle=H3|nstyle=Normal|nstyle=Obj Text|nstyle=heading 1|nstyle=heading 2|prule=-|prule=H1|prule=H2|prule=H3|prule=L1|prule=L2|prule=L3|prule=L4|prule=P|nrule=H1|nrule=H2|nrule=H3|nrule=L1|nrule=L2|nrule=L3|nrule=L4|nrule=L5|nrule=P|pmk=-|pmk=bul|nmk=bul|ph=-|ph=H1|ph=H2|ph=H3|pt=-|pt=boxes|pt=evaluation|pt=features|pt=instructor\u2019s notes|pt=learning objectives|pt=objective #-#|pt=outside assignments|po=-|po=H1|po=H2|po=H3|po=P|words=boxes|words=features|words=figures|words=glossary|words=goals of the lesson|words=lecture outline|words=objective #-#|words=tables|glyph=#|glyph=.|glyph=D|glyph=V|glyph=o|bar|bold|colon|depth|dl|dn|dorig|left|leftrank|nlist|period|plist|pos|rel|rung|scount|size|swords|tbl|tcol|trow|upper|val|words
+styles|BL1|BL2|BL3|BL4|Col Subhead|H3|List Paragraph|Normal|Obj Text|Objective List|heading 1|heading 2
+formats|LPLN
+t|97 106<0.5 99<0.512 24 106<-0.5 =7 =3 =7 18 116<0.5 104<-5.5 119<0.056 =1 47 19 =0:67,7:33 =0 =8 48 =0 =1 84 =2 118<1 =1 =2 118<-0.5 121<5 55 =7 =0:75,7:25 115<10.381 =1 49 =1 =7 =1 106<3.5 112<1.5 =3 95 115<3.341 =6 =5 =4 12 103<-803 =5:50,6:50 115<1.73 106<6.5 =6 =5:25,6:75 =6 105<642 =4 =6 112<2.5 =4 =5
+t|97 24 95 18 111<-0.5 =2 20 105<389 118<0.5 121<4.5 =0 72 =1 =8 4 =3:17,7:83 =7 94 0 =5 =6 38 112<3.5 =5 =6 =5:25,6:75 105<407 =3 =6 119<0.213 91 103<29 =1 78 =7 =1 =0 =7 105<562 =4 113<28.5 119<0.064 =3:50,4:50 =4 =4 99<0.5 =7 118<1 71 =1 121<14 =0:75,1:25 =1 =2 119<0.571 14 =5 21 =5 29 106<3 =4:71,5:29 =5 =5 =4:50,5:50
+t|16 114<9.5 11 =1 =2 97 112<1.5 26 117<0 25 91 44 121<8 =0 =1 =0:50,1:50 =0 =8 =7 =3 12 106<2.5 121<4.5 =4 =4:50,5:50 102<262 38 =6 105<850 =6 =5:50,6:50 =5:17,6:83 113<75.5 105<644 =4 =6 112<3 =4 =6 112<2.5 =4 =5 99<0.5 =7 119<0.109 36 =1 =1:20,7:80 116<0.5 81 =0 =7 84 =2 =1
+t|97 16 95 18 96 19 106<2.5 121<4.5 =0 25 =1:25,5:75 =8 41 =6 113<25.5 =6 112<3.5 =5 =6 114<9.5 =2 =7 =3 =1 =4 99<0.512 =7 121<5 117<0.5 91 119<0.121 =7 78 =1:25,7:75 =7 =0 118<1 =1 =2 70 =1 18 =1 =7 115<2.69 =5 119<0.511 22 2 =5 105<647 121<3.5 106<3 =4:60,5:40 =5 112<2.5 =4 =5 =5 =5 =4:50,5:50
+t|97 12 114<9.5 118<1 =1 =2 99<0.512 26 =7 35 119<0.026 =5 115<1.73 103<-35 =6 31 =6 106<6.5 =6 =5:50,6:50 =6 =4 6 80 117<0 119<0.074 =1 =0 118<1 =1 =2 =8 36 57 =0:60,1:40 113<5.5 =1 121<6.5 =1:50,7:50 =1 119<0.067 121<8.5 =7 =1:33,7:67 =7 112<1.5 =3 105<769 =4 =6 106<2.5 53 112<2.5 =4 =5 =5 =5
+t|26 99<0.512 =7 18 111<0.5 111<-0.5 =2 121<1.5 =2 =1:25,2:75 119<0.058 =1 121<4.5 24 =0 =0:50,7:50 =8 118<-0.5 36 6 =0:33,1:67 100<0.5 =1 119<0.075 =1 =1:50,7:50 =7 =1 95 105<274 =3 3 94 52 97 =5:75,6:25 42 =5 51 =5 =4:25,5:75 30 93 =5 =5:50,6:50 12 22 113<60 =5 119<0.292 115<2.602 =5 112<2.5 =4 =5 =4:67,5:33 =5 =5 =6 112<3.5 =5 =6 105<562 =4 21 119<0.054 =3:67,4:33 =4 =4
+t|24 95 97 10 20 111<-0.5 =2 26 55 99<0.512 =7 78 89 57 =8 =7 =0 =1 6 113<28 =0 115<8.062 =0:50,7:50 =0 =0:50,7:50 106<2.5 =3:33,5:67 103<-803 =5:50,6:50 102<306 =6 =5:50,6:50 105<405 =3 =6 =1 22 21 =5 40 103<-597 42 =5 =4:50,5:50 =5 14 =5 112<2.5 =4 =5 =5 =4 78 114<9.5 =2 119<0.108 =7 87 99<0.5 =7 35 =1:50,2:50 115<11.689 =2 =1:20,2:80 =2 =1
+t|24 112<2.5 112<1.5 118<1 18 119<0.107 119<0.051 =1 =1:40,8:60 45 =0 71 =8 =0 103<29 =1 121<5.5 =7 70 =1 =7 99<0.512 117<0.5 =3 =7 =2 =4 106<6.5 97 112<3.5 =5 =6 =5 112<3.5 =5 =6 78 92 99<0.512 =7 118<1 =0:10,1:60,7:30 =2 =2 =1
+t|16 97 105<225 112<0.5 10 114<9.5 =2 116<0.5 68 48 =0 =1 =8 =7 =1 =3 23 105<677 115<2.617 119<0.038 119<0.036 =4 =3:50,4:50 =4 =4 102<315 93 =6 38 =5:33,6:67 =6 =5:50,6:50 112<3.5 =5 =6 42 52 =5 102<8 14 =5 121<3.5 119<0.069 119<0.061 =5 =4:50,5:50 =5 106<3 119<0.043 =4:50,5:50 =4 =5 =5 102<35 =5 =4:50,5:50 99<0.5 =7 57 91 118<1 =1 =2 =0 119<0.175 78 =7 =1 =7
+t|24 95 106<1.5 18 114<9.5 =2 26 118<0.5 27 121<5.5 =0 =1 =8 =7 40 113<24 106<0.5 =3 60 =3 =3:50,5:50 =3 105<282 =3 =5 119<0.022 37 =7 =1 119<0.213 5 116<0.5 121<6.5 =1:50,7:50 =1 =1 83 =1 =0 =7 106<6.5 94 93 14 28 =5 103<138 =5 =3:25,5:75 60 59 =5 103<-632 102<122.5 119<0.051 106<4.5 =4:67,5:33 =5 =5 =5 =5 52 =5 103<-102 =5 121<3.5 106<3 =4:40,5:60 =5 =4 =5:40,6:60 =6 97 115<1.73 53 119<0.092 =5:80,6:20 =6 =6 =6 =5 115<2.617 102<560 =4 0 =3:67,4:33 =4 =4 78 99<0.512 =7 114<9.5 =2 113<96.5 119<0.118 =2:80,7:20 =1 =2 =1
+t|82 102<-2 114<9.5 =2 99<0.5 117<0.5 =4:50,7:50 =7 119<0.069 =1 16 =0 19 =0:80,2:20 =0 8 111<0.5 4 111<-0.5 119<0.137 =2 113<93 =2 =1:50,2:50 84 105<29 121<1.5 =2:33,7:67 =7 =7 22 118<1 =1 =2:23,3:15,4:15,7:46 =5 42 114<9.5 =2 =7 111<-0.5 =2 =7 121<4.5 36 =0 =7 80 36 =1 =1:50,7:50 =8 =1 97 95 18 117<0.5 105<407 112<0.5 =7 =3 94 112<3.5 =5 =6 121<1.5 113<52.5 106<8.5 =6 54 =6 =5:17,6:83 =6 =6 114<9.5 =2 =7 =1 =4 60 58 =5 102<35 =5 =4:50,5:50 113<66.5 =5 106<2.5 21 =5 30 =4:50,5:50 =4 =5
+t|24 112<2.5 112<1.5 118<1 7 19 100<0.5 =1 49 113<13 =1 121<8.5 =1:67,7:33 =1 =7 55 =1 =0 121<4.5 =0 =8 106<-0.5 99<0.512 =7 =2 =3 =4 112<3.5 =5 =6 6 111<-0.5 =2 109<0.5 71 99<0.5 =7 121<3 =1:33,2:67 =1 =7 70 =7 =2 121<11.5 =1:33,7:67 =1
+t|24 97 99<0.012 95 83 94 112<2 =3 =5:67,6:33 112<3.5 =5 =6 =7 =4 18 114<9.5 =2 121<4.5 =0 56 117<1 =1 =7 =8 119<0.213 91 115<8.233 =1 49 =1 =7 =0 =7 113<71 112<2.5 =4 =5 =5 6 99<0.5 =7 121<2.5 =2 119<0.128 =1 =1:50,2:50 81 =1:50,7:50 =1
+t|24 18 114<9.5 =2 97 70 99<0.512 =7 25 46 =0 =1 =8 96 94 14 35 =4 42 =4 =4:75,7:25 61 =5:50,6:50 =5 54 =6 41 =6 =5:8,6:92 =3 119<0.524 22 112<2.5 =4 =5 =5 =4:50,5:50 105<29 121<5.5 36 =0:60,7:40 =7 78 =7 =1 =1 99<0.512 =7 116<0.5 121<7.5 =0:50,7:50 =1 118<1 =1 =2
+t|97 95 24 10 11 106<-0.5 78 25 70 6 =0 =0:67,7:33 =7 =8 55 =1 =7 0 102<-160 =3 96 113<52.5 121<4.5 112<3.5 =5 =6 =5:33,6:67 =6 =3 20 =6 =3 50 =2 111<-0.5 =2 =7 =1 114<9.5 =2 114<10.5 84 102<-256 =2:67,7:33 =7 118<0.5 =1 121<2.5 =2:83,7:17 =7 6 98<0.5 =0:50,1:50 =1 83 =1 =1:40,7:60 102<562 =4 20 =4 =3:50,4:50 21 =5 1 106<2.5 30 =4:50,5:50 =4 =5 =5
+t|105<374.5 114<9.5 118<1 =1 =2 112<0.5 91 7 78 111<0.5 99<0.512 =7 82 118<1 =1 =2 =2 18 =1:75,7:25 =7 121<3 =7 =1 121<4.5 =0 27 =1 =8 =0 96 83 =4 =7 =3 106<1.5 1 20 =4 97 =4 =5 102<459 =4 =3:33,4:67 21 105<869 12 53 94 =5 =6 97 =5:75,6:25 =5 97 =4 =5 115<1.73 121<2.5 119<0.087 =5:13,6:87 =6 =5:33,6:67 =6 105<550 105<509 =4 119<0.088 =4 =4:67,5:33 95 112<3.5 112<2.5 =4 =5 =6 =4
+t|24 106<0.5 18 117<0.5 112<0.5 55 47 57 =0 =1 =8 =0 =3 50 121<3 =2 =2:67,7:33 58 74 113<26 =2:57,7:43 =2 =7 121<3.5 =2 =7 103<29 =1 81 =7 37 =7 =1 97 95 96 53 62 =6 15 =6 112<3.5 =5 =6 106<2.5 =5 =6 =3 =4 60 102<60 =5 67 =4:50,5:50 =5 112<2.5 =4 =5 99<0.5 =7 121<1.5 =2 79 43 =1 119<0.118 =1:75,2:25 =1 =0:17,1:17,7:67
+t|112<1.5 18 111<-0.5 =2 16 114<10.5 112<0.5 =7 =3 121<4.5 =0 47 =1 =8 57 99<0.512 =7 114<10.5 121<1.5 =2 =1:50,2:50 113<24.5 =0:50,1:50 =0 98<0.5 =1 =1:80,7:20 91 103<29 =1 48 =7 =1 =0 105<541 95 =5 =4 97 28 94 112<2.5 =4 =5 31 106<8.5 =6 121<1.5 =6 =5:25,6:75 103<-854.5 =5:50,6:50 106<8 =6 =5:11,6:89 105<677 =4 =6 103<-632 102<35 =5 =4:50,5:50 121<3.5 =5 30 =5 52 =5 14 =5 =4
+t|97 95 16 10 111<-0.5 =2 20 105<389 9 96 =7 =3 65 78 =0 =1 =8 93 102<306 115<1.73 31 =6 119<0.065 =5:29,6:71 =6 =6 =5:50,6:50 119<0.072 =5 =6 94 =3 =6 =1 78 99<0.512 =7 118<1 83 6 =1 113<6.5 =7 =1:50,7:50 =0 =2 113<5.5 =1 37 119<0.051 =1 =1:67,7:33 =1 20 =4 113<28.5 105<552 =4 =3:50,4:50 =4 112<2.5 =4 =5
+t|16 97 112<1.5 118<1 9 =1 27 78 =0 =1 =8 104<-4.5 64 =3 =2:50,3:50 119<0.078 =7 114<9.5 =2 =7 3 112<2.5 =4 93 =6 =5:25,6:75 62 =6 112<3.5 =5 =6 21 =5 12 119<0.051 113<137.5 103<-122.5 =5 105<679 =4 =5 =5 112<2.5 =4 =5 =5 78 66 99<0.512 =7 64 44 113<11 =7 =1:75,7:25 =0 114<9.5 =2 118<1 44 =1 =0:67,1:33 =2 119<0.183 =2 =2:50,7:50 55 =1 =7
+t|112<2.5 16 114<9.5 118<1 =1 =2 96 70 111<0.5 =7 121<4.5 =0 113<11 =8 =1:40,8:60 12 121<4.5 =4 =4:67,7:33 =4 =3 99<0.5 =7 111<0.5 115<12.347 =2 121<2.5 =2 =1 55 48 71 =7 =1 119<0.095 =1 =1:33,7:67 46 =0 =7 31 106<6.5 112<3.5 =5 =6 115<2.535 22 105<640 =5 106<8 =6 =5:29,6:71 61 =5 119<0.041 =5:67,6:33 =5 =6 97 103<-660 =5:71,6:29 62 =6 115<1.73 119<0.071 =6 =5:33,6:67 =6 =5
+t|16 95 111<-0.5 19 =1 =2 97 12 112<3.5 118<0.5 72 78 =0 =1 =8 106<0.5 =7 =5 =6 94 =3 =6 102<433.5 112<2.5 =4 =5 106<3 121<4.5 =5 =4:60,5:40 =5 =4 99<0.512 =7 117<0 55 78 84 =1:50,7:50 =7 =1 46 24 =0 =0:50,1:50 =7 84 =2 118<1 =1 =2
+t|16 106<0.5 8 106<-0.5 113<13.5 72 119<0.066 =1 =0 =8 111<-0.5 57 118<1 =1 =2 =1 19 45 =0 =0:50,8:50 =7 =3 =1 22 97 62 112<3.5 1 112<1.5 =3 103<-603 =4:67,5:33 =4 112<1.5 =3 =4 =6 23 =4 112<3.5 =5 =6 112<2.5 =4 =5 15 105<449.5 =4 95 =5 =4 =6 78 114<9.5 =2 91 70 71 =7 118<0.5 113<40 =1:20,7:80 =7 113<77.5 =7 55 =7 73 =7 121<4 =2:50,7:50 =7 64 =7 119<0.108 =7 99<0.5 =7 115<11.689 =2 =1:60,2:40 =0 48 19 =1:50,7:50 =1 =1
+t|97 16 8 112<1.5 114<9.5 121<3 10 =2 =1 =1:89,2:11 12 55 19 110<0.5 =8 43 =1 =0 =7 =0 =3 112<2.5 =4 93 62 121<1.5 106<8.5 =6 59 =6 =5:25,6:75 =6 106<8.5 =6 119<0.097 =5:75,6:25 =6 22 =6 =5 =1 46 87 44 121<1.5 99<0.5 =7 =2 99<0.512 =7 111<-0.5 =2 119<0.134 116<0.5 =0:50,1:50 =1:80,2:20 =1:33,2:67 119<0.099 119<0.018 =1 =1:33,7:67 =0 =2 121<4.5 =7 36 =1 =1:50,7:50 112<2.5 =4 =5
+t|24 112<2.5 12 18 111<-0.5 =2 114<10.5 105<180 =7 =4 25 119<0.081 =1 =0 =8 117<-0.5 69 =7 119<0.07 =1 =1:20,7:80 =1 105<225 =3 20 =4 105<562 =4 =3:25,4:75 22 97 112<3.5 =5 =6 =5 3 =5 =6 85 99<0.5 =7 116<0.5 =1 118<1 =1 =2 =2
+t|24 97 118<1 17 47 5 103<29 =1 49 113<5.5 =1 84 55 119<0.076 =1 =1:50,7:50 =7 =1 113<11 =7 =1:57,7:43 49 48 =0 =1 =1 =8 =0 95 19 105<407 =3 94 113<25 =6 =5 112<3.5 =5 =6 114<9.5 =2 =7 115<2.617 21 60 =4 =3:25,4:75 =4 =4 112<2.5 =4 =5 103<48 86 111<-0.5 =2 66 99<0.5 =7 =1:70,2:30 99<0.5 =7 =2 =2 121<12.5 114<9.5 =2 =7 64 =1 =7
+t|26 24 4 7 11 119<0.213 5 100<0.5 =1 36 =1 =7 44 113<93 =0:67,1:33 =1 =0 =7 55 =2:25,7:75 =2 68 78 =0 =1 =8 99<0.5 =7 =2 99<0.512 =7 121<7.5 111<-0.5 =2 66 119<0.127 =1:25,2:75 =1:67,2:33 =2 =1 21 97 105<227 =3 15 105<677 115<2.632 115<2.595 =4 =3:33,4:67 =4 113<46.5 =5 =6 115<1.73 112<3.5 =5 =6 =6 =5 112<2.5 40 =4 113<28.5 103<364 =4 51 =4 =3:33,4:67 =4 94 113<24.5 119<0.091 =5:50,6:50 =5:50,6:50 =5 =6
+t|16 112<2.5 106<0.5 18 114<9.5 =2 70 99<0.512 =7 47 113<16.5 =0 55 =0:75,1:25 =0 =8 115<1.846 =3:67,7:33 =3 =1 112<1.5 =3 =4 22 112<3.5 =5 =6 102<-9 =5:60,6:40 105<869 =5 =6 6 114<9.5 =2 18 114<10.5 43 =7 99<0.5 =7 =1:50,2:50 105<29 115<12.757 =0:67,1:33 =0 =0 43 =0:50,1:50 =1 48 50 70 =1:20,7:80 =7 =1 =1
+t|97 95 24 10 111<-0.5 =2 76 17 57 80 50 114<10.5 =0:40,3:60 =0:90,1:10 =7 =8 18 =1 48 =7 115<11.083 =1 121<6.5 =1:50,7:50 =1 46 =0 =1 105<405 35 =3 121<3.5 =3 =3:33,7:67 93 54 =6 41 103<-691.5 =5:20,6:80 =6 112<3.5 =5 =6 28 =5 =6 =1 99<0.5 =7 118<1 79 =1 =0:33,1:33,7:33 =2 102<562 =4 113<52 =3:33,4:67 =4 21 =5 103<-597 58 =4:60,5:40 =4:25,5:75 102<386.5 106<2.5 2 =5 =4:67,5:33 =5 =4:20,5:80
+t|112<1.5 24 18 111<-0.5 =2 70 121<4.5 111<0.5 =7 =0 116<0.5 78 =8 =1 =7 106<-0.5 =1:50,7:50 =3 105<29 36 91 119<0.076 =1 =1:67,7:33 =0 =7 =1 111<-0.5 =2 46 44 99<0.5 =7 51 118<1 =1 =2 =2 113<26 =1 =0:25,7:75 =1 95 102<251.5 31 94 103<-714 =5:75,6:25 93 21 =5 113<66.5 115<2.64 =4:33,5:67 =5 119<0.069 113<87 106<3 121<3 =4:67,5:33 =4 =5 =5 115<2.683 =5 106<3 =4:50,5:50 =5 =5:67,6:33 =6 112<3.5 =5 =6 102<270.5 14 =6 =5:80,6:20 =5 =4
+t|16 105<542 8 26 19 65 114<10 =1 37 =0 57 =0 =1 =8 99<0.512 =7 =2 20 112<1.5 =3 112<2.5 =4 =5 112<1.5 =3 112<2.5 =4 =5 =1 97 105<677 113<28.5 40 =4 =3:60,4:40 =4 106<8.5 113<34 14 =6 39 =6 =5:50,6:50 =6 31 =6 63 39 =5:57,6:43 =6 =6 112<2.5 =4 =5 114<10.5 87 86 111<-0.5 =2 113<76.5 =7 70 =7 99<0.5 =7 119<0.118 =1:17,2:83 =1 =2 =2 83 36 69 =1 115<11.283 =1 113<5.5 =1 121<8 =1:67,7:33 =1 =7 113<46.5 =0:67,7:33 =0
+t|24 18 95 112<2.5 96 11 119<0.107 82 56 =1 =8 =4 27 30 =0 =4 =8 50 102<3 =2 =2:50,7:50 42 111<-0.5 =2 =7 119<0.113 =7 114<9.5 =2 =7 =3 97 121<7 31 41 =6 53 106<8.5 =6 =5:20,6:80 =6 59 54 =6 106<8 =6 119<0.071 =5:33,6:67 =6 39 =5:60,6:40 =6 =5:60,6:40 =5 103<68 =4 103<81 =3:50,4:50 =4 91 105<29 48 =7 =1 =1 =0 78 99<0.512 =7 118<1 79 =1 =0:25,1:50,7:25 =2 =1
+t|97 24 18 117<0.5 105<227 118<0.5 27 78 =0 =1 =8 =3 23 106<5.5 14 31 =4 1 =4:67,6:33 =4 106<2.5 =5 =6 102<-9 =4:50,6:50 =6 31 =6 119<0.092 119<0.077 =6 =5:33,6:67 =6 114<9.5 =2 =7 117<-0.5 121<6 113<48.5 =7 =0 115<11.083 =1 119<0.022 =1:67,7:33 =1 =1 57 111<-0.5 =2 84 44 34 99<0.012 =7 =2:33,7:67 =2:50,7:50 =0:20,1:40,7:40 =1:22,2:22,7:57 83 =1 =7 113<71 106<1.5 =4:75,5:25 119<0.571 52 =5 112<2.5 =4 =5 =4:67,5:33 =5
+t|97 67 99<0.512 112<0.5 =7 103<-209 105<640 =4 =6 71 =3 =7 19 10 17 118<1 78 56 18 43 =0:50,1:50 =1 71 =7 =0 =8 121<6.5 =1:33,7:67 =1 =2 113<16.5 =0 57 =0 =0:67,1:33 =1 117<0 121<3.5 =0 =1 =2 112<1.5 26 =7 =3 112<2.5 =4 119<0.033 93 =6 =5 106<8.5 =6 112<3.5 =5 =6 119<0.524 52 =5 106<2.5 112<2.5 =4 =5 =5 =4:50,5:50
+t|97 112<1.5 8 24 96 17 78 4 91 25 105<29 121<2.5 =2 =7 =1 =8 =0 119<0.078 =7 114<9.5 =2 =7 55 =1 =7 =0 =3 99<0.512 =7 117<0 37 121<8 =0:50,7:50 =1 =1 118<1 =1 =2 =1 94 93 =4 39 =6 =5 =6 21 =5 112<2.5 =4 =5
+t|95 112<2.5 99<0.512 106<-0.5 =7 70 =7 112<1.5 =3 =4 18 117<0 119<0.058 =1 25 115<10.732 =0 113<46.5 =0:50,7:50 =0 =8 24 =2 121<3 115<12.347 =2 117<2.5 =2 =1:33,2:67 =1 116<0.5 48 119<0.106 =7 =0:33,7:67 =1 =1 94 42 =5 22 113<17.5 =5 =5:33,6:67 =5 106<8.5 =6 30 103<-126 =6 =5:67,6:33 121<1.5 =6 =5:40,6:60 =4
+t|66 99<0.512 20 =7 =3 18 4 114<10.5 111<-0.5 =2 =1:67,2:33 78 64 121<3.5 =0 25 =1:50,7:50 =8 7 113<55 =0:67,1:33 =0 =0 =1 =2 91 100<0.5 =1 84 121<6.5 =1:60,7:40 =1 =7 =0 106<1.5 103<347.5 106<0.5 20 99<0.5 =7 =2 =3 105<209 =3 112<2.5 =4 =5 40 105<225 =3 =4 96 =4 =3 97 95 112<3.5 62 53 =3:50,5:50 =5 =5 =6 =4 119<0.524 21 =5 103<-45 =5 113<66.5 =5 106<2.5 =4:83,5:17 =5 =4:33,5:67
+t|109<0.5 99<0.512 96 =7 =3 83 7 118<1 16 =1 78 6 =1 =7 18 =1 119<0.17 =1 =7 =2 81 =8 37 =0 =0:91,1:9 91 118<1 =0:33,1:67 =2 =0 112<2.5 106<0.5 26 114<9.5 =2 43 =7 =2:20,7:80 =3 112<1.5 =3 =4 97 112<3.5 =5 =6 =5
+t|24 112<2.5 105<225 18 111<-0.5 =2 20 114<10.5 =7 65 78 =0 =1 =8 =3 115<9.665 =1 69 119<0.043 =7 =0:50,7:50 119<0.095 =1 =1:67,7:33 =4 112<3.5 =5 =6 6 99<0.512 =7 84 117<0 =0:67,1:33 =2 119<0.14 =1:67,2:33 =1:50,2:50 =1
+t|24 106<0.5 118<1 118<-0.5 121<4.5 115<10.232 =0 5 =7 =0 80 78 =7 =1 =8 =1 19 =3 43 102<-2 =2 114<9.5 =2 =7 99<0.512 =7 =2 105<542 20 97 =4 =5 105<227 =3 28 =4 105<485 0 =4 95 =5 =4 =5 94 3 112<2.5 =4 113<24 21 =5 121<1.5 =5:33,6:67 =5 =5 =4:71,5:29 106<8.5 =6 112<3.5 =5 =6 78 85 111<-0.5 =2 87 70 6 99<0.512 =7 =0:33,2:67 =1:50,7:50 99<0.5 =7 118<1 =1 =2 =2 =2 =1
+t|107<0.5 114<9.5 118<1 =1 =2 99<0.512 66 24 121<4.5 75 113<27 =7 =3:50,7:50 =7 =7 =7 97 95 96 16 =6 =7 =3 =4 115<1.962 =4:67,5:33 =5 119<0.109 36 6 100<0.5 =1:50,8:50 =1 =1 =1:50,7:50 68 121<1.5 43 =7 =2 117<0 =0 =1 =8 105<509 112<1.5 96 =7 =3 106<3.5 =4 97 =4 =5 15 105<878 102<485 112<2.5 =4 112<3.5 =5 =6 119<0.039 113<60.5 =3:33,4:67 =4 =4 =6 62 =6 106<8 =6 112<3.5 =5 =6
+t|97 18 95 111<-0.5 =2 24 106<-0.5 50 47 121<5 =0 19 =1 =1:50,7:50 =8 6 =7 =1 12 119<0.026 =5:75,6:25 119<0.061 41 106<3.5 =5:50,6:50 =6 112<3.5 =5 =6 103<-805 =5:33,6:67 =6 106<2.5 =3 =6 57 69 83 82 99<0.5 =7 =1:67,2:33 =7 =7 =7 =1 119<0.038 105<562 =4 =3:17,4:83 =4 119<0.213 103<29 =1 36 =1 =7 =7 112<2.5 =4 =5
+t|16 95 97 49 111<-0.5 90 =2 =1 117<-0.5 47 48 =0 =1 =8 20 106<2.5 11 =3:75,5:25 =7 112<3.5 =5 =6 94 =3 =6 =1 21 =5 2 =5 121<3.5 115<2.69 =5 106<2.5 =4:40,5:60 =5 106<2.5 =4 =5 20 =4 102<555 =4 =3:20,4:80 111<0.5 87 86 117<0.5 79 =7 =0:2,7:98 99<0.512 =7 70 =2 117<1.5 =1:25,2:75 =1:60,2:40 =2 =2 55 49 78 =1:33,7:67 =1 18 =1 =7 71 =7 19 =0:50,1:50 =0
+t|97 95 24 18 12 114<9.5 =2 112<3.5 55 117<0.5 46 37 76 =8 =5 =0:95,1:5 =1 =7 =0 =6 64 105<499 =3 =6 =3:57,6:43 119<0.213 103<29 =1 48 =7 =1 =7 86 99<0.512 =7 57 118<1 121<2.5 =0:50,1:50 =1 =2 119<0.04 =1 =1:67,7:33 =2 =4 52 115<1.962 103<-439.5 53 =4:67,5:33 =5 =5 121<4.5 =5 119<0.048 =5 51 =5 =4:33,5:67 29 106<2.5 60 121<3.5 =5 =4:50,5:50 =4 =5 =5
+t|24 97 95 118<1 7 83 119<0.213 119<0.022 36 =1 =7 119<0.077 69 19 =7 =1 =1 =1 =7 58 =0:33,1:67 =0 65 55 =0:96,1:4 =0 =8 26 99<0.512 =7 =2 112<2 =3 41 106<8.5 =6 103<-374.5 =5:33,6:67 =6 112<3.5 =5 =6 102<562 =4 115<2.79 =3:50,4:50 =4 119<0.524 106<2.5 112<2.5 =4 =5 =5 =4:50,5:50 100<0.5 44 86 99<0.512 =7 114<9.5 =2 119<0.16 =1:54,2:46 =2 =2 108<0.5 =0:50,1:50 =1 111<0.5 =7 115<12.167 119<0.042 =1 =1:50,7:50 =1
+t|112<2.5 99<0.512 112<0.5 =7 102<-355 112<1.5 =3 =4 96 70 =7 =4 =3 18 118<1 46 110<0.5 =8 119<0.109 =1 117<-0.5 =0 =1 =1 =2 91 100<0.5 =1 48 =7 =1 =0 94 112<3.5 =5 =6 115<1.73 103<-660 =5:33,6:67 112<3.5 =5 =6 =6
+t|112<2.5 24 12 43 18 17 114<9.5 =2 117<0.5 110<1.5 =8 103<29 19 =4 =0 =1 =7 55 =1 =0 114<9.5 =1 100<0.5 119<0.015 =1 =0:50,1:50 48 =7 =1:99,7:1 118<1 115<5.572 =0 113<93 =0:50,1:50 =1 114<9.5 =2 13 =7 =4 103<286.5 105<225 =3 105<562 =4 103<35 =4 =3:33,4:67 96 =4 =3 99<0.512 =7 121<7.5 84 64 =2:50,7:50 =2 119<0.151 118<1 =1 =2 =2 =1 112<3.5 =5 =6
+t|66 114<9.5 118<1 =1 =2 99<0.512 20 =7 =3 121<4.5 46 70 =0 121<2.5 =1:20,2:80 =1 =7 47 36 =1 =1:33,7:67 =8 1 95 103<284.5 112<3.5 97 96 26 113<123.5 =2 =2:67,7:33 =5 =3 60 22 103<-632 21 =5 2 =5 =4:75,5:25 =5 =5 121<3.5 106<2.5 112<2.5 =4 =5 =5 14 =5 =4:44,5:56 =6 105<47 =3 =3:83,5:17 =4 105<550 95 106<2 =3 =5 =4 102<523.5 112<3.5 95 =5 =4 =6 =4
+t|26 24 18 116<0.5 27 121<5 =0 =1 =8 42 121<4.5 =2 =7 111<-0.5 =2 =7 100<0.5 5 =1 82 =0:33,1:67 =1 78 =7 119<0.048 =1 =1:75,7:25 111<-0.5 =2 44 111<0.5 84 115<8.747 =7 121<1.5 105<29 71 =2 =2:50,7:50 =7 =7 119<0.084 =7 118<1 =1 =2:75,7:25 =1 71 =1 =1:33,7:67 97 106<0.5 =3 94 21 95 =3 =4 103<-603 =4:50,6:50 105<677 =4 =6 102<306 2 106<8.5 =6 40 119<0.092 =5:60,6:40 =6 =6 =6 =5:33,6:67 119<0.571 21 =5 113<66.5 =5 106<2.5 60 =4:33,5:67 =4:67,5:33 =5 =4:50,5:50
+t|26 99<0.5 =7 118<1 9 44 119<0.213 83 113<9 113<6.5 70 =1 =7 =1:20,7:80 =1 =0:50,7:50 =7 91 =1 =0 121<4.5 =0 121<9.5 =8 =1:25,8:75 =2 105<541 103<286.5 105<225 =3 97 =4 =5 105<225 =3 =4 105<869 112<2.5 =4 115<2.563 23 =5 105<671 =5 =5:67,6:33 12 61 113<28.5 14 =6 97 =5:50,6:50 =5 97 =6 =5 39 =5 =5:50,6:50 121<7.5 =5 =5:50,6:50 54 =6 115<1.73 59 106<6.5 =6 112<3.5 =5 =6 =6 =6
+t|26 114<9.5 18 =2 =1 99<0.512 =7 121<4.5 70 114<10.5 =0:67,2:33 36 =0 =7 111<0.5 121<1.5 =2 =1 =7 110<1.5 =8 36 =1 =7 97 105<225 =3 95 119<0.026 =5:33,6:67 54 62 =6 119<0.057 =5:11,6:89 =6 106<8.5 =6 112<3.5 =5 =6 =4 21 =5 2 =5 106<2.5 40 =4:67,5:33 =4 =5
+t|16 112<2.5 95 10 114<9.5 =2 106<-0.5 118<0.5 17 =8 78 =0 =1 =7 14 =3 =4 =1 119<0.038 105<562 =4 =3:33,4:67 =4 94 105<714 =5 113<25 =5:33,6:67 =5 59 =6 21 3 =6 106<8 =6 =5:20,6:80 =6 6 86 114<9.5 =2 114<10.5 99<0.512 =7 118<1 =1 =2 =0:81,1:19 =2 36 78 =1:67,7:33 =1 =7
+t|24 95 99<0.012 97 71 112<2 =3 112<3.5 =5 =6 =7 112<2.5 =4 =5 4 17 5 45 119<0.213 115<8.233 =1 70 119<0.076 =1 =0:67,1:33 =7 =7 =8 117<-0.5 71 =1 =0 105<29 50 =2 =7 =1 121<7 =0 =1 113<15.5 33 =2 =2:50,7:50 =2 105<562 =4 119<0.039 =3:50,4:50 =4 99<0.512 =7 111<-0.5 =2 83 119<0.109 =1 118<1 =1 =2 =0:25,7:75
+t|24 112<2.5 95 118<1 18 27 55 78 =0 =1 =0 =8 119<0.213 44 6 =1 69 =7 =1 119<0.015 =1 =0:80,1:20 =7 114<9.5 =2 12 50 =4 =7 =3 105<562 =4 119<0.039 =3:50,4:50 =4 3 94 112<3.5 =5 =6 =6 31 =6 112<3.5 =5 =6 109<0.5 99<0.5 =7 118<1 102<-29 =0:17,1:83 =1 =2 111<-0.5 =2 66 =7 =2:50,7:50
+t|97 26 99<0.512 =7 118<1 116<0.5 78 68 49 113<6.5 =0:60,7:40 24 =0 =0:50,1:50 =7 =8 =1 =1 =2 105<227 =3 112<2.5 =4 22 112<3.5 =5 =6 53 =5:20,6:80 15 =5 =6 22 106<2.5 12 103<126 =4 =5 =5 =5 =5
+t|66 114<9.5 18 =2 =1 0 17 6 114<10.5 96 84 70 =7 113<110 =7 121<3.5 105<29 =2:20,7:80 =7 =7 118<0.5 =1 117<1.5 =7 =2:30,7:70 =3 16 =8 69 =0 =1 121<5.5 =7 49 =1 =1:50,7:50 102<-29 =0 121<7 =0 =1 =3 97 94 112<1.5 117<0.5 =3 115<9.802 =2 111<-0.5 =2 =2:80,7:20 93 =4 =5:80,6:20 31 =6 113<25.5 =6 106<7 =6 103<-374.5 =6 =5:50,6:50 106<2.5 119<0.151 21 =5 14 =5 107<0.5 =4:50,5:50 =4 60 =5 121<2.5 =5 =4 =5
+t|16 97 10 111<-0.5 =2 112<1.5 70 50 65 115<3.789 =0 55 =0:33,1:67 =0 =8 =7 =3 105<677 =4 94 =5 102<306 15 =6 54 =6 112<3.5 =5 =6 =5:50,6:50 =1 119<0.571 106<2.5 60 21 =5 =4:33,5:67 40 =5 =4:75,5:25 =5 =4:75,5:25 78 24 49 =0 =7 114<9.5 =2 99<0.512 =7 119<0.16 119<0.118 79 =1:17,2:83 =1:33,7:67 55 =1:80,2:20 =1 =2 36 =1 =7
+t|24 97 10 117<0.5 103<349 105<225 119<0.107 112<0.5 49 25 =1 =8 =1:7,7:93 =3 80 117<-0.5 18 =0 57 =0 =7 =3 =8 105<677 =4 22 112<3.5 =5 =6 94 =5 =6 105<227 82 =0 =3 =4 99<0.512 =7 =2 =1 119<0.524 12 60 112<2.5 =4 =5 112<2.5 =4 =5 =5 =4:50,5:50 6 99<0.5 =7 84 114<10.5 =2 =0:50,1:50 117<2.5 =1:33,2:67 =1:33,2:67 =1
+t|16 112<2.5 95 18 111<-0.5 =2 96 7 19 =4 =7 121<4.5 =0 80 =1 =8 =3 =1 105<562 =4 61 0 121<3.5 =3:80,4:20 =4 =4 =4 54 112<3.5 =5 =6 112<3.5 =5 =6 100<0.5 91 99<0.512 =7 121<1.5 =2 117<2.5 =1 118<1 =1 =2 =0 78 64 81 =7 =1:60,7:40 =7 115<11.417 48 18 =1 =7 =1 =1
+t|16 118<1 118<-0.5 80 121<7 =0 =1 =8 =1 105<542 95 111<-0.5 =2 106<-0.5 =7 96 =5 =3 =4 15 97 115<3.176 112<3 113<28.5 106<1.5 =3:83,4:17 =4 =4 =6 106<2.5 119<0.033 =5 =4 115<3.27 =6 =4 121<6.5 121<3.5 112<2.5 =4 =5 102<421.5 22 2 =5 14 =5 21 =5 =4:50,5:50 =5 =4:40,5:60 21 =5 =4:40,5:60 106<8.5 =6 112<3.5 =5 =6 46 66 44 111<-0.5 =2 99<0.5 =7 121<2.5 83 =2 =0:20,2:80 =1 5 =1 105<29 =0 =0:83,7:17 115<10.345 =2:75,7:25 =2 36 119<0.095 =1 =1:50,7:50 113<6.5 18 =1:67,7:33 =7 =7
+t|97 16 10 19 112<1.5 116<0.5 104<-5.5 =8 119<0.066 =1 =0 =3 3 112<2.5 =4 112<3.5 =5 =6 15 =4:33,6:67 112<3.5 =5 =6 58 99<0.512 =7 =2 111<-0.5 =2 =7 =1 114<10.5 102<-61 51 =2 =2:75,7:25 99<0.512 =7 118<1 117<1.5 =0:33,1:67 =1 =2 48 46 =0 50 18 =1 =7 =1 =1 106<2.5 112<2.5 =4 =5 =5
+t|16 95 97 43 111<-0.5 105<29 =2 =1 12 109<0.5 121<4.5 114<10.5 =7 =0 56 9 =7 =1 =8 112<3.5 =5 =6 105<499 =3 =6 111<-0.5 19 =1 =2 117<-0.5 =0 12 =7 121<6.5 =3 =3:33,6:67 112<2.5 =4 =5 102<562 =4 115<2.491 =4 21 =3:50,4:50 =4 114<10.5 111<-0.5 =2 70 119<0.11 =7 99<0.5 =7 =0:67,2:33 76 117<1.5 =1:60,2:20,7:20 108<0.5 =1:33,7:67 =7 102<-346 =2:50,7:50 113<110 =7 =2:11,7:89 121<5.5 6 =0 71 =7 =0:67,7:33 121<8.5 119<0.038 =1:60,7:40 =1 =1
+t|109<0.5 99<0.512 112<0.5 =7 101<-0.5 =3 =7 55 7 11 105<29 37 49 =1:83,2:17 18 =1 =7 24 119<0.095 =1 =1:67,7:33 =1 =1 =2 25 113<10.5 =0 115<3.568 =0 =0:75,1:25 =8 118<1 116<0.5 46 6 =0 =0:50,1:50 =7 =1 =2 95 102<-284.5 106<-0.5 =2 =3 97 106<2.5 96 121<3.5 =2 93 =7 =5 =3 112<3.5 =5 =6 21 =5 58 39 105<647 113<80.5 121<1.5 =5 113<55.5 =5 =4:83,5:17 =5 =5 =5 =4:50,5:50 =4
+t|16 112<2.5 95 18 111<-0.5 =2 96 17 104<-4.5 112<1 =8 =4 =7 =0 =3 =1 =4 112<3.5 =5 =6 114<10.5 99<0.5 =7 84 =2 =1:20,2:80 121<5.5 100<0.5 =0 36 =1:20,7:80 =7 36 =1 =1:25,7:75
+t|70 99<0.512 =7 118<1 17 9 57 58 113<70 =0:50,1:50 =0 =0 121<1.5 =7 =1 =8 119<0.066 =1 =0 =2 118<0.5 114<10.5 =1 35 =7 =1 96 105<530 105<209 114<9.5 =2 66 82 99<0.5 =7 =2 49 121<3.5 =2:8,7:92 =7 =7 =2:78,7:22 0 105<485 =4 119<0.088 =4 115<2.577 =5 =4:67,5:33 112<2.5 =4 =5 3 97 12 119<0.027 =5 =6 95 =6 106<1.5 113<60.5 =3:40,4:60 =4 =4 21 =5 112<2.5 =4 =5 60 106<8 =6 40 54 =5:12,6:88 103<-248.5 =5:25,6:75 =5:50,6:50 =6 =4:17,5:33,6:50 =3
+t|106<-0.5 114<9.5 118<1 =1 =2 16 121<4.5 111<0.5 =7 =0 80 111<0.5 =7 =1 =8 46 24 91 =1 =0 99<0.512 =7 117<0.5 78 =0:33,1:67 =1 118<1 =1 =2 121<5.5 =7 36 =1 =1:33,7:67 96 106<1.5 120<0.5 95 =5 119<0.038 115<2.617 115<2.597 =4 =3:50,4:50 =4 =4 =7 112<2.5 =4 97 112<3.5 =5 =6 =5 =3
+t|106<0.5 24 18 114<9.5 =2 106<-0.5 11 110<0.5 =8 78 =0 =1 =7 =3 103<29 83 =1 =0:50,1:50 121<5.5 =7 =1 109<0.5 111<-0.5 =2 37 46 111<0.5 117<-0.5 =7 70 =7 76 108<0.5 121<2.5 =1:50,2:25,7:25 =7 =7 =7 =0:67,1:33 50 =1:67,7:33 =1 77 111<0.5 =7 =1 =7 71 119<0.6 =2 =7 =7 12 112<3.5 95 21 =5 107<0.5 =4:50,5:50 112<2.5 =4 =5 =4 =6 103<42 97 95 96 =6 =3 =4 =5 102<-518.5 =3 95 96 =5 =3 =4
+t|112<2.5 16 95 49 20 117<0.5 7 90 106<1.5 =3:50,4:50 =4 =1 72 113<16.5 =0 103<29 =0 =0:67,1:33 =8 111<-0.5 =2 =7 =3 =1 =4 78 114<9.5 =2 51 111<0.5 73 117<3.5 99<0.5 =7 119<0.14 =1:33,2:67 =2 102<29 =1:29,7:71 =7 113<77.5 =7 119<0.094 =7 =2:67,7:33 91 =7 =0 =2:50,7:50 36 =1 =1:33,7:67 112<3.5 =5 =6
+t|112<2.5 112<1.5 18 16 19 99<0.5 =3 104<-5.5 =8 102<-29 =0 57 =0 =0:50,1:50 99<0.512 =7 =2 114<9.5 =2 111<0.5 99<0.512 =7 76 =1:25,2:75 =2 55 =1 5 =0:60,7:40 =0 117<-0.5 37 36 =0 =7 44 115<11.083 =1 121<6.5 =1:50,7:50 =1 =1 =1 =4 105<869 112<3.5 =5 =6 115<1.73 52 106<7 =6 112<3.5 =5 =6 =5:75,6:25 =6
+t|24 95 118<1 7 35 119<0.16 113<9 48 =7 =1 =1 =1:33,7:67 83 =1 =0 47 55 113<10.5 =0 115<3.568 =0 =0:33,1:67 =0 =8 105<272 114<9.5 =2 70 =7 =3 3 94 60 106<1.5 30 =4:50,5:50 =5 103<-632 67 =5 52 =5 30 =5 =4:33,5:67 =5 112<2.5 =4 97 =6 =5 =6 62 106<8 102<-9 =5:50,6:50 =6 =5:60,6:40 =6 115<2.617 102<562 =4 =3:50,4:50 =4 78 88 87 86 84 114<9.5 =2 44 46 =7 =1:33,7:67 =1:50,7:50 121<5 =1:67,2:8,7:25 =7 =2 =2 =2 =1
+t|16 95 112<2.5 19 10 26 27 48 =0 =1 =8 96 =4 =3 =1 102<-2 =2 111<-0.5 =2 =7 97 112<3.5 =5 =6 =5 21 103<60 =4 60 =4 105<424.5 =4 =3:50,4:50 =4 114<10.5 87 92 34 99<0.512 =7 79 83 =1:33,2:67 =2 =0:60,2:40 =2:62,7:38 =2 =2 48 121<2.5 81 =0 =7 36 =1 115<9.75 =1:50,7:50 =7 78 =1:50,7:50 =1
+t|24 99<0.512 112<2.5 112<1.5 26 =7 =3 =4 97 93 3 =6 112<3.5 =5 =6 39 =6 =5 =5 4 9 35 105<29 37 78 113<11 =7 =2:50,7:50 =1:33,7:67 121<6.5 =1:67,7:33 =1 =1 84 116<0.5 =0 18 =2 =1 =1 68 55 89 =1 =0 =0 =8 =2 99<0.512 =7 119<0.058 =1 114<9.5 =2 118<1 70 =0:50,7:50 =1 =2
+t|24 95 26 115<2.422 119<0.071 =7 111<-0.5 =2 =7 9 118<1 44 119<0.022 =7 6 =1 49 37 =1 121<6.5 =1:33,7:67 =1 =1:33,7:67 55 =1 =0 50 =2 64 =7 113<66.5 =2:50,7:50 =7 27 37 =0 =0:86,1:14 =8 112<1.5 =3 112<3.5 21 =5 106<2.5 1 121<2.5 =4:71,5:29 =4 =5 =5 =6 40 =4 113<28.5 119<0.038 =3:10,4:90 =4 =4 111<-0.5 =2 99<0.512 =7 117<0 121<7.5 =0:50,7:50 =1 121<1.5 =2 =1:50,2:50
+t|97 24 18 12 114<9.5 =2 116<0.5 72 50 102<-29 =0 78 =0 =1 =1 =8 19 35 112<3.5 =5 =6 =4 =7 112<1.5 =3 112<3 =4 =6 103<29 105<29 119<0.021 =1 =0:50,1:50 =1 48 =7 115<11.417 115<11.083 =1 113<10.5 121<10.5 =1:50,7:50 =1 =1 =1 111<-0.5 =2 99<0.5 =7 111<0.5 113<96.5 119<0.151 =1:67,2:33 =2 =2 =1 106<2.5 52 21 =5 =4:50,5:50 60 103<-267.5 =4:50,5:50 =5 115<2.934 121<2.5 =4:75,5:25 =4 =5 =5
+t|24 95 112<2.5 11 99<0.5 105<364 =3 =4 17 91 25 100<0.5 =1 37 36 =1 121<4.5 =7 =1:25,7:75 =1 =8 =0 48 =0 =1 114<9.5 =2 =7 97 106<2.5 =5 112<3.5 =5 =6 =5 105<562 =4 103<35 =4 =3:40,4:60 111<-0.5 =2 57 34 114<10.5 70 119<0.124 =7 119<0.128 113<77.5 =7 =2:80,7:20 =7 84 113<110 =7 64 =7 =2:20,7:80 118<0.5 =1 64 =7 119<0.106 =7 =2:50,7:50 =0:50,1:50 =2:60,7:40 55 =1 =7
+t|24 112<2.5 106<0.5 8 111<-0.5 57 113<74 =2 83 =1:33,2:67 =2 =1 70 48 50 68 36 =0 =7 =8 117<0 =1 =7 121<6.5 =1:75,7:25 =1 96 19 =7 =1:33,7:67 =3 =1 103<455 66 =3 112<1.5 =3 =4 =3 105<869 97 22 =6 =5 =5 102<306 106<8.5 =6 119<0.065 =5:25,6:75 =6 =5:40,6:60 57 111<-0.5 =2 84 102<-256 =2:67,7:33 44 105<29 73 =7 121<4 =2:33,7:67 =7 =7 =0:25,1:25,7:50 99<0.5 =7 118<1 =1 =2 71 =1 =1:25,7:75
+t|97 24 114<9.5 11 =1 =2 106<0.5 96 57 50 47 9 79 =0:33,1:67 =0 =0 =8 =7 55 81 78 =7 =1 121<6.5 =1:33,7:67 =1 102<-29 =0 =0:50,7:50 =3 94 32 95 96 106<2.5 =5 =6 =3 =4 =3 119<0.061 106<8.5 =6 =5:33,6:67 =6 85 114<9.5 =2 111<0.5 84 102<-256 =2:50,7:50 71 118<1.5 =7 113<97 =7 121<3.5 105<29 =2:50,7:50 =7 =7 =7 121<4.5 99<0.5 =7 =1:67,2:33 =7 5 =1 =0:67,1:33 =2 14 =5 112<2.5 =4 =5
+t|105<374.5 16 11 111<-0.5 =1 20 109<0.5 65 115<3.464 =0 64 83 =0:50,1:50 =0 =0 =8 119<0.054 96 =4 =3 =4 95 =3 =4 111<-0.5 =2 =7 78 91 87 99<0.512 =7 117<0.5 =1:22,7:78 118<1 =1 =2 =2 =0 115<11.283 =1 119<0.151 =1 =7 1 22 112<2.5 =4 94 60 =5 105<690 =5 =5:75,6:25 3 =6 53 112<3.5 =5 =6 =6 95 97 =6 =5 =4 97 95 105<812 59 =6 =5:50,6:50 =6 21 105<554 =4 60 =4 =3:50,4:50 =4 =5
+t|24 97 118<1 10 104<-5.5 78 45 91 =7 =0 =8 36 =1 =1:20,7:80 78 =0 =1 =1 95 111<-0.5 =2 106<2.5 96 93 =7 =5 =3 112<3.5 =5 =6 =4 112<2.5 =4 =5 114<9.5 =2 99<0.512 =7 113<99 121<1.5 =2 121<2.5 =0:50,1:50 =1 =2
+t|16 97 8 95 19 104<-5.5 96 106<2.5 110<1.5 =8 =1:67,5:33 112<3.5 =5 =6 =3 9 =1 115<3.568 =0 102<-29 =0 =0:67,1:33 121<2.5 50 =2 58 =2 119<0.172 =2 =2:67,7:33 99<0.012 =7 115<4.668 =2:33,7:67 =7 106<1.5 20 =4 60 =4 53 113<45 =3:18,4:82 =4 =4 =4 =1 42 21 =5 112<2.5 =4 =5 115<2.058 =4:40,5:60 =5 78 99<0.5 =7 118<1 91 35 =7 =1 =0 =2 36 =1 =7
 '@
 
 # ----------------------------------------------------------------- main
