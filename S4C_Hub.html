@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>S4C Tools</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="s4c-hub-version" content="5.9">
+<meta name="s4c-hub-version" content="6.0">
 <style>
 :root{--sans:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
 --bg:#f4f6fb;--bg2:#ffffff;--card:#ffffff;--card2:#eef1f8;--line:#dfe4ee;--fg:#152033;--fg2:#44506a;--fg3:#77839b;
@@ -441,7 +441,7 @@ body.dark .w-win{--desk:color-mix(in srgb,var(--bg) 80%,#000)}
 /* ========== S4C Hub v2.0 — wired to real backend ========== */
 var TOKEN='__S4C_TOKEN__';
 var $=function(i){return document.getElementById(i)};
-var PAGE_VER='5.9';
+var PAGE_VER='6.0';
 
 /* ---- tool metadata ---- */
 var TOOLS=[
@@ -706,7 +706,7 @@ function stopTool(){if(JOB)api('/api/stop?id='+JOB.id,{quiet:true}).catch(functi
 function showResults(d){var t=TOOLS[cur],p=d.progress||{};MANF=[];$('rows').style.marginTop='';$('statsRow').classList.remove('hide');$('ck').classList.remove('hide');$('openReport').classList.remove('hide');if(PCREEP){clearInterval(PCREEP);PCREEP=null}$('bar').style.width='100%';$('work').classList.add('hide');$('res').classList.remove('hide');stepper(3);
  $('n3').parentElement.style.display='';$('n4').parentElement.style.display='';$('statsRow').style.gridTemplateColumns='';
  $('openIssue').classList.toggle('hide',!p.issueReport);var saved=p.saved||0,failed=(p.failed||[]).length,total=p.total||saved,flagged=p.flagged||0;
- var isBatch=(total>1),isSD=false;
+ var isBatch=(total>1),isSD=false;if(window.edShow)edShow(p,t);
  if(isSD){$('winTitle').textContent='Heading 1 and Title saved';$('openReport').style.display='none'}
  else if(p.integrityFailed){$('winTitle').textContent='Integrity check could not finish';$('winIcon').innerHTML='!';$('winIcon').style.color='var(--wa)';$('winBar').style.background='var(--wabg)';$('winBar').style.borderColor='var(--wa)'}
  else{$('winTitle').textContent=flagged?flagged+' text change'+(flagged>1?'s':'')+' flagged':'Integrity check passed';$('openReport').style.display='';$('winIcon').innerHTML='✓';$('winIcon').style.color='var(--ok)';$('winBar').style.background='var(--okbg)';$('winBar').style.borderColor='var(--ok)'}
@@ -715,7 +715,7 @@ function showResults(d){var t=TOOLS[cur],p=d.progress||{};MANF=[];$('rows').styl
  else{var results=p.results||[];var fx=results.filter(function(r){return r.status&&r.status.match(/fixed|set|added|moved/i)}).length;var rv=results.filter(function(r){return r.status&&r.status.match(/review|needs|check/i)}).length;var checked=t.file==='Issue_Fixer.ps1'?results.length:(p.units||p.done||p.total||0);$('n1l').textContent='Fixed';$('n2l').textContent='Needs review';animN('n1',fx);animN('n2',rv);animN('n3',checked);$('n3l').textContent=t.unit;animN('n4',flagged)}
  if(isBatch){$('btabs').classList.remove('hide');BVIEW=0;bView(0);$('retryBtn').classList.toggle('hide',!failed);if(!failed)bView(1)}
  else{$('btabs').classList.add('hide');$('retryBtn').classList.add('hide');RGROUPS=groupResults(p.results||[]);var nr=RGROUPS.filter(function(g){return g.chip==='r'}).length;RFILT=nr?'r':'a';rRows()}
- var ck=(t.k==='word'||isSD)?t.after.map(function(x){return[x,0]}):PPT_CL.map(function(c){return[c[0],0,c[1]]});window.CK=ck;$('ck').classList.remove('open');$('ckTab').setAttribute('aria-expanded','false');drawCK();drawLook(t.k==='word'&&!isBatch?p.look:null);if(window.edShow)edShow(p,t);loadState()}
+ var ck=(t.k==='word'||isSD)?t.after.map(function(x){return[x,0]}):PPT_CL.map(function(c){return[c[0],0,c[1]]});window.CK=ck;$('ck').classList.remove('open');$('ckTab').setAttribute('aria-expanded','false');drawCK();drawLook(t.k==='word'&&!isBatch?p.look:null);loadState()}
 var RGROUPS=[],RFILT='a';
 function rngs(n){n=n.slice().sort(function(a,b){return a-b});var o=[],s=null,q=null;n.forEach(function(x){if(s===null){s=q=x}else if(x===q+1)q=x;else if(x!==q){o.push(s===q?''+s:s+'–'+q);s=q=x}});if(s!==null)o.push(s===q?''+s:s+'–'+q);return o.join(', ')}
 function groupResults(res){var g={},order=[];res.forEach(function(r){var m=/^(?:slides?\s+)?(\d+)$/i.exec(String(r.slide||'').trim()),chip=(r.status||'').match(/false/i)?'p':(r.status||'').match(/not\s+fixed|needs|review|manual|fail/i)?'r':(r.status||'').match(/fixed|set|added|moved/i)?'f':'r';var k=(m?'S':'D:'+r.slide)+'|'+r.issue+'|'+chip+'|'+(r.why||'');if(!g[k]){g[k]={slide:r.slide,issue:r.issue,why:r.why,chip:chip,nums:[],per:!!m};order.push(k)}if(m)g[k].nums.push(+m[1])});
@@ -728,7 +728,7 @@ function rRows(){var G=RGROUPS,cr=0,cf=0,cp=0;G.forEach(function(g){if(g.chip===
  var L=G.filter(function(g){return RFILT==='a'||g.chip===RFILT});
  $('rows').classList.toggle('scroll',L.length>8);
  $('rows').innerHTML=L.map(function(g,i){var n=gCount(g),lab=g.per?(n>1?n+' slides':'Slide '+g.nums[0]):g.slide,where=g.per&&n>1?'<small>Slides '+rngs(g.nums)+'</small>':'';
-  return '<div class="row" style="animation-delay:'+Math.min(600,150+i*60)+'ms"><b>'+esc(lab)+'</b><span>'+esc(g.issue+(g.why?' — '+g.why:''))+where+'</span><span class="chipx '+g.chip+'">'+(g.chip==='f'?'Fixed':g.chip==='p'?'Likely false positive':'Needs review')+'</span>'+(/^Page \d+$/.test(g.slide||'')&&TOOLS[cur]&&TOOLS[cur].k==='word'&&pvHas(+String(g.slide).replace(/\D/g,''))?'<button class="btn sm vp" onclick="pvOpen('+(+String(g.slide).replace(/\D/g,''))+')">View page</button>':'')+'</div>'}).join('')||'<div class="row"><span style="grid-column:1/-1;color:var(--fg3)">'+(G.length?'Nothing in this list.':'No detailed results for this run.')+'</span></div>';
+  return '<div class="row" style="animation-delay:'+Math.min(600,150+i*60)+'ms"><b>'+esc(lab)+'</b><span>'+esc(g.issue+(g.why?' — '+g.why:''))+where+'</span><span class="chipx '+g.chip+'">'+(g.chip==='f'?'Fixed':g.chip==='p'?'Likely false positive':'Needs review')+'</span>'+'</div>'}).join('')||'<div class="row"><span style="grid-column:1/-1;color:var(--fg3)">'+(G.length?'Nothing in this list.':'No detailed results for this run.')+'</span></div>';
  $('rows').scrollTop=0}
 function bView(v){BVIEW=v;$('rtabs').classList.add('hide');$('rows').classList.remove('scroll');$('tbF').className=v?'':'on';$('tbA').className=v?'on':'';bRows()}
 function bRows(){var p=JP||{},fl=p.failed||[],saved=p.saved||0,total=p.total||0;$('tbF').textContent='Needs attention ('+fl.length+')';$('tbA').textContent='All files ('+total+')';
