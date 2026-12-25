@@ -21,7 +21,7 @@
 # sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow, list numbers and their look) and puts
 # back anything that changed, again and again until nothing is left (up to 5 rounds). Only the heading styles and the list levels
 # differ from the original. Paragraphs are never joined. (Version 5.4: the page check in Word was removed.)
-$WF_VERSION = '7.1'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '7.3'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- zip repair: .NET Framework "Update" mode keeps the "data descriptor" flag of entries it copies but drops the descriptor itself,
 #      so PowerPoint/Word say the file is damaged and offer to repair it. This clears that flag again (header bytes only; no data is touched).
 function Repair-ZipFlags([string]$Path) {
@@ -118,6 +118,13 @@ function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
 # Version 7.1: "Edit document" / "Remediate manually" show tables side by side as in Word (column widths, merged cells, shading), with the right page
 # number for every cell. "Copy format" on that page also gives a line the bullet of the line it was copied from.
 # Words that only carry an underline colour (no underline in Word) are no longer shown, or copied, as underlined.
+#
+# Version 7.2: bullets never change to another sign. A line moved by "Learned from your earlier changes" takes its own bullet or number style
+# along, and at the end every bullet is compared with the original and put back if it differs.
+#
+# Version 7.3: the "Edit document" page also shows and saves the Info title, the header row of each table and the alt text of each picture. When a
+# chapter is finished, what each line became (heading, list level or normal text) is kept in a small file on this PC (Local AppData, "S4C Tools"),
+# with a copy of the original and the finished file as a training pair; the page makes its suggestions from it. Nothing is sent anywhere.
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
@@ -3443,7 +3450,8 @@ function Get-LevelShape($lvl, [int]$il, $nnsm) {
     $t = [string](WAttr (SSN $lvl 'w:lvlText' $nnsm) 'val')
     if ($f -ne 'bullet') { $t = $t.Replace('%' + ($il + 1), '%L'); if ($t -match '%\d') { return $null } }
     $jc = WAttr (SSN $lvl 'w:lvlJc' $nnsm) 'val'; if (-not $jc -or $jc -eq 'start') { $jc = 'left' }; if ($jc -eq 'end') { $jc = 'right' }
-    return @{ fmt = $f; txt = $t; jc = $jc }
+    $fo = ''; if ($f -eq 'bullet' -and $t -match '[\uF000-\uF0FF]') { $fo = ([string](WAttr (SSN $lvl 'w:rPr/w:rFonts' $nnsm) 'ascii')).ToLowerInvariant() }     # the same sign code is another picture in another symbol font
+    return @{ fmt = $f; txt = $t; jc = $jc; fo = $fo }
 }
 $script:KindFmt = New-Object 'System.Collections.Generic.Dictionary[string,string]'
 foreach ($kf in @(@('I', 'upperRoman'), @('A', 'upperLetter'), @('1', 'decimal'), @('a', 'lowerLetter'), @('i', 'lowerRoman'))) { $script:KindFmt[$kf[0]] = $kf[1] }
@@ -3503,7 +3511,7 @@ function Set-ListLevel($cx, $p, [int]$lvN, $shape, $like, $cand, [string]$own) {
         $g = Get-ListLevelNode $num $nnsm $sty $snsm $c $lvN; if (-not $g) { continue }
         if (-not $host1) { $host1 = @{ nid = $c; g = $g } }
         $s2 = Get-LevelShape $g.lvl $lvN $nnsm
-        if ($s2 -and $s2.fmt -ceq $shape.fmt -and $s2.txt -ceq $shape.txt -and (-not $shape.jc -or $shape.jc -ceq $s2.jc)) { $useNid = $c; break }
+        if ($s2 -and $s2.fmt -ceq $shape.fmt -and $s2.txt -ceq $shape.txt -and (-not $shape.fo -or $shape.fo -ceq $s2.fo) -and (-not $shape.jc -or $shape.jc -ceq $s2.jc)) { $useNid = $c; break }
     }
     if (-not $useNid -and $host1) {
         # the list above has no such level in use: give it one, so parent and child stay ONE list
@@ -3517,6 +3525,48 @@ function Set-ListLevel($cx, $p, [int]$lvN, $shape, $like, $cand, [string]$own) {
     if (-not $useNid) { $n1 = Add-NewList $cx $null; Set-LevelShape $num $nnsm $n1.abs $lvN $shape $like; $useNid = $n1.nid }
     Set-ParaNumPrDirect $cx.doc $p $cx.nsm ([string]$lvN) $useNid
     $g = Get-ListLevelNode $num $nnsm $sty $snsm $useNid $lvN; if ($g) { $cx.use[$g.aid + '|' + $lvN] = $true }
+}
+# every bullet must be the sign the original shows: a line that got another one gets its own sign back, on the level it has now
+function Restore-Bullets([string]$orig, [string]$fixed) {
+    $bk = $null
+    try {
+        $zo = [IO.Compression.ZipFile]::OpenRead($orig)
+        try { $dO = New-XmlDoc (Read-Entry $zo 'word/document.xml'); $sO = New-XmlDoc (Read-Entry $zo 'word/styles.xml'); $xO = Read-Entry $zo 'word/numbering.xml' } finally { $zo.Dispose() }
+        if (-not $xO) { return }
+        $mO = New-XmlDoc $xO; $nO = New-Ns $dO; $nsO = New-Ns $sO; $nnO = New-Ns $mO; $iO = Get-StyleInfo $sO $nsO; $fO = Get-DefaultParaStyle $sO $nsO
+        $zf = [IO.Compression.ZipFile]::OpenRead($fixed)
+        try { $doc = New-XmlDoc (Read-Entry $zf 'word/document.xml'); $sty = New-XmlDoc (Read-Entry $zf 'word/styles.xml'); $nx = Read-Entry $zf 'word/numbering.xml' } finally { $zf.Dispose() }
+        if (-not $nx) { return }
+        $num = New-XmlDoc $nx; $nsm = New-Ns $doc; $snsm = New-Ns $sty; $nnsm = New-Ns $num; $info = Get-StyleInfo $sty $snsm; $def = Get-DefaultParaStyle $sty $snsm
+        $po = Get-MainNodes $dO; $pf = Get-MainNodes $doc
+        $to = @($po | ForEach-Object { (Get-ParaText $_ $nO).Trim() }); $at = 0; $cx = $null; $n = 0
+        for ($i = 0; $i -lt $pf.Count; $i++) {
+            $p = $pf[$i]; $t = (Get-ParaText $p $nsm).Trim(); if (-not $t) { continue }
+            # the same line in the original (empty lines may have gone; a typed number may have become a real one)
+            $j = -1; for ($k = $at; $k -lt [math]::Min($to.Count, $at + 60); $k++) { if ($to[$k] -ceq $t -or ($to[$k].Length -gt $t.Length -and $to[$k].Length -le $t.Length + 14 -and $to[$k].EndsWith($t, [StringComparison]::Ordinal))) { $j = $k; break } }
+            if ($j -lt 0) { continue }; $at = $j + 1
+            $qo = Get-ParaNumInfo $po[$j] $nO $iO $fO; if (-not $qo.nid -or $qo.nid -eq '0') { continue }
+            $go = Get-ListLevelNode $mO $nnO $sO $nsO ([string]$qo.nid) ([int]$qo.il); if (-not $go) { continue }
+            $so = Get-LevelShape $go.lvl ([int]$qo.il) $nnO; if (-not $so -or $so.fmt -ne 'bullet' -or -not $so.txt -or (SSN $go.lvl 'w:lvlPicBulletId' $nnO)) { continue }
+            $qf = Get-ParaNumInfo $p $nsm $info $def; if (-not $qf.nid -or $qf.nid -eq '0') { continue }
+            $gf = Get-ListLevelNode $num $nnsm $sty $snsm ([string]$qf.nid) ([int]$qf.il); if (-not $gf) { continue }
+            $sf = Get-LevelShape $gf.lvl ([int]$qf.il) $nnsm
+            if ($sf -and $sf.fmt -eq 'bullet' -and $sf.txt -ceq $so.txt -and $sf.fo -ceq $so.fo) { continue }
+            if (-not $cx) { $cx = New-ListContext $doc $nsm $sty $snsm $num $nnsm $info $def $pf }
+            $cand = New-Object System.Collections.Generic.List[string]; $cand.Add([string]$qf.nid)
+            for ($k = $i - 1; $k -ge [math]::Max(0, $i - 60); $k--) { if ($pf[$k].ParentNode -ne $p.ParentNode) { continue }; $qk = Get-ParaNumInfo $pf[$k] $nsm $info $def; if ($qk.nid -and $qk.nid -ne '0' -and -not $cand.Contains([string]$qk.nid)) { $cand.Add([string]$qk.nid) } }
+            Set-ListLevel $cx $p ([int]$qf.il) $so ($num.ImportNode($go.lvl, $true)) $cand ([string]$qf.nid); $n++
+        }
+        if ($n -eq 0) { return }
+        $bk = Join-Path ([IO.Path]::GetTempPath()) ('s4c_bul_' + [guid]::NewGuid().ToString('N') + '.docx'); Copy-Item -LiteralPath $fixed -Destination $bk -Force
+        $zip = [IO.Compression.ZipFile]::Open($fixed, 'Update')
+        try { Write-Entry $zip 'word/document.xml' $doc.OuterXml; Write-Entry $zip 'word/numbering.xml' $num.OuterXml } finally { $zip.Dispose() }
+        Repair-ZipFlags $fixed
+        Write-Host ('Result: Document|Bullets kept as in the original|Fixed|' + $n + ' bullet(s) had changed to another sign and were put back')
+    } catch {
+        if ($bk) { try { Copy-Item -LiteralPath $bk -Destination $fixed -Force } catch { } }
+        Write-Host ('  CHECK: the bullets could not be compared with the original: ' + $_.Exception.Message) -ForegroundColor Yellow
+    } finally { if ($bk) { Remove-Item -LiteralPath $bk -Force -ErrorAction SilentlyContinue } }
 }
 function Invoke-ModelStep([string]$orig, [string]$fixed) {
     if ([string]$env:WF_MODEL -eq '0') { return }
@@ -3862,7 +3912,7 @@ function Invoke-LearnedRules([string]$path) {
 }
 function Invoke-ApplyEdits([string]$path, [string]$editsPath, [switch]$NoBackup, [switch]$NoLearn) {
     $spec = (Get-Content -LiteralPath $editsPath -Raw -Encoding UTF8) | ConvertFrom-Json
-    $pg1 = @($spec.edits)[0]; if ($pg1 -and [string]$pg1.v -eq '2') { if ($pg1.json) { $pg1 = [string]$pg1.json | ConvertFrom-Json }; return (Invoke-PageEdits $path $pg1) }
+    $pg1 = @($spec.edits)[0]; if ($pg1 -and [string]$pg1.v -eq '2') { if ($pg1.json) { $pg1 = [string]$pg1.json | ConvertFrom-Json }; return (Invoke-PageSave $path $pg1) }
     $edits = @($spec.edits | Sort-Object { [int]$_.q })
     if ($edits.Count -eq 0) { return [ordered]@{ ok = $false; error = 'No changes were sent.' } }
     $dir = [IO.Path]::GetDirectoryName($path); $base = [IO.Path]::GetFileNameWithoutExtension($path)
@@ -3955,7 +4005,17 @@ function Invoke-ApplyEdits([string]$path, [string]$editsPath, [switch]$NoBackup,
                     [void]$numRoot.AppendChild($nn); $maps.numToAbs[[string]$maxN] = $absId
                     $grp = @{ key = $key; nid = [string]$maxN }; $useNid = [string]$maxN
                 } else { $grp = $null }
-                Set-ParaNumPrDirect $doc $p $nsm ([string]$L) $useNid
+                # a line that only moves to another level takes its own bullet or number style along (the new level may show another one)
+                $shp = $null; $gc = $null
+                if ($want -lt 0 -and -not $joined -and -not $hasStart -and [int]$ni.il -ne $L) { $gc = Get-ListLevelNode $num $nnsm $sty $snsm ([string]$ni.nid) ([int]$ni.il); if ($gc) { $shp = Get-LevelShape $gc.lvl ([int]$ni.il) $nnsm } }
+                if ($shp -and ($NoLearn -or $shp.fmt -eq 'bullet')) {
+                    $cx1 = New-ListContext $doc $nsm $sty $snsm $num $nnsm $info $defStyle $paras
+                    $cd = New-Object System.Collections.Generic.List[string]; $cd.Add([string]$ni.nid)
+                    for ($j = $i - 1; $j -ge [math]::Max(0, $i - 60); $j--) { if ($paras[$j].ParentNode -ne $p.ParentNode) { continue }; $pn3 = Get-ParaNumInfo $paras[$j] $nsm $info $defStyle; if ($pn3.nid -and $pn3.nid -ne '0' -and -not $cd.Contains([string]$pn3.nid)) { $cd.Add([string]$pn3.nid) } }
+                    Set-ListLevel $cx1 $p $L $shp $gc.lvl $cd ([string]$ni.nid)
+                    $maps = Read-NumMaps $num $nnsm; $maxA = [math]::Max($maxA, [int]$cx1.mA); $maxN = [math]::Max($maxN, [int]$cx1.mN); $grp = $null
+                    $lastAbs = @($num.SelectNodes('/w:numbering/w:abstractNum', $nnsm)) | Select-Object -Last 1
+                } else { Set-ParaNumPrDirect $doc $p $nsm ([string]$L) $useNid }
                 if ($joined -and $mkLen -gt 0) { Remove-LeadingChars $p $nsm $mkLen; $cur = $cur.Substring($mkLen) }
                 if ($null -ne $newTxt) { if (Set-ParaTextOnly $p $nsm $newTxt) { $cur = $newTxt } }
                 $prevQ = [int]$e.q; $expect[$i] = $cur; $done++
@@ -4000,7 +4060,7 @@ function Get-PageView([string]$path) {
     # hd = this version can also save headings, title and normal text (the page asks for an update when it is missing)
     try { $v = [S4CLook.Engine]::View($(if ($o) { $o } else { [NullString]::Value }), $path, $pages) }
     catch { if ($o) { $v = [S4CLook.Engine]::View([NullString]::Value, $path, $pages) } else { throw } }
-    return ('{"hd":1,' + ([string]$v).Substring(1))
+    return ('{"hd":1,' + (Get-PageFile $path) + ([string]$v).Substring(1))
 }
 # the number of a line that is no longer a list, written as text in front of everything else, with the same tab / space after it as the list had
 function Add-TypedNumber($doc, $p, $nsm, [string]$label, [string]$suff) {
@@ -4264,6 +4324,181 @@ function Invoke-PageEdits([string]$path, $spec) {
         try { Copy-Item -LiteralPath $bk -Destination $path -Force; Remove-Item -LiteralPath $bk -Force -ErrorAction SilentlyContinue } catch { }
         return [ordered]@{ ok = $false; error = ($_.Exception.Message + ' The file is as it was.') }
     }
+}
+# ----------------------------------------------------------------- the file itself on the "Edit document" page (version 7.3): Info title, header rows, alt text, and the memory
+# the title in File > Info ('' when there is none)
+function Get-InfoTitle($zip) {
+    $x = Read-Entry $zip 'docProps/core.xml'; if (-not $x) { return '' }
+    $n = (New-XmlDoc $x).SelectSingleNode("//*[local-name()='title']"); if ($n) { return $n.InnerText } else { return '' }
+}
+# the pictures and charts of the document, in reading order: the line they stand in, and the element that holds the alt text
+function Get-DocPictures($doc, $paras) {
+    $ix = New-Object 'System.Collections.Generic.Dictionary[System.Xml.XmlNode,int]'; for ($i = 0; $i -lt $paras.Count; $i++) { $ix[$paras[$i]] = $i }
+    $out = New-Object System.Collections.Generic.List[object]
+    foreach ($e in $doc.SelectNodes("//*[local-name()='docPr' or local-name()='imagedata']")) {
+        $m = -1; $skip = $false; $sh = $null
+        for ($x = $e.ParentNode; $x -ne $null; $x = $x.ParentNode) { $ln = $x.LocalName; if ($ln -eq 'Fallback' -or $ln -eq 'del' -or $ln -eq 'moveFrom' -or $ln -eq 'object') { $skip = $true; break }; if (-not $sh -and $ln -eq 'shape') { $sh = $x }; if ($x.NodeType -eq 'Element' -and $ix.ContainsKey($x)) { $m = $ix[$x] } }
+        if ($skip -or $m -lt 0) { continue }
+        $rid = ''; $w = 0; $kind = 'picture'; $el = $e; $alt = ''; $dec = $false
+        if ($e.LocalName -eq 'docPr') {
+            $box = $e.ParentNode; $bl = $box.SelectSingleNode(".//*[local-name()='blip']"); $gd = $box.SelectSingleNode(".//*[local-name()='graphicData']"); $uri = if ($gd) { [string]$gd.GetAttribute('uri') } else { '' }
+            if ($uri -match '/chart') { $kind = 'chart' } elseif ($uri -match '/diagram') { $kind = 'diagram' } elseif (-not $bl) { continue }     # a plain shape or text box is not a picture
+            if ($bl -and $kind -eq 'picture') { $rid = [string]$bl.GetAttribute('embed', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships') }
+            $ex = $box.SelectSingleNode("*[local-name()='extent']"); if ($ex) { $w = [int]([double]$ex.GetAttribute('cx') / 9525) }
+            $alt = [string]$e.GetAttribute('descr'); $dn = $e.SelectSingleNode(".//*[local-name()='decorative']"); $dec = [bool]($dn -and @('1', 'true') -contains [string]$dn.GetAttribute('val'))
+        } else {
+            if (-not $sh) { continue }
+            $el = $sh; $rid = [string]$e.GetAttribute('id', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'); $alt = [string]$sh.GetAttribute('alt')
+            $mw = [regex]::Match([string]$sh.GetAttribute('style'), '(?:^|;)\s*width:\s*([\d.]+)(pt|in)'); if ($mw.Success) { $w = [int]([double]::Parse($mw.Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture) * $(if ($mw.Groups[2].Value -eq 'in') { 96 } else { 96 / 72 })) }
+        }
+        $out.Add(@{ m = $m; el = $el; rid = $rid; w = $w; kind = $kind; alt = $alt; dec = $dec; old = ($e.LocalName -ne 'docPr') })
+    }
+    return , $out
+}
+# (on its own, so that a PC without Windows drawing still shows the usual picture formats)
+function ConvertTo-SmallPicture($ms) {
+    $img = $null; $bmp = $null; $gr = $null
+    try {
+        $ms.Position = 0; $img = [Drawing.Image]::FromStream($ms); $k = [math]::Min(1.0, 900.0 / [math]::Max(1, [math]::Max($img.Width, $img.Height)))
+        $bmp = New-Object Drawing.Bitmap ([int][math]::Max(1, $img.Width * $k)), ([int][math]::Max(1, $img.Height * $k)); $gr = [Drawing.Graphics]::FromImage($bmp); $gr.Clear([Drawing.Color]::White); $gr.InterpolationMode = 'HighQualityBicubic'; $gr.DrawImage($img, 0, 0, $bmp.Width, $bmp.Height)
+        $o = New-Object IO.MemoryStream; $bmp.Save($o, [Drawing.Imaging.ImageFormat]::Jpeg); return ('data:image/jpeg;base64,' + [Convert]::ToBase64String($o.ToArray()))
+    } finally { if ($gr) { $gr.Dispose() }; if ($bmp) { $bmp.Dispose() }; if ($img) { $img.Dispose() } }
+}
+# a small copy of a picture for the page ('' when this PC cannot show the format)
+function Get-PictureData($zip, [string]$part) {
+    $e = $zip.GetEntry($part); if (-not $e -or $e.Length -gt 60MB) { return '' }
+    $st = $e.Open(); $ms = New-Object IO.MemoryStream; try { $st.CopyTo($ms) } finally { $st.Dispose() }
+    $ext = [IO.Path]::GetExtension($part).ToLowerInvariant(); $web = @{ '.png' = 'png'; '.jpg' = 'jpeg'; '.jpeg' = 'jpeg'; '.gif' = 'gif' }
+    if ($web.ContainsKey($ext) -and $ms.Length -le 200KB) { return ('data:image/' + $web[$ext] + ';base64,' + [Convert]::ToBase64String($ms.ToArray())) }
+    try { Add-Type -AssemblyName System.Drawing -ErrorAction Stop; return (ConvertTo-SmallPicture $ms) }
+    catch { if ($web.ContainsKey($ext) -and $ms.Length -le 4MB) { return ('data:image/' + $web[$ext] + ';base64,' + [Convert]::ToBase64String($ms.ToArray())) }; return '' }
+}
+# what the page needs to know about the file: "fx":1,"title":...,"im":[...],"mem":[...]
+function Get-PageFile([string]$path) {
+    $j = { param($s) return (ConvertTo-Json -InputObject ([string]$s) -Compress) }
+    $sb = New-Object Text.StringBuilder; $zip = [IO.Compression.ZipFile]::OpenRead($path)
+    try {
+        [void]$sb.Append('"fx":1,"title":' + (& $j (Get-InfoTitle $zip)) + ',"im":['); $doc = New-XmlDoc (Read-Entry $zip 'word/document.xml'); $rel = @{}
+        $rx = Read-Entry $zip 'word/_rels/document.xml.rels'; if ($rx) { foreach ($r in (New-XmlDoc $rx).DocumentElement.ChildNodes) { if ($r.LocalName -eq 'Relationship' -and $r.GetAttribute('TargetMode') -ne 'External') { $t = [string]$r.GetAttribute('Target'); $rel[[string]$r.GetAttribute('Id')] = $(if ($t.StartsWith('/')) { $t.Substring(1) } else { 'word/' + $t }) } } }
+        $n = 0; $sum = 0; $seen = @{}
+        foreach ($p in (Get-DocPictures $doc (Get-MainNodes $doc))) {
+            $src = ''; if ($p.rid -and $rel.ContainsKey($p.rid) -and $sum -lt 24MB) { $pt = $rel[$p.rid]; if (-not $seen.ContainsKey($pt)) { try { $seen[$pt] = Get-PictureData $zip $pt } catch { $seen[$pt] = '' } }; $src = $seen[$pt]; $sum += $src.Length }
+            if ($n -gt 0) { [void]$sb.Append(',') }; $n++
+            [void]$sb.Append('{"m":' + $p.m + ',"w":' + $p.w + ',"kind":"' + $p.kind + '","old":' + $(if ($p.old) { '1' } else { '0' }) + ',"dec":' + $(if ($p.dec) { '1' } else { '0' }) + ',"alt":' + (& $j $p.alt) + ',"src":"' + $src + '"}')
+        }
+        [void]$sb.Append('],"mem":['); $n = 0; $me = Get-ChapterName $path
+        foreach ($f in (Get-MemoryFiles)) { if ($f.BaseName -eq $me) { continue }; try { $t = [IO.File]::ReadAllText($f.FullName, [Text.Encoding]::UTF8).Trim() } catch { continue }; if (-not $t.StartsWith('{"v":1,') -or -not $t.EndsWith('}')) { continue }; if ($n -gt 0) { [void]$sb.Append(',') }; $n++; [void]$sb.Append($t) }
+        [void]$sb.Append('],')
+    } finally { $zip.Dispose() }
+    return $sb.ToString()
+}
+# the tables that stand in the document itself, in the order the page counts them
+function Get-KidsOf($e, [string]$name, $to) {
+    foreach ($c in $e.ChildNodes) { if ($c.NodeType -ne 'Element') { continue }; if ($c.LocalName -eq $name) { $to.Add($c) } elseif (@('sdt', 'sdtContent', 'customXml', 'ins', 'moveTo') -contains $c.LocalName) { Get-KidsOf $c $name $to } }
+}
+# writes the title, the header rows and the alt text chosen on the page. Nothing else in the file is touched. Gives back the number of changes
+function Set-PageFile([string]$path, $d, $skipped) {
+    $n = 0; $zip = [IO.Compression.ZipFile]::Open($path, 'Update')
+    try {
+        if ($null -ne $d.title) {
+            $cx = Read-Entry $zip 'docProps/core.xml'
+            if (-not $cx) {
+                $cx = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"/>'
+                $ct = New-XmlDoc (Read-Entry $zip '[Content_Types].xml'); $o = $ct.CreateElement('Override', $ct.DocumentElement.NamespaceURI); [void]$o.SetAttribute('PartName', '/docProps/core.xml'); [void]$o.SetAttribute('ContentType', 'application/vnd.openxmlformats-package.core-properties+xml'); [void]$ct.DocumentElement.AppendChild($o); Write-Entry $zip '[Content_Types].xml' $ct.OuterXml
+                $rl = New-XmlDoc (Read-Entry $zip '_rels/.rels'); $r0 = $rl.CreateElement('Relationship', $rl.DocumentElement.NamespaceURI); [void]$r0.SetAttribute('Id', 'rIdS4CTitle'); [void]$r0.SetAttribute('Type', 'http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties'); [void]$r0.SetAttribute('Target', 'docProps/core.xml'); [void]$rl.DocumentElement.AppendChild($r0); Write-Entry $zip '_rels/.rels' $rl.OuterXml
+            }
+            $core = New-XmlDoc $cx; $t = $core.SelectSingleNode("//*[local-name()='title']")
+            if (-not $t) { $t = $core.CreateElement('dc', 'title', 'http://purl.org/dc/elements/1.1/'); [void]$core.DocumentElement.PrependChild($t) }
+            $t.InnerText = [string]$d.title; Write-Entry $zip 'docProps/core.xml' $core.OuterXml; $n++
+        }
+        $tw = @($d.tb | Where-Object { $_ }); $iw = @($d.im | Where-Object { $_ })
+        if ($tw.Count -gt 0 -or $iw.Count -gt 0) {
+            $doc = New-XmlDoc (Read-Entry $zip 'word/document.xml'); $nsm = New-Ns $doc
+            if ($tw.Count -gt 0) {
+                $tl = New-Object System.Collections.Generic.List[object]; Get-KidsOf ($doc.SelectSingleNode('/w:document/w:body', $nsm)) 'tbl' $tl
+                foreach ($x in $tw) {
+                    $a = [int]$x.t; $trs = New-Object System.Collections.Generic.List[object]; if ($a -ge 0 -and $a -lt $tl.Count) { Get-KidsOf $tl[$a] 'tr' $trs }
+                    if ($trs.Count -eq 0) { $skipped.Add('Table ' + ($a + 1) + ' was not found in the file'); continue }
+                    $tr = $trs[0]; $pr = $tr.SelectSingleNode('w:trPr', $nsm)
+                    if (-not $pr) { $pr = New-W $doc 'trPr'; $ex = $tr.SelectSingleNode('w:tblPrEx', $nsm); if ($ex) { [void]$tr.InsertAfter($pr, $ex) } else { [void]$tr.PrependChild($pr) } }
+                    foreach ($h in @($pr.SelectNodes('w:tblHeader', $nsm))) { [void]$pr.RemoveChild($h) }
+                    if ([int]$x.hd -eq 1) { $h = New-W $doc 'tblHeader'; $bf = $pr.SelectSingleNode('w:ins | w:del | w:trPrChange', $nsm); if ($bf) { [void]$pr.InsertBefore($h, $bf) } else { [void]$pr.AppendChild($h) } }
+                    $n++
+                }
+            }
+            if ($iw.Count -gt 0) {
+                $pl = Get-DocPictures $doc (Get-MainNodes $doc)
+                foreach ($x in $iw) {
+                    $k = [int]$x.n; if ($k -lt 0 -or $k -ge $pl.Count -or $pl[$k].alt -cne [string]$x.t0) { $skipped.Add('Picture ' + ($k + 1) + ' changed since the page was opened, its alt text was left as it was'); continue }
+                    $p = $pl[$k]; $e = $p.el; $dec = [int]$x.dec -eq 1
+                    if ($p.old) { [void]$e.SetAttribute('alt', [string]$x.alt) }
+                    else {
+                        $NA = 'http://schemas.openxmlformats.org/drawingml/2006/main'; $ND = 'http://schemas.microsoft.com/office/drawing/2017/decorative'
+                        foreach ($q in @($e.SelectNodes(".//*[local-name()='decorative']"))) { $xt = $q.ParentNode; $xl = $xt.ParentNode; [void]$xl.RemoveChild($xt); if (-not $xl.SelectSingleNode("*[local-name()='ext']")) { [void]$xl.ParentNode.RemoveChild($xl) } }
+                        if ($dec) {
+                            [void]$e.SetAttribute('descr', ''); $xl = $e.SelectSingleNode("*[local-name()='extLst']"); if (-not $xl) { $xl = $doc.CreateElement('a', 'extLst', $NA); [void]$e.AppendChild($xl) }
+                            $xt = $doc.CreateElement('a', 'ext', $NA); [void]$xt.SetAttribute('uri', '{C183D7F6-B498-43B3-948B-1728B52AA6E4}'); $q = $doc.CreateElement('adec', 'decorative', $ND); [void]$q.SetAttribute('val', '1'); [void]$xt.AppendChild($q); [void]$xl.AppendChild($xt)
+                        } else { [void]$e.SetAttribute('descr', [string]$x.alt) }
+                    }
+                    $n++
+                }
+            }
+            Write-Entry $zip 'word/document.xml' $doc.OuterXml
+        }
+    } finally { $zip.Dispose() }
+    Repair-ZipFlags $path
+    # read it back
+    $zip = [IO.Compression.ZipFile]::OpenRead($path)
+    try {
+        if ($null -ne $d.title -and (Get-InfoTitle $zip) -cne [string]$d.title) { throw 'The Info title could not be written.' }
+        if ($iw.Count -gt 0) { $d2 = New-XmlDoc (Read-Entry $zip 'word/document.xml'); $pl = Get-DocPictures $d2 (Get-MainNodes $d2); foreach ($x in $iw) { $k = [int]$x.n; if ($k -lt $pl.Count -and [int]$x.dec -ne 1 -and $pl[$k].alt -cne [string]$x.alt -and $pl[$k].alt -cne [string]$x.t0) { throw 'The alt text could not be written.' } } }
+    } finally { $zip.Dispose() }
+    return $n
+}
+# ---- the memory: one small file for every finished chapter, on this PC only (never sent anywhere)
+function Get-MemoryDir { if ($env:S4C_MEMORY) { return [string]$env:S4C_MEMORY }; $b = [Environment]::GetFolderPath('LocalApplicationData'); if (-not $b) { $b = [IO.Path]::GetTempPath() }; return (Join-Path (Join-Path $b 'S4C Tools') 'Memory') }
+function Get-MemoryFiles { $d = Get-MemoryDir; if (-not (Test-Path -LiteralPath $d)) { return @() }; return @(Get-ChildItem -LiteralPath $d -Filter '*.json' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 60) }
+function Get-ChapterName([string]$path) { return ([IO.Path]::GetFileNameWithoutExtension($path) -replace '(?i) (Remediated|Fixed)( \(\d+\))?$', '') }
+# learn from a finished chapter, or forget. null = this is not a call for the memory
+function Invoke-Memory($mem, [string]$path) {
+    $d = Get-MemoryDir; $nm = Get-ChapterName $path; $file = Join-Path $d ($nm + '.json'); $pairs = Join-Path (Split-Path -Parent $d) 'Training pairs'; $pd = Join-Path $pairs $nm; $pair = $false
+    if ($mem.forget) {
+        if ([string]$mem.forget -eq 'all') { foreach ($f in @(Get-ChildItem -LiteralPath $d -Filter '*.json' -File -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction SilentlyContinue } }
+        else { foreach ($f in @($file, (Join-Path $pd ($nm + '.docx')), (Join-Path $pd ($nm + ' Remediated.docx')))) { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } } }
+    }
+    elseif ($mem.learn) {
+        $t = [string]$mem.learn; if (-not $t.StartsWith('{"v":1,')) { throw 'The page sent something the memory cannot read.' }
+        [void][IO.Directory]::CreateDirectory($d); $tmp = $file + '.tmp'; [IO.File]::WriteAllText($tmp, $t, (New-Object Text.UTF8Encoding($false))); Copy-Item -LiteralPath $tmp -Destination $file -Force; Remove-Item -LiteralPath $tmp -Force
+        $o = Get-OriginalOf $path
+        if ($o) { try { [void][IO.Directory]::CreateDirectory($pd); Copy-Shared $o (Join-Path $pd ($nm + '.docx')); Copy-Shared $path (Join-Path $pd ($nm + ' Remediated.docx')); $pair = $true } catch { } }
+    }
+    return [ordered]@{ mem = @(Get-MemoryFiles).Count; pair = $pair; pairs = $pairs; ok = $true }
+}
+# everything the page saves: the lines first, then the file itself, then (when the chapter is finished) the memory
+function Invoke-PageSave([string]$path, $spec) {
+    $has = $false; if ($spec.doc) { $has = ($null -ne $spec.doc.title) -or @($spec.doc.tb | Where-Object { $_ }).Count -gt 0 -or @($spec.doc.im | Where-Object { $_ }).Count -gt 0 }
+    $r = $null; $ln = @($spec.edits | Where-Object { $_ }).Count
+    if ($ln -gt 0) { $r = Invoke-PageEdits $path $spec; if (-not $r.ok) { return $r } }
+    if ($has) {
+        $sk = New-Object System.Collections.Generic.List[string]; $bk = ''
+        if (-not $r) {
+            try { $tst = [IO.File]::Open($path, 'Open', 'ReadWrite', 'None'); $tst.Close() } catch { return [ordered]@{ ok = $false; error = 'The file is open in Word. Close it there, then save again. Your changes are still on this page.' } }
+            $b0 = Join-Path ([IO.Path]::GetDirectoryName($path)) ([IO.Path]::GetFileNameWithoutExtension($path)); $bk = $b0 + ' (before level edits).docx'; $bn = 2; while (Test-Path -LiteralPath $bk) { $bk = $b0 + ' (before level edits ' + $bn + ').docx'; $bn++ }
+            Copy-Item -LiteralPath $path -Destination $bk
+        } else { $bk = [string]$r.backup }
+        try { $n = Set-PageFile $path $spec.doc $sk }
+        catch { $m = $_.Exception.Message; try { Copy-Item -LiteralPath $bk -Destination $path -Force; Remove-Item -LiteralPath $bk -Force -ErrorAction SilentlyContinue } catch { }; return [ordered]@{ ok = $false; error = ($m + ' The file is as it was.') } }
+        if ($r) { $r.skipped = @($r.skipped) + @($sk.ToArray()); $r.files = $n; $r.text = [string]$r.text }
+        else { $r = [ordered]@{ ok = $true; changed = 0; skipped = @($sk.ToArray()); backup = $bk; learned = 0; text = ''; files = $n } }
+    }
+    if (-not $r) { return [ordered]@{ ok = $false; error = 'No changes were sent.' } }
+    if ($spec.mem) { try { $mm = Invoke-Memory $spec.mem $path; $r.mem = $mm.mem; $r.pair = $mm.pair; $r.pairs = $mm.pairs } catch { $r.memError = $_.Exception.Message } }
+    return $r
+}
+# a call that is only for the memory never touches the document
+function Get-MemoryCall([string]$editsPath, [string]$path) {
+    $e = @(((Get-Content -LiteralPath $editsPath -Raw -Encoding UTF8) | ConvertFrom-Json).edits)[0]; if (-not $e -or -not $e.memonly) { return $null }
+    return (Invoke-Memory ([string]$e.json | ConvertFrom-Json) $path)
 }
 
 # the look check engine (C#, compiled by PowerShell when the tool starts; about a second)
@@ -6846,6 +7081,7 @@ try {
         try {
             $tf = [IO.Path]::GetFullPath([string]@($files)[0])
             if ($wfMode -eq 'OUTLINE') { if ($env:WF_MANUAL_SRC) { $js = Get-ManualOutline $tf } else { $js = ConvertTo-Json -InputObject (Get-OutlineData $tf) -Depth 6 -Compress; $js = $js.Substring(0, $js.Length - 1) + ',"view":' + (Get-PageView $tf) + '}' }; $tag = 'Outline: ' }
+            elseif ($mc = Get-MemoryCall ([string]$env:WF_EDITS) $(if ($env:WF_MANUAL_OUT) { [string]$env:WF_MANUAL_OUT } else { $tf })) { $js = ConvertTo-Json -InputObject $mc -Depth 4 -Compress; $tag = 'Applied: ' }
             elseif ($env:WF_MANUAL_OUT) { $js = ConvertTo-Json -InputObject (Invoke-ManualEdits $tf ([IO.Path]::GetFullPath([string]$env:WF_MANUAL_OUT)) ([string]$env:WF_EDITS)) -Depth 6 -Compress; $tag = 'Applied: ' }
             else { $js = ConvertTo-Json -InputObject (Invoke-ApplyEdits $tf ([string]$env:WF_EDITS)) -Depth 6 -Compress; $tag = 'Applied: ' }
             # the answer goes to a file (UTF-8) so long lines and special characters cannot be cut or changed on the way to the page
@@ -6886,6 +7122,7 @@ try {
             $script:ToolReport = @($rep)
             try { Invoke-ModelStep $f $out } catch { Write-Host ('  CHECK: the trained model could not run: ' + $_.Exception.Message) -ForegroundColor Yellow }
             try { Invoke-LearnedRules $out } catch { Write-Host ('  CHECK: learned corrections could not run: ' + $_.Exception.Message) -ForegroundColor Yellow }
+            Restore-Bullets $f $out
             Set-SureNumbers $out
             Invoke-LookCheck $f $out
             Set-SureNumbers $out
