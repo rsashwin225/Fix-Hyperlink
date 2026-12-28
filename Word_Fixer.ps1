@@ -21,7 +21,7 @@
 # sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow, list numbers and their look) and puts
 # back anything that changed, again and again until nothing is left (up to 5 rounds). Only the heading styles and the list levels
 # differ from the original. Paragraphs are never joined. (Version 5.4: the page check in Word was removed.)
-$WF_VERSION = '7.4'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '7.5'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- zip repair: .NET Framework "Update" mode keeps the "data descriptor" flag of entries it copies but drops the descriptor itself,
 #      so PowerPoint/Word say the file is damaged and offer to repair it. This clears that flag again (header bytes only; no data is touched).
 function Repair-ZipFlags([string]$Path) {
@@ -129,6 +129,8 @@ function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
 # Version 7.4: numbers are counted exactly as Word does. A list that goes on at b. (or 2.) has its own start number, and Word uses that number again
 # each time the level starts again, so the next sub-list began at b. in Word while the page showed a. Such a sub-list now gets its own start.
 # Levels learned from earlier changes never change the kind of number: a typed A. stays A. (it could become a bullet).
+#
+# Version 7.5: a small o typed by hand in front of a line (also a typed circle or diamond) is read as a bullet, so it becomes a real bullet and never gets a number.
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
@@ -6087,7 +6089,7 @@ namespace S4CLook
             if (pi.NumId != null && pi.Label.Length > 0) return "L" + (pi.Ilvl + 1);
             return "P";
         }
-        static readonly System.Text.RegularExpressions.Regex MkRx = new System.Text.RegularExpressions.Regex(@"^\s*(?:(\()([ivxlc]+|[a-z]|\d{1,3})\)|([IVXLC]+|[ivxlc]+|[A-Za-z]|\d{1,3})[.)](?!\d)|([\u2022\u25cf\u25aa\u25a0\u2023\u2043\u00b7\uf0b7\uf0a7]|[-\u2013](?=\s*[A-Za-z(])))\s*");
+        static readonly System.Text.RegularExpressions.Regex MkRx = new System.Text.RegularExpressions.Regex(@"^\s*(?:(\()([ivxlc]+|[a-z]|\d{1,3})\)|([IVXLC]+|[ivxlc]+|[A-Za-z]|\d{1,3})[.)](?!\d)|([\u2022\u25cf\u25aa\u25a0\u2023\u2043\u00b7\uf0b7\uf0a7\u25cb\u25e6\u2756\u25c6\u2666\u27a2]|[-\u2013](?=\s*[A-Za-z(])|o(?=\s+\S)))\s*");
         static int RomanVal(string s)
         {
             int t = 0, p = 0; s = s.ToUpperInvariant();

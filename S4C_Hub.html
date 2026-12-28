@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>S4C Tools</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="s4c-hub-version" content="6.2">
+<meta name="s4c-hub-version" content="6.3">
 <style>
 :root{--sans:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
 --bg:#f4f6fb;--bg2:#ffffff;--card:#ffffff;--card2:#eef1f8;--line:#dfe4ee;--fg:#152033;--fg2:#44506a;--fg3:#77839b;
@@ -441,7 +441,7 @@ body.dark .w-win{--desk:color-mix(in srgb,var(--bg) 80%,#000)}
 /* ========== S4C Hub v2.0 — wired to real backend ========== */
 var TOKEN='__S4C_TOKEN__';
 var $=function(i){return document.getElementById(i)};
-var PAGE_VER='6.2';
+var PAGE_VER='6.3';
 
 /* ---- tool metadata ---- */
 var TOOLS=[
@@ -931,7 +931,7 @@ function prepare(d){doc0(d);SHOWS=false;TW=(d.view.tw||9360)/15;TB=d.view.tb||[]
   else if(l.H<0&&x&&x.typed&&x.ml>0&&x.sty>=0&&!/^\s*pp?\.\s*\d/i.test(l.t0)){var mk=String(x.lab),re=new RegExp('^\\s*'+mk.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'\\s*').exec(l.t0),q=read(mk,F8[x.sty]);
    if(re&&q){l.typed=true;l.mk=mk;l.st=q.st;l.v=q.v;l.olab=mk;l.nl=l.r[0].slice(1,5);l.r=cut(l.r,re[0].length)}}
   if(!l.L&&l.H<0&&x&&x.lvl>=0)l.hid=x.lvl+1;
-  var tb=!l.L&&!l.typed&&l.H<0?/^\s*([\u2022\u25aa\u25a0\u00b7\u25cf\u2013-])\s+(?=\S)/.exec(l.t0):null;
+  var tb=!l.L&&!l.typed&&l.H<0?/^\s*([\u2022\u25aa\u25a0\u00b7\u25cf\u25cb\u25e6\u2756\u25c6\u2666\u27a2\u2013-]|o)\s+(?=\S)/.exec(l.t0):null;
   if(tb&&(l.hid||!/[\u2013-]/.test(tb[1]))){l.typed=true;l.mk=tb[1];l.st='bul|'+tb[1];l.olab=tb[1];l.tl=l.hid||0;l.nl=l.r[0].slice(1,5);l.r=cut(l.r,tb[0].length)}
   if(!HAS)l.olab=l.lab||l.olab});
  C={};UN=[];RE=[];SEL=[];KEEP=false;LOST=null;ANC=-1;HV=-1;EDIT=-1;PAINT=null;SNAP=null;TB.forEach(function(t){t.h0=t.r[0].hd});D.forEach(function(l){l.lk=look_(l)});place_();lays();Q='';g('edQ').value='';R=run(false)}
@@ -1042,7 +1042,7 @@ function obj(a){var o={};PK.forEach(function(k,n){o[k]=a[n]});return o}
 function para(i){var b=obj(D[i].pp),c=C[i]&&C[i].p;if(c)for(var k in c)b[k]=c[k];return b}
 function lh(p){return p.lr==='exact'||p.lr==='atLeast'?(p.ls/15).toFixed(1)+'px':(1.2*p.ls/240).toFixed(3)}
 function lineH(l,o,flag,orig){var i=l.i,HV=orig?l.H:HH(i),H=HV>=0,SH=l.H>=0,bz=l.sz,rr=orig?(l.ot!=null?[[l.ot,0,'auto',l.r[0][3],bz]]:l.r):cur(i),at=' data-m="'+i+'"'+(orig?'':' id="ed_'+i+'"'),real=REAL,p=orig?obj(l.opp||l.pp):para(i),sel=!orig&&SEL.indexOf(i)>=0?' w-sel':'',cp=!orig&&C[i]&&C[i].p||{},
-  L=H?0:orig?l.L:o.lvl,mark=L||l.L||l.typed,lab=H?(SH||orig?'':l.typed?l.mk:l.L&&!bul(l.st)?l.lab:''):orig?l.olab:L?o.lab:l.typed?l.mk:(l.L&&!bul(l.st)?l.lab:''),pad=orig?Math.max(0,l.op/15):L?(L-1)*30:0,
+  L=H?0:orig?l.L:o.lvl,mark=L||l.L||l.typed,lab=H?(SH||orig?'':l.typed?l.mk:l.L&&!bul(l.st)?l.lab:''):orig?l.olab:L?o.lab:l.typed?l.mk:(l.L&&!bul(l.st)?l.lab:''),pad=orig?Math.max(0,l.op/15):L?(L-1)*30:H?0:Math.max(0,p.l+Math.min(0,p.fl))/15,
   BR=!mark&&(l.bar||l.ln),mt=SH||BR?(l.bar?20:l.H>=2?14:0):L===1&&l.st&&l.st[0]==='I'?12:mark?0:6,mb=SH||BR?(l.bar?8:0):mark?0:6,x=p.l/15,s='font-size:'+(bz*96/72).toFixed(1)+'px;margin-top:'+(mt+p.sb/15).toFixed(1)+'px;margin-bottom:'+(mb+p.sa/15).toFixed(1)+'px;line-height:'+lh(p)+';';
  var al=p.jc==='both'?'justify':p.jc==='center'||p.jc==='right'?p.jc:'';if(al)s+='text-align:'+al+';';
  if(real)s+=(x<0?'margin-left:'+(x-4).toFixed(1)+'px;padding-left:4px;':'padding-left:'+(4+x).toFixed(1)+'px;')+'text-indent:'+(p.fl/15).toFixed(1)+'px;padding-right:'+Math.max(0,4+p.r/15).toFixed(1)+'px;';else if(!H)s+='padding-left:'+(4+pad).toFixed(0)+'px;';
