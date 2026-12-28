@@ -21,7 +21,7 @@
 # sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow, list numbers and their look) and puts
 # back anything that changed, again and again until nothing is left (up to 5 rounds). Only the heading styles and the list levels
 # differ from the original. Paragraphs are never joined. (Version 5.4: the page check in Word was removed.)
-$WF_VERSION = '7.3'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '7.4'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- zip repair: .NET Framework "Update" mode keeps the "data descriptor" flag of entries it copies but drops the descriptor itself,
 #      so PowerPoint/Word say the file is damaged and offer to repair it. This clears that flag again (header bytes only; no data is touched).
 function Repair-ZipFlags([string]$Path) {
@@ -125,6 +125,10 @@ function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
 # Version 7.3: the "Edit document" page also shows and saves the Info title, the header row of each table and the alt text of each picture. When a
 # chapter is finished, what each line became (heading, list level or normal text) is kept in a small file on this PC (Local AppData, "S4C Tools"),
 # with a copy of the original and the finished file as a training pair; the page makes its suggestions from it. Nothing is sent anywhere.
+#
+# Version 7.4: numbers are counted exactly as Word does. A list that goes on at b. (or 2.) has its own start number, and Word uses that number again
+# each time the level starts again, so the next sub-list began at b. in Word while the page showed a. Such a sub-list now gets its own start.
+# Levels learned from earlier changes never change the kind of number: a typed A. stays A. (it could become a bullet).
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
@@ -452,7 +456,7 @@ function Step-ListLabels($state, $paras, [int]$upTo, $nsm, $sty, $snsm, $num, $n
         if (-not $seenNum.ContainsKey($nid)) { $seenNum[$nid] = $true; foreach ($k in $starts[$nid].Keys) { $ctr[$k] = $starts[$nid][$k] - 1 } }
         if (-not $li.ContainsKey($L)) { continue }
         $lvI = $li[$L]
-        $st = $lvI.start; if (-not $st) { $st = '0' }
+        $st = $lvI.start; if (-not $st) { $st = '0' }; if ($starts[$nid].ContainsKey($L)) { $st = $starts[$nid][$L] }   # Word uses the list's own start number every time the level starts again
         if (-not $ctr.ContainsKey($L)) { $ctr[$L] = [int]$st - 1 }
         $ctr[$L] = $ctr[$L] + 1
         foreach ($k in @($ctr.Keys)) { if ($k -gt $L) { [void]$ctr.Remove($k) } }
@@ -1720,7 +1724,7 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
             }
             $firstNum = $num.SelectSingleNode('/w:numbering/w:num', $nnsm)
             if ($firstNum) { [void]$num.DocumentElement.InsertBefore($an, $firstNum) } else { [void]$num.DocumentElement.AppendChild($an) }
-            $curNum = $null; $lastAtLevel = @{}; $segCount = 0
+            $curNum = $null; $curStart = @{}; $lastAtLevel = @{}; $segCount = 0
             $newNum = {
                 param($startAt)
                 $nn = $num.CreateElement('w', 'num', $NS_W); Set-WAttr $nn 'numId' ([string]$script:nxN)
@@ -1738,7 +1742,9 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
                 if (-not $curNum) { $needNew = $true; if ($first.value -ne 1) { $startAt[$lv] = $first.value } }
                 elseif ($it.jump) { $needNew = $true; $startAt[$lv] = $first.value }
                 elseif ($it.restart -and $seenLv.ContainsKey($lv) -and -not $parentSince[$lv]) { $needNew = $true; $startAt[$lv] = 1 }
-                if ($needNew) { $curNum = & $newNum $startAt; $segCount++ }
+                # Word uses the start number of a list again each time its level starts again: a list that began at b. would give b. for the next sub-list too
+                elseif ($parentSince[$lv] -and $curStart.ContainsKey($lv) -and [int]$curStart[$lv] -ne [int]$first.value) { $needNew = $true; $startAt[$lv] = [int]$first.value }
+                if ($needNew) { $curNum = & $newNum $startAt; $curStart = $startAt; $segCount++ }
                 $seenLv[$lv] = $true
                 for ($k = $lv + 1; $k -le 8; $k++) { $parentSince[$k] = $true }
                 $parentSince[$lv] = $false
@@ -2749,7 +2755,7 @@ function Invoke-TeamFormat($doc, $nsm, $sty, $snsm, $numRef, $nnsmRef, $info, [s
         $lvN = $absNodes[$a].SelectSingleNode('w:lvl[@w:ilvl="' + $d + '"]', $nnsm); if (-not $lvN) { continue }
         if (-not $cnt.ContainsKey($a)) { $cnt[$a] = @{} }
         if (-not $seen.ContainsKey($nid)) { $seen[$nid] = $true; foreach ($k in $ovr[$nid].Keys) { $cnt[$a][$k] = $ovr[$nid][$k] - 1 } }
-        if (-not $cnt[$a].ContainsKey($d)) { $s0 = WAttr (SSN $lvN 'w:start' $nnsm) 'val'; $cnt[$a][$d] = $(if ($s0) { [int]$s0 } else { 1 }) - 1 }
+        if (-not $cnt[$a].ContainsKey($d)) { $s0 = WAttr (SSN $lvN 'w:start' $nnsm) 'val'; $cnt[$a][$d] = $(if ($ovr[$nid].ContainsKey($d)) { $ovr[$nid][$d] } elseif ($s0) { [int]$s0 } else { 1 }) - 1 }
         $cnt[$a][$d] = $cnt[$a][$d] + 1
         foreach ($k in @($cnt[$a].Keys)) { if ($k -gt $d) { [void]$cnt[$a].Remove($k) } }
         $kv = $cnt[$a][$d]
@@ -3910,6 +3916,19 @@ function Invoke-LearnedRules([string]$path) {
         else { Write-Host ('  CHECK: the learned corrections were not applied: ' + $r.error) -ForegroundColor Yellow }
     } finally { Remove-Item -LiteralPath $tf -Force -ErrorAction SilentlyContinue }
 }
+# the kind of number typed in front of a line (I. A. 1. a. i.), or nothing when the list level $have already shows that kind
+function Get-TypedShapeFor([string]$typed, [int]$L, $have) {
+    $m = [regex]::Match($typed.Trim(), '^(\(?)([A-Za-z]+|\d+)([.)])$'); if (-not $m.Success) { return $null }
+    $b = $m.Groups[2].Value; $txt = $m.Groups[1].Value + '%L' + $m.Groups[3].Value; $can = @()
+    if ($b -match '^\d+$') { $can = @('decimal') }
+    elseif ($b -cmatch '^[A-Z]+$') { if ($b -cmatch '^[IVXLC]+$') { $can += 'upperRoman' }; if ($b.Length -eq 1) { $can += 'upperLetter' } }
+    elseif ($b -cmatch '^[a-z]+$') { if ($b -cmatch '^[ivxlc]+$') { $can += 'lowerRoman' }; if ($b.Length -eq 1) { $can += 'lowerLetter' } }
+    if ($can.Count -eq 0) { return $null }
+    if ($have -and $can -contains $have.fmt -and $have.txt -ceq $txt) { return $null }
+    $usual = @('upperRoman', 'upperLetter', 'decimal', 'lowerLetter', 'lowerRoman', 'lowerLetter', 'lowerRoman', 'decimal', 'decimal')[$L]
+    $f = $can[0]; if ($can -contains $usual) { $f = $usual } elseif ($can.Count -gt 1 -and 'IVXivx'.IndexOf($b[0]) -lt 0) { $f = $can[1] }
+    return @{ fmt = $f; txt = $txt }
+}
 function Invoke-ApplyEdits([string]$path, [string]$editsPath, [switch]$NoBackup, [switch]$NoLearn) {
     $spec = (Get-Content -LiteralPath $editsPath -Raw -Encoding UTF8) | ConvertFrom-Json
     $pg1 = @($spec.edits)[0]; if ($pg1 -and [string]$pg1.v -eq '2') { if ($pg1.json) { $pg1 = [string]$pg1.json | ConvertFrom-Json }; return (Invoke-PageSave $path $pg1) }
@@ -4008,11 +4027,14 @@ function Invoke-ApplyEdits([string]$path, [string]$editsPath, [switch]$NoBackup,
                 # a line that only moves to another level takes its own bullet or number style along (the new level may show another one)
                 $shp = $null; $gc = $null
                 if ($want -lt 0 -and -not $joined -and -not $hasStart -and [int]$ni.il -ne $L) { $gc = Get-ListLevelNode $num $nnsm $sty $snsm ([string]$ni.nid) ([int]$ni.il); if ($gc) { $shp = Get-LevelShape $gc.lvl ([int]$ni.il) $nnsm } }
-                if ($shp -and ($NoLearn -or $shp.fmt -eq 'bullet')) {
+                # a typed number that joins a list keeps its own kind: a typed A. never becomes a bullet or 1. because that level of the list shows one
+                $tyLike = $null
+                if ($joined -and $mkLen -gt 0 -and $want -lt 0) { $shp = Get-TypedShapeFor $cur.Substring(0, $mkLen) $L (Get-LevelShape (SSN $an ("w:lvl[@w:ilvl='" + $L + "']") $nnsm) $L $nnsm) } else { $tyLike = $(if ($gc) { $gc.lvl }) }
+                if ($shp -and ($joined -or $NoLearn -or $shp.fmt -eq 'bullet')) {
                     $cx1 = New-ListContext $doc $nsm $sty $snsm $num $nnsm $info $defStyle $paras
                     $cd = New-Object System.Collections.Generic.List[string]; $cd.Add([string]$ni.nid)
                     for ($j = $i - 1; $j -ge [math]::Max(0, $i - 60); $j--) { if ($paras[$j].ParentNode -ne $p.ParentNode) { continue }; $pn3 = Get-ParaNumInfo $paras[$j] $nsm $info $defStyle; if ($pn3.nid -and $pn3.nid -ne '0' -and -not $cd.Contains([string]$pn3.nid)) { $cd.Add([string]$pn3.nid) } }
-                    Set-ListLevel $cx1 $p $L $shp $gc.lvl $cd ([string]$ni.nid)
+                    Set-ListLevel $cx1 $p $L $shp $tyLike $cd $(if ($joined) { '' } else { [string]$ni.nid })
                     $maps = Read-NumMaps $num $nnsm; $maxA = [math]::Max($maxA, [int]$cx1.mA); $maxN = [math]::Max($maxN, [int]$cx1.mN); $grp = $null
                     $lastAbs = @($num.SelectNodes('/w:numbering/w:abstractNum', $nnsm)) | Select-Object -Last 1
                 } else { Set-ParaNumPrDirect $doc $p $nsm ([string]$L) $useNid }
@@ -5006,7 +5028,9 @@ namespace S4CLook
                 int L = pi.Ilvl;
                 var lv = lvls[L];
                 int start = 1; var se = Kid(lv, "start"); if (se != null) start = Int(A(se, "val") ?? "1");
-                pi.Unsure = c[L] == int.MinValue && (imp[L] || soft[L]);   // soft: only the start of a higher level restarted it
+                // Word uses the start number of the list itself (startOverride) every time the level starts again, not only the first time
+                bool again = false; foreach (var o in Kids(pk.Nums[pi.NumId])) if (o.LocalName == "lvlOverride" && A(o, "ilvl") == L.ToString() && Kid(o, "startOverride") != null) { int s2 = Int(A(Kid(o, "startOverride"), "val") ?? "1"); again = s2 != start && c[L] == int.MinValue; start = s2; }
+                pi.Unsure = again || c[L] == int.MinValue && (imp[L] || soft[L]);   // soft: only the start of a higher level restarted it
                 for (int j = L; j < 9; j++) soft[j] = false;
                 for (int j = 0; j < 9; j++) { if (j < L) { if (c[j] == int.MinValue) imp[j] = true; } else imp[j] = false; }
                 c[L] = (c[L] == int.MinValue ? start - 1 : c[L]) + 1;
@@ -5682,6 +5706,7 @@ namespace S4CLook
             }
             // the list number differs
             string oNum = o.NumId != null ? o.Label : LeadNumber(o.Text);
+            if (oNum == null && !labelAllowed && r.NumId != null) { var lead = LeadNumber(o.Text.TrimStart(' ', '\t')); if (lead != null) { oNum = lead; ov = ov.TrimStart(' ', '\t'); } }      // a tab typed in front of the number
             if (r.NumId != null && oNum != null && Key(oNum) != Key(r.Label) && Key(ov).EndsWith(Key(r.Text)) && Key(ov.Substring(0, Math.Min(ov.Length, oNum.Length))) == Key(oNum))
             {
                 if (labelAllowed)
