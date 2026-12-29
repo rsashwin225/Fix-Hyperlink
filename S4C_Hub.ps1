@@ -1,5 +1,5 @@
 # S4C HUB SCRIPT - the S4C Tools window. Runs a small page on this PC only (http://localhost) and opens it
-# S4C-FILE-VERSION: 6.6
+# S4C-FILE-VERSION: 6.7
 # in the browser. From the page you pick a tool, it checks GitHub for that one tool, then opens the tool
 # in its own window exactly as before. Close this window to close S4C Tools.
 $ErrorActionPreference = 'Stop'
@@ -907,7 +907,7 @@ while ($listener.IsListening -and -not $quit) {
                     $sp = @{ FilePath = $exe; ArgumentList = ('-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $here 'Word_Fixer.ps1') + '"'); RedirectStandardOutput = $lg; RedirectStandardError = ($lg + '.err'); PassThru = $true }
                     if (-not ($PSVersionTable.PSEdition -eq 'Core' -and -not $IsWindows)) { $sp['WindowStyle'] = 'Hidden' }
                     $pr = Start-Process @sp
-                    if (-not $pr.WaitForExit(240000)) { try { $pr.Kill() } catch { } }
+                    if (-not $pr.WaitForExit(1800000)) { try { $pr.Kill() } catch { } }
                     foreach ($ln in ([IO.File]::ReadAllLines($lg, [Text.Encoding]::UTF8))) { if ($ln -match '^(Outline|Applied|Failed):\s*(.*)$') { $outLine = @{ k = $Matches[1]; v = $Matches[2] } } }
                     if ($outLine -and $outLine.k -ne 'Failed' -and (Test-Path -LiteralPath $oj)) { $outLine.v = [IO.File]::ReadAllText($oj, [Text.Encoding]::UTF8) }
                 } catch { Write-HubLog ('wfedit: ' + $_.Exception.Message) }

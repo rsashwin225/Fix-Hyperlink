@@ -21,7 +21,7 @@
 # sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow, list numbers and their look) and puts
 # back anything that changed, again and again until nothing is left (up to 5 rounds). Only the heading styles and the list levels
 # differ from the original. Paragraphs are never joined. (Version 5.4: the page check in Word was removed.)
-$WF_VERSION = '7.6'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '7.7'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- zip repair: .NET Framework "Update" mode keeps the "data descriptor" flag of entries it copies but drops the descriptor itself,
 #      so PowerPoint/Word say the file is damaged and offer to repair it. This clears that flag again (header bytes only; no data is touched).
 function Repair-ZipFlags([string]$Path) {
@@ -133,6 +133,9 @@ function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
 # Version 7.5: a small o typed by hand in front of a line (also a typed circle or diamond) is read as a bullet, so it becomes a real bullet and never gets a number.
 #
 # Version 7.6: a typed i. after h. (v. after u., x. after w.) is read as the letter and gets the level of h., not the level of the Roman numbers.
+#
+# Version 7.7: saving many changes at once (500 and more) is much faster.
+# A bullet can be changed to another bullet of the file on the page; it is checked after saving.
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
@@ -4247,12 +4250,13 @@ function Invoke-PageEdits([string]$path, $spec) {
             $cx = New-ListContext $doc $nsm $sty $snsm $num $nnsm $info $defStyle $paras
             $isHead = @{}; for ($i = 0; $i -lt $paras.Count; $i++) { $k = (Get-ParaKind $paras[$i] $nsm $info $defStyle).k; if ($k -eq 'head' -or $k -eq 'title') { $isHead[$i] = $true } }
             # lines that become a heading, the title or normal text
+            $nidOf = New-Object object[] ($paras.Count + 1)      # the list each line is in, looked up once (a long chapter asked for it hundreds of thousands of times)
             $headW = @{}; $used = $null; $script:LookOf = @{}; $wasHead = @{}; foreach ($k in $isHead.Keys) { $wasHead[$k] = $true }; $shown0 = $null
             foreach ($e in $edits) { if ($null -ne $e.hd -and [int]$e.m -lt $paras.Count) { if ([int]$e.hd -ge 0) { $isHead[[int]$e.m] = $true } else { [void]$isHead.Remove([int]$e.m) } } }
             foreach ($e in $edits) {
                 $i = [int]$e.m; $t0 = [string]$e.t0; $lab0 = ($t0.Trim() -replace '\s+', ' '); if ($lab0.Length -gt 40) { $lab0 = $lab0.Substring(0, 37) + '...' }
                 if ($i -lt 0 -or $i -ge $paras.Count -or ($isHead.ContainsKey($i) -and [string]$e.lvl -ne '')) { $skipped.Add('"' + $lab0 + '": this line was not found in the file'); continue }
-                $p = $paras[$i]
+                $p = $paras[$i]; $nidOf[$i] = $null
                 if ($t0 -and -not (& $squash (Get-ParaText $p $nsm)).StartsWith((& $squash $t0), [StringComparison]::Ordinal)) { $skipped.Add('"' + $lab0 + '": the file changed since the page was opened, line left as it was'); continue }
                 if ($null -ne $e.text) { $newText[$i] = [string]$e.text }
                 if ($e.p -or $e.segs -or $e.num) {
@@ -4291,12 +4295,12 @@ function Invoke-PageEdits([string]$path, $spec) {
                 $L = [int]$lv; if ($L -lt 0 -or $L -gt 8) { $skipped.Add('"' + $lab0 + '": level out of range'); continue }
                 # the lists it can join: its own, then the ones above it up to the heading (same table cell only)
                 $cand = New-Object System.Collections.Generic.List[string]; if ($isList) { $cand.Add([string]$ni.nid) }
-                for ($j = $i - 1; $j -ge 0 -and -not $isHead.ContainsKey($j); $j--) { if ($paras[$j].ParentNode -ne $p.ParentNode) { continue }; $qi = Get-ParaNumInfo $paras[$j] $nsm $info $defStyle; if ($qi.nid -and $qi.nid -ne '0' -and -not $cand.Contains([string]$qi.nid)) { $cand.Add([string]$qi.nid) } }
+                for ($j = $i - 1; $j -ge 0 -and -not $isHead.ContainsKey($j); $j--) { if ($null -eq ($q9 = $nidOf[$j])) { $qi = Get-ParaNumInfo $paras[$j] $nsm $info $defStyle; $q9 = [string]$qi.nid; $nidOf[$j] = $q9 }; if ($q9 -eq '' -or $q9 -eq '0' -or $cand.Contains($q9)) { continue }; if ([object]::ReferenceEquals($paras[$j].ParentNode, $p.ParentNode)) { $cand.Add($q9) } }
                 # what it shows: the number style chosen on the page
                 $f = [string]$e.f; $shape = $null; $like = $null
                 if ($isList) { $shape = Get-LevelShape $cur.lvl $ni.il $nnsm; $like = $cur.lvl }
                 if ($f -ceq 'bul') {
-                    if (-not $shape -or $shape.fmt -ne 'bullet') {
+                    if (-not $shape -or $shape.fmt -ne 'bullet' -or ([string]$e.like -match '^\d+$' -and [string]$e.pat -and $shape.txt -cne [string]$e.pat)) {
                         $shape = $null; $like = $null; $src = [string]$e.like -match '^\d+$' -and [int]$e.like -lt $paras.Count     # "Copy format" from a list line: the same bullet as that line
                         if ($src) { $q1 = Get-ParaNumInfo $paras[[int]$e.like] $nsm $info $defStyle; if ($q1.nid -and $q1.nid -ne '0') { $g = Get-ListLevelNode $num $nnsm $sty $snsm ([string]$q1.nid) ([int]$q1.il); if ($g) { $s2 = Get-LevelShape $g.lvl ([int]$q1.il) $nnsm; if ($s2 -and $s2.fmt -eq 'bullet' -and $s2.txt -ceq [string]$e.pat) { $shape = $s2; $like = $g.lvl } } } }
                         if (-not $shape -and $src) { foreach ($g in $num.SelectNodes('/w:numbering/w:abstractNum/w:lvl[w:numFmt/@w:val="bullet"]', $nnsm)) { if ((WAttr (SSN $g 'w:lvlText' $nnsm) 'val') -ceq [string]$e.pat) { $shape = Get-LevelShape $g ([int](WAttr $g 'ilvl')) $nnsm; $like = $g; break } } }
@@ -4364,6 +4368,11 @@ function Invoke-PageEdits([string]$path, $spec) {
         $i3 = Get-StyleInfo $s3 $m3; $f3 = Get-DefaultParaStyle $s3 $m3; $p3 = Get-MainNodes $d3; $offL = 0
         foreach ($k in $level.Keys) { $kd = Get-ParaKind $p3[$k] $n3 $i3 $f3; $have = if ($kd.k -eq 'list') { [int]$kd.n - 1 } else { -1 }; if ($have -ne [int]$level[$k]) { $offL++ } }
         foreach ($k in $headW.Keys) { $kd = Get-ParaKind $p3[$k] $n3 $i3 $f3; $h = [int]$headW[$k]; $okH = if ($h -gt 0) { $kd.k -eq 'head' -and [int]$kd.n -eq $h } elseif ($h -eq 0) { $kd.k -eq 'title' } else { $kd.k -ne 'head' -and $kd.k -ne 'title' }; if (-not $okH) { throw ('Line ' + ($k + 1) + ' did not become the heading chosen on the page, so nothing was changed.') } }
+        # another bullet chosen on the page must be in the file
+        $nxb = $null; foreach ($e in $edits) { if ([string]$e.f -cne 'bul' -or [string]$e.like -notmatch '^\d+$' -or -not [string]$e.pat -or -not $level.ContainsKey([int]$e.m) -or $level[[int]$e.m] -lt 0) { continue }
+            if (-not $nxb) { $zr = [IO.Compression.ZipFile]::OpenRead($path); try { $nxb = New-XmlDoc (Read-Entry $zr 'word/numbering.xml') } finally { $zr.Dispose() }; $nnb = New-Ns $nxb }
+            $qb = Get-ParaNumInfo $p3[[int]$e.m] $n3 $i3 $f3; $gb = $null; if ($qb.nid -and $qb.nid -ne '0') { $gb = Get-ListLevelNode $nxb $nnb $s3 $m3 ([string]$qb.nid) ([int]$qb.il) }
+            if (-not $gb -or (WAttr (SSN $gb.lvl 'w:lvlText' $nnb) 'val') -cne [string]$e.pat) { $skipped.Add('Line ' + ([int]$e.m + 1) + ' did not get the bullet chosen on the page') } }
         if ($offL -gt 0) { throw ('' + $offL + ' line(s) did not get the level chosen on the page, so nothing was changed.') }
         $offN = 0; foreach ($k in $wantN.Keys) { if ($shown.ContainsKey($k) -and (& $squash $shown[$k]) -cne (& $squash $wantN[$k]) -and $wantN[$k] -match '[A-Za-z0-9]') { $offN++; if ($offN -le 3) { $skipped.Add('Line ' + ($k + 1) + ' shows "' + $shown[$k] + '" and not "' + $wantN[$k] + '"') } } }
         # an exception set for this file only ("Numbers and levels") is not something to learn from
