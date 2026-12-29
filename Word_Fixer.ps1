@@ -21,7 +21,7 @@
 # sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow, list numbers and their look) and puts
 # back anything that changed, again and again until nothing is left (up to 5 rounds). Only the heading styles and the list levels
 # differ from the original. Paragraphs are never joined. (Version 5.4: the page check in Word was removed.)
-$WF_VERSION = '7.5'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '7.6'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- zip repair: .NET Framework "Update" mode keeps the "data descriptor" flag of entries it copies but drops the descriptor itself,
 #      so PowerPoint/Word say the file is damaged and offer to repair it. This clears that flag again (header bytes only; no data is touched).
 function Repair-ZipFlags([string]$Path) {
@@ -131,6 +131,8 @@ function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
 # Levels learned from earlier changes never change the kind of number: a typed A. stays A. (it could become a bullet).
 #
 # Version 7.5: a small o typed by hand in front of a line (also a typed circle or diamond) is read as a bullet, so it becomes a real bullet and never gets a number.
+#
+# Version 7.6: a typed i. after h. (v. after u., x. after w.) is read as the letter and gets the level of h., not the level of the Roman numbers.
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
@@ -3739,6 +3741,32 @@ function Get-TypedMarker([string]$text) {
     if ($val -lt 1) { $val = 1 }
     return @{ len = $m.Length; text = $m.Value.Trim(); sty = $sty; val = $val }
 }
+# i. v. x. typed by hand: a letter after h. u. w., or a Roman number. The number that comes next settles it, then the one before, then the indent
+function Set-LetterOrRoman($lines, $paras, $nsm) {
+    $rom = @('', 'i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x', 'xi'); $last = @{}
+    $rx = [regex]'^(\(?)([A-Za-z]+|\d+)[.)]$'
+    $look = { param($l) $pp = $paras[[int]$l.m].SelectSingleNode('w:pPr', $nsm); if (-not $pp) { return '' }; return ((WAttr (SSN $pp 'w:pStyle' $nsm) 'val') + '|' + $(foreach ($a in 'left', 'start', 'hanging', 'firstLine') { [string](WAttr (SSN $pp 'w:ind' $nsm) $a) + ',' })) }
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $l = $lines[$i]; if (-not $l.Contains('lab')) { $last = @{}; continue }
+        $m = $rx.Match(([string]$l.lab).Trim()); if (-not $m.Success) { continue }
+        $c = $m.Groups[2].Value; $par = $m.Groups[1].Value; if ($c -match '^\d') { continue }
+        $up = [char]::IsUpper($c[0]); $lw = $c.ToLowerInvariant(); $rv = [array]::IndexOf($rom, $lw); $lv = $(if ($c.Length -eq 1) { [int]$lw[0] - 96 } else { -1 })
+        $rk = $par + $(if ($up) { 'I' } else { 'i' }); $lk = $par + $(if ($up) { 'A' } else { 'a' }); $isL = @(1, 3, 5) -contains [int]$l.sty
+        if ($l.Contains('typed') -and $l.typed -and $rv -gt 0 -and $lv -gt 0) {
+            $isL = $null; $nr = $(if ($rv + 1 -lt $rom.Count) { $rom[$rv + 1] } else { '' }); $nl = [string][char]($lv + 97)
+            for ($k = $i + 1; $k -lt $lines.Count -and $k -le $i + 25; $k++) {
+                if (-not $lines[$k].Contains('lab')) { break }
+                $n = $rx.Match(([string]$lines[$k].lab).Trim()); if (-not $n.Success -or $n.Groups[1].Value -cne $par -or [char]::IsUpper($n.Groups[2].Value[0]) -ne $up) { continue }
+                $nc = $n.Groups[2].Value.ToLowerInvariant(); if ($nc -ceq $nr) { $isL = $false; break }; if ($nc -ceq $lw) { break }; if ($nc -ceq $nl) { $isL = $true; break }
+            }
+            $la = $last.ContainsKey($lk) -and $last[$lk].v -eq $lv - 1; $lr = $rv -gt 1 -and $last.ContainsKey($rk) -and $last[$rk].v -eq $rv - 1
+            if (-not $la) { $isL = $false }                                        # no h. before it: it cannot be the letter i
+            elseif ($null -eq $isL) { $isL = $(if ($lr) { $false } else { (& $look $l) -ceq $last[$lk].k }) }
+            if ($isL) { $l.sty = $(if ($par) { 5 } elseif ($up) { 1 } else { 3 }); $l.mv = $lv }
+        }
+        if ($isL) { if ($lv -gt 0) { $last[$lk] = @{ v = $lv; k = (& $look $l) } } } elseif ($rv -gt 0) { $last[$rk] = @{ v = $rv; k = '' } }
+    }
+}
 function Get-OutlineData([string]$path) {
     $mp = Read-MainParas $path
     $zip = [IO.Compression.ZipFile]::OpenRead($path)
@@ -3779,6 +3807,7 @@ function Get-OutlineData([string]$path) {
         $inTbl = [bool]$p.SelectSingleNode('ancestor::w:tbl', $nsm)
         $lines.Add([ordered]@{ m = $i; q = $seq; t = $short; cut = $cut; pg = $pg; lvl = $ni.il; lab = $lb; sty = $sIdx; num = [string]$ni.nid; tbl = $inTbl }); $seq++
     }
+    Set-LetterOrRoman $lines $paras $nsm
     $us = [ordered]@{}
     foreach ($ln in $lines) { if ($ln.Contains('num') -and $ln.num -and -not $us.Contains([string]$ln.num) -and $maps.numToAbs.ContainsKey([string]$ln.num)) { $an = $maps.abs[$maps.numToAbs[[string]$ln.num]]; $arr = @(); for ($k = 0; $k -le 8; $k++) { $arr += (Get-LvlStyleIdx (SSN $an ("w:lvl[@w:ilvl='" + $k + "']") $nnsm) $nnsm) }; $us[[string]$ln.num] = $arr } }
     return [ordered]@{ file = $path; name = [IO.Path]::GetFileName($path); pages = [bool]$mp.hasPages; lines = $lines.ToArray(); us = $us }
