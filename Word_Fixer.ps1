@@ -21,7 +21,7 @@
 # sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow, list numbers and their look) and puts
 # back anything that changed, again and again until nothing is left (up to 5 rounds). Only the heading styles and the list levels
 # differ from the original. Paragraphs are never joined. (Version 5.4: the page check in Word was removed.)
-$WF_VERSION = '7.7'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '7.8'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- zip repair: .NET Framework "Update" mode keeps the "data descriptor" flag of entries it copies but drops the descriptor itself,
 #      so PowerPoint/Word say the file is damaged and offer to repair it. This clears that flag again (header bytes only; no data is touched).
 function Repair-ZipFlags([string]$Path) {
@@ -136,6 +136,8 @@ function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
 #
 # Version 7.7: saving many changes at once (500 and more) is much faster.
 # A bullet can be changed to another bullet of the file on the page; it is checked after saving.
+#
+# Version 7.8: "Edit words" also works on lines with tabs: only the words that differ are changed, and a tab or sign the user removed is removed.
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
@@ -4329,7 +4331,8 @@ function Invoke-PageEdits([string]$path, $spec) {
         Repair-ZipFlags $path
         $headL = New-Object 'System.Collections.Generic.Dictionary[int,string]'; foreach ($k in $headW.Keys) { $headL[[int]$k] = [string]$typedLab[$k] }
         if ($headL.Count -gt 0) { [void][S4CLook.Engine]::HeadLook($bk, $path, $headL, $true) }
-        foreach ($i in @($newText.Keys)) { if (-not [S4CLook.Engine]::SetText($path, $i, $newText[$i], [string]$typedLab[$i])) { $skipped.Add('The words of "' + $newText[$i].Substring(0, [math]::Min(40, $newText[$i].Length)) + '" could not be changed safely (a tab, picture or link is in the way)'); [void]$newText.Remove($i) } }
+        $noT = @(); foreach ($i in @($newText.Keys)) { if (-not [S4CLook.Engine]::SetText($path, $i, $newText[$i], [string]$typedLab[$i])) { $noT += ('"' + $newText[$i].Substring(0, [math]::Min(40, $newText[$i].Length)) + '"'); [void]$newText.Remove($i) } }
+        if ($noT.Count -gt 0) { $skipped.Add($(if ($noT.Count -eq 1) { 'The words of 1 line stayed' } else { 'The words of ' + $noT.Count + ' lines stayed' }) + ' as they were, because a picture, note mark or page break would be lost: ' + ($noT -join ', ')) }
         # the numbers: every list line keeps the number it had, except the ones the page changed
         $wantN = [S4CLook.Engine]::ShownNumbers($bk); $touched = @{}; foreach ($k in $level.Keys) { $touched[$k] = $true }
         if ($spec.want) { foreach ($pr in $spec.want.PSObject.Properties) { $wantN[[int]$pr.Name] = [string]$pr.Value; $touched[[int]$pr.Name] = $true } }
@@ -4340,7 +4343,7 @@ function Invoke-PageEdits([string]$path, $spec) {
         [S4CLook.Engine]::SameOrder = $true
         try { $lk = [S4CLook.Engine]::Run($bk, $path, [string[]]$allow, 5, $true) } finally { [S4CLook.Engine]::SameOrder = $false }
         if ($lk.Error) { $skipped.Add('The look check stopped (' + $lk.Error + '): compare the file with the original by eye') }
-        else { $odd = @($lk.Log | Where-Object { $_.Status -eq 'Still different' -and [string]$_.Kind -notmatch '^(?i)(text|punctuation|list number$)' }); foreach ($o1 in @($odd | Select-Object -First 5)) { $skipped.Add('"' + $o1.Where + '" may look slightly different (' + ([string]$o1.Kind).ToLowerInvariant() + ')') }; if ($odd.Count -gt 5) { $skipped.Add('and ' + ($odd.Count - 5) + ' more') } }
+        else { $odd = @($lk.Log | Where-Object { $_.Status -eq 'Still different' -and [string]$_.Kind -notmatch '^(?i)(text|punctuation|list number$)' }); if ($newText.Count -gt 0) { $nwk = @($newText.Keys | ForEach-Object { (Get-ParaText $paras[$_] $nsm) -replace '[^\p{L}\p{Nd}]', '' }); $odd = @($odd | Where-Object { $o2 = $_; $ow = ([string]$o2.Where -replace '<tab>', '') -replace '[^\p{L}\p{Nd}]', ''; -not ([string]$o2.Kind -match '^(?i)spaces' -and $ow -and @($nwk | Where-Object { $_.StartsWith($ow, [StringComparison]::Ordinal) -or $_.EndsWith($ow, [StringComparison]::Ordinal) }).Count -gt 0) }) } foreach ($o1 in @($odd | Select-Object -First 5)) { $skipped.Add('"' + $o1.Where + '" may look slightly different (' + ([string]$o1.Kind).ToLowerInvariant() + ')') }; if ($odd.Count -gt 5) { $skipped.Add('and ' + ($odd.Count - 5) + ' more') } }
         $bad = [S4CLook.Engine]::SetNumbers($path, $wantN)
         # the paragraph and format changes made on the page: written last, on the line itself, and no other line may change
         if ($looks.Count -gt 0) {
@@ -6624,6 +6627,29 @@ int pl = L[k].Want[1] - '0'; if (pl > 8) pl = 8;
             if (dirty) { R.Dirty.Add("word/document.xml"); R.Dirty.Add("word/numbering.xml"); R.Save(path); }
             return bad;
         }
+        static bool CanGo(XmlNode x) { var n = x.LocalName; if (n == "br") { var t = A((XmlElement)x, "type"); return t != "page" && t != "column"; } return n == "t" || n == "tab" || n == "ptab" || n == "sym" || n == "cr" || n == "noBreakHyphen"; }
+        static List<string> WordBits(string s) { return System.Text.RegularExpressions.Regex.Matches(s, @"[\p{L}\p{Nd}]+|[\s\S]").Cast<System.Text.RegularExpressions.Match>().Select(m => m.Value).ToList(); }
+        // the parts that differ between the line in the file and the new words, word by word: from, to (in the file), from, to (in the new words)
+        static List<int[]> Hunks(string old, int off, string text, Func<char, char> n)
+        {
+            var res = new List<int[]>(); Func<string, string> flat = s => new string(s.Select(n).ToArray());
+            int a = 0; while (off + a < old.Length && a < text.Length && n(old[off + a]) == n(text[a])) a++;
+            int z = 0; while (z < old.Length - off - a && z < text.Length - a && n(old[old.Length - 1 - z]) == n(text[text.Length - 1 - z])) z++;
+            int oa = off + a, oz = old.Length - z, ta = a, tz = text.Length - z; if (oa == oz && ta == tz) return res;
+            var O = WordBits(flat(old.Substring(oa, oz - oa))); var T = WordBits(flat(text.Substring(ta, tz - ta)));
+            if (O.Count == 0 || T.Count == 0 || (long)O.Count * T.Count > 4000000) { res.Add(new[] { oa, oz, ta, tz }); return res; }
+            var L = new int[O.Count + 1, T.Count + 1];
+            for (int i = O.Count - 1; i >= 0; i--) for (int j = T.Count - 1; j >= 0; j--) L[i, j] = O[i] == T[j] ? L[i + 1, j + 1] + 1 : Math.Max(L[i + 1, j], L[i, j + 1]);
+            int x = 0, y = 0, po = oa, pt = ta; int[] cur = null;
+            while (x < O.Count || y < T.Count)
+            {
+                if (x < O.Count && y < T.Count && O[x] == T[y]) { if (cur != null) { res.Add(cur); cur = null; } po += O[x].Length; pt += T[y].Length; x++; y++; continue; }
+                if (cur == null) cur = new[] { po, po, pt, pt };
+                if (y >= T.Count || x < O.Count && L[x + 1, y] >= L[x, y + 1]) { po += O[x].Length; x++; cur[1] = po; } else { pt += T[y].Length; y++; cur[3] = pt; }
+            }
+            if (cur != null) res.Add(cur);
+            return res;
+        }
         // changes only the words that differ, so bold / italic parts of the line keep their look
         public static bool SetText(string path, int main, string text, string lead)
         {
@@ -6635,16 +6661,31 @@ int pl = L[k].Want[1] - '0'; if (pl > 8) pl = 8;
                 int q = 0; while (q < old.Length && char.IsWhiteSpace(old[q])) q++;
                 if (string.CompareOrdinal(old, q, lead, 0, lead.Length) == 0) { off = q + lead.Length; while (off < old.Length && (old[off] == ' ' || old[off] == '\t')) off++; }
             }
-            int a = 0; while (off + a < old.Length && a < text.Length && n(old[off + a]) == n(text[a])) a++;
-            int z = 0; while (z < old.Length - off - a && z < text.Length - a && n(old[old.Length - 1 - z]) == n(text[text.Length - 1 - z])) z++;
-            string mid = text.Substring(a, text.Length - a - z).Replace('\u00a0', ' '); int from = off + a, to = old.Length - z;
-            for (int i = from; i < to; i++) if (pi.Chars[i].Src.LocalName != "t") return false;     // a tab, picture or note mark is never removed here
-            var at = from < to ? pi.Chars[from] : from > off ? pi.Chars[from - 1] : from < pi.Chars.Count ? pi.Chars[from] : null; if (at == null) return false;
-            if (mid.Length > 0 && at.Src.LocalName != "t") return false;
-            int pos = from < to || from == off ? at.Off : at.Off + 1; var host = (XmlElement)at.Src;
-            for (int i = to - 1; i >= from; i--) { var c = pi.Chars[i]; var t = (XmlElement)c.Src; t.InnerText = t.InnerText.Remove(c.Off, 1); }
-            if (mid.Length > 0) host.InnerText = host.InnerText.Insert(Math.Min(pos, host.InnerText.Length), mid);
-            foreach (var t in pi.Chars.Select(q => q.Src).OfType<XmlElement>().Where(q => q.LocalName == "t").Distinct()) t.SetAttribute("xml:space", "preserve");
+            // only the words that differ are touched: a tab, picture or link elsewhere in the line is never in the way
+            var hk = Hunks(old, off, text, n);
+            foreach (var h in hk) for (int i = h[0]; i < h[1]; i++) if (!CanGo(pi.Chars[i].Src)) return false;     // a picture, note mark or page break is never removed here
+            var all = pi.Chars.Select(q => q.Src).OfType<XmlElement>().Where(q => q.LocalName == "t").Distinct().ToList();
+            for (int x = hk.Count - 1; x >= 0; x--)
+            {
+                int from = hk[x][0], to = hk[x][1]; string mid = text.Substring(hk[x][2], hk[x][3] - hk[x][2]).Replace('\u00a0', ' ');
+                XmlElement host = null; int pos = 0; Func<int, bool> isT = q => q >= 0 && q < pi.Chars.Count && pi.Chars[q].Src.LocalName == "t";
+                if (mid.Length > 0)
+                {
+                    int f = -1; for (int i = from; i < to && f < 0; i++) if (isT(i)) f = i;
+                    if (f >= 0) { host = (XmlElement)pi.Chars[f].Src; pos = pi.Chars[f].Off; }
+                    else if (from > off && isT(from - 1)) { host = (XmlElement)pi.Chars[from - 1].Src; pos = pi.Chars[from - 1].Off + 1; }
+                    else if (isT(to)) { host = (XmlElement)pi.Chars[to].Src; pos = pi.Chars[to].Off; }
+                    else
+                    {
+                        int k = from > 0 ? from - 1 : to; if (k >= pi.Chars.Count) return false;
+                        var nb = (XmlElement)pi.Chars[k].Src; if (nb.ParentNode == null || nb.ParentNode.LocalName != "r") return false;
+                        host = NewW(nb.OwnerDocument, "t"); if (from > 0) nb.ParentNode.InsertAfter(host, nb); else nb.ParentNode.InsertBefore(host, nb); all.Add(host);
+                    }
+                }
+                for (int i = to - 1; i >= from; i--) { var c = pi.Chars[i]; var t = (XmlElement)c.Src; if (t.LocalName == "t") t.InnerText = t.InnerText.Remove(c.Off, 1); else if (t.ParentNode != null) t.ParentNode.RemoveChild(t); }
+                if (host != null) host.InnerText = host.InnerText.Insert(Math.Min(pos, host.InnerText.Length), mid);
+            }
+            foreach (var t in all) t.SetAttribute("space", "http://www.w3.org/XML/1998/namespace", "preserve");
             R.Dirty.Add("word/document.xml"); R.Save(path); return true;
         }
         // the words of every paragraph, before and after: only the lines in newText may differ (and then only to that text). Returns the first line that breaks this, or -1
@@ -6654,7 +6695,7 @@ int pl = L[k].Want[1] - '0'; if (pl > 8) pl = 8;
             for (int i = 0; i < ol.Count; i++)
             {
                 bool oL = ol[i].NumId != null && ol[i].Label.Length > 0, rL = rl[i].NumId != null && rl[i].Label.Length > 0;
-                string a = ol[i].Text, b = rl[i].Text; string w; if (newText.TryGetValue(i, out w)) { a = w; if (!rL && oL) b = MkRx.Replace(b, "", 1); if (Key(a.Replace('\u00a0', ' ')) != Key(b.Replace('\u00a0', ' ')) && Key(MkRx.Replace(a, "", 1)) != Key(b)) return i; continue; }
+                string a = ol[i].Text, b = rl[i].Text; string w; if (newText.TryGetValue(i, out w)) { a = w; b = b.Replace("\ufffc", ""); if (!rL && oL) b = MkRx.Replace(b, "", 1); if (Key(a.Replace('\u00a0', ' ')) != Key(b.Replace('\u00a0', ' ')) && Key(MkRx.Replace(a, "", 1)) != Key(b)) return i; continue; }
                 if (Key(a) == Key(b)) continue;
                 if (!oL && rL && Key(MkRx.Replace(a, "", 1)) == Key(b)) continue;      // a typed number became a list number
                 if (oL && !rL && Key(a) == Key(MkRx.Replace(b, "", 1))) continue;      // a list number became typed text
