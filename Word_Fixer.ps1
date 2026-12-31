@@ -21,7 +21,7 @@
 # sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow, list numbers and their look) and puts
 # back anything that changed, again and again until nothing is left (up to 5 rounds). Only the heading styles and the list levels
 # differ from the original. Paragraphs are never joined. (Version 5.4: the page check in Word was removed.)
-$WF_VERSION = '7.8'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '7.9'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- zip repair: .NET Framework "Update" mode keeps the "data descriptor" flag of entries it copies but drops the descriptor itself,
 #      so PowerPoint/Word say the file is damaged and offer to repair it. This clears that flag again (header bytes only; no data is touched).
 function Repair-ZipFlags([string]$Path) {
@@ -138,6 +138,9 @@ function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
 # A bullet can be changed to another bullet of the file on the page; it is checked after saving.
 #
 # Version 7.8: "Edit words" also works on lines with tabs: only the words that differ are changed, and a tab or sign the user removed is removed.
+#
+# Version 7.9: list levels in outlines (LOUT, lesson plans) follow the position when the I / A / 1 / a / i order is broken: a missing step leaves no gap
+# (C. then a. = level 2, 3) and a 1. under iv. goes one level below iv. A bold line without a number inside a running list is no longer made a heading.
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
@@ -898,6 +901,17 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
         $szCount = @{}
         foreach ($p in $paras) { $t = (Get-ParaText $p $nsm).Trim(); if ($t.Length -ge 80 -and -not (& $inBox $p)) { $lk = & $paraLook $p; if ($lk) { $szCount[$lk.sz] = 1 + [int]$szCount[$lk.sz] } } }
         $bodySz = if ($szCount.Count) { ($szCount.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 1).Key } else { $docDefSz }
+        $inRunningList = {
+            param($z)
+            if ($z -lt 1 -or $z -ge $nonEmpty.Count - 1) { return $false }
+            $q = @($nonEmpty[$z - 1], $nonEmpty[$z + 1]); $v = @(foreach ($y in $q) { (WAttr (SSN $y 'w:pPr/w:numPr/w:numId' $nsm) 'val') + '|' + (WAttr (SSN $y 'w:pPr/w:numPr/w:ilvl' $nsm) 'val') })
+            if ($v[0] -match '^(0?)\|' -or $v[0] -cne $v[1]) { return $false }
+            $a = $v[0].Split('|'); $lf = WAttr (SSN $nonEmpty[$z] 'w:pPr/w:ind' $nsm) 'left'; if (-not $lf) { return $false }
+            $g = $null; if ($num) { $g = Get-ListLevelNode $num $nnsm $sty $snsm $a[0] ([int]$(if ($a[1]) { $a[1] } else { 0 })) }
+            if (-not $g) { return $false }
+            $i9 = SSN $g.lvl 'w:pPr/w:ind' $nnsm; $gl = [int]('0' + (WAttr $i9 'left')); $gh = [int]('0' + (WAttr $i9 'hanging'))
+            return ([int]$lf -gt 0 -and [int]$lf -ge $gl - $gh)
+        }
         $cands = New-Object System.Collections.Generic.List[object]
         $nonEmpty = @($paras | Where-Object { (Get-ParaText $_ $nsm).Trim() -or $_.SelectSingleNode('.//w:drawing|.//w:pict', $nsm) })
         for ($ix = 0; $ix -lt $nonEmpty.Count; $ix++) {
@@ -920,6 +934,7 @@ function Repair-Docx([string]$inPath, [string]$outPath) {
             if (& $inBox $p) { continue }; if (& $isListPara $p) { continue }; if (& $isHeadPara $p) { continue }
             if ($sn -match '(?i)(title|ttl|chapter|chap|_num|ch_?no|\bnum\b|caption|toc|header|footer|table|figure|note|quote|list)') { continue }
             if (Get-StyleChainValue $info $sid 'numPr') { continue }   # a list style whose number is switched off
+            if (& $inRunningList $ix) { continue }   # a line without a number between b. and c. of one list, as far in as the list
             if ($ix -eq $nonEmpty.Count - 1) { continue }
             $lk = & $paraLook $p; if (-not $lk) { continue }
             if (-not ($lk.b -or $lk.i -or $lk.sz -ge $bodySz + 4)) { continue }
@@ -3321,7 +3336,7 @@ function Get-ListReview($lk, [string]$orig, [string]$fixed) {
         if ($rl -cmatch '^[IVXLC]+\.$' -and [int]$m.RLvl -eq 0) { $inOutline = $true }
         if ($inOutline) {
             $exp = & $ladder $rl
-            if ($exp -and [int]$m.RLvl -le 4 -and ($exp -notcontains [int]$m.RLvl)) { & $add $om $rm 'List level' ("'" + $rl + "' is on level " + ([int]$m.RLvl + 1) + ", the ladder puts it on level " + ($exp[0] + 1)) $rt }
+            if ($exp -and [int]$m.RLvl -le 4 -and ($exp -notcontains [int]$m.RLvl) -and -not $script:PosLines.ContainsKey($rm)) { & $add $om $rm 'List level' ("'" + $rl + "' is on level " + ([int]$m.RLvl + 1) + ", the ladder puts it on level " + ($exp[0] + 1)) $rt }
         }
         # 5. lines the tool had to guess
         if ($rpar.Id -and $script:UnsureIds.ContainsKey([string]$rpar.Id) -and -not $seenUnsure.ContainsKey([string]$rpar.Id)) { $seenUnsure[[string]$rpar.Id] = $true; & $add $om $rm 'Please check' ([string]$script:UnsureIds[[string]$rpar.Id]) $rt }
@@ -3688,6 +3703,52 @@ function Invoke-ModelStep([string]$orig, [string]$fixed) {
     } finally { Remove-Item -LiteralPath $bk -Force -ErrorAction SilentlyContinue }
 }
 
+# the levels by position (version 7.9), see Positions in the engine. Only list lines move, only their level changes; the look check after this keeps number and look
+$script:PosLines = @{}
+function Invoke-PositionStep([string]$orig, [string]$fixed) {
+    $script:PosLines = @{}
+    if ([string]$env:WF_POSITION -eq '0' -or @('LOUT', 'LOUT2', 'LPxx', 'LPLN') -notcontains (Get-WfFormat $orig)) { return }
+    if (-not (Get-LookEngine)) { return }
+    $L = [S4CLook.Engine]::ReadLines($orig, $fixed); if ($null -eq $L -or $L.Count -eq 0) { return }
+    $n = [S4CLook.Engine]::Positions($L); $todo = @($L | Where-Object { $_.Want -cne $_.Rule }); $ask = @($L | Where-Object { $_.Why -ceq 'ask' })
+    if ($todo.Count -gt 0) {
+        $bk = Join-Path ([IO.Path]::GetTempPath()) ('s4c_pos_' + [guid]::NewGuid().ToString('N') + '.docx'); Copy-Item -LiteralPath $fixed -Destination $bk -Force
+        try {
+            $zip = [IO.Compression.ZipFile]::Open($fixed, 'Update'); $done = 0
+            try {
+                $doc = New-XmlDoc (Read-Entry $zip 'word/document.xml'); $nsm = New-Ns $doc; $sty = New-XmlDoc (Read-Entry $zip 'word/styles.xml'); $snsm = New-Ns $sty
+                $num = New-XmlDoc (Read-Entry $zip 'word/numbering.xml'); $nnsm = New-Ns $num; $info = Get-StyleInfo $sty $snsm; $defStyle = Get-DefaultParaStyle $sty $snsm; $paras = Get-MainNodes $doc
+                $cx = New-ListContext $doc $nsm $sty $snsm $num $nnsm $info $defStyle $paras; $sec = -1; $near = New-Object System.Collections.Generic.List[string]
+                foreach ($m in $L) {
+                    if ($m.Rule[0] -ceq 'H' -or $m.Rule -ceq 'T') { $near.Clear(); continue }
+                    if ($m.Rule[0] -cne 'L' -or $m.Table) { continue }
+                    $p = $paras[$m.Main]; $ni = Get-ParaNumInfo $p $nsm $info $defStyle; if (-not $ni.nid -or $ni.nid -eq '0') { continue }
+                    if ($m.Want -cne $m.Rule) {
+                        $cur = Get-ListLevelNode $num $nnsm $sty $snsm $ni.nid $ni.il; $shape = $null; if ($cur) { $shape = Get-LevelShape $cur.lvl $ni.il $nnsm }
+                        if ($shape) {
+                            # its own list first, then the lists of this section, nearest line first
+                            $cand = New-Object System.Collections.Generic.List[string]; $cand.Add([string]$ni.nid); for ($k = $near.Count - 1; $k -ge 0; $k--) { if (-not $cand.Contains($near[$k])) { $cand.Add($near[$k]) } }
+                            Set-ListLevel $cx $p ([int]$m.Want.Substring(1) - 1) $shape $cur.lvl $cand ([string]$ni.nid); $script:PosLines[[int]$m.Main] = $true; $done++
+                            $ni = Get-ParaNumInfo $p $nsm $info $defStyle
+                        }
+                    }
+                    [void]$near.Remove([string]$ni.nid); $near.Add([string]$ni.nid)
+                }
+                Write-Entry $zip 'word/document.xml' $doc.OuterXml; Write-Entry $zip 'word/numbering.xml' $num.OuterXml
+            } finally { $zip.Dispose() }
+            Repair-ZipFlags $fixed
+            $d = [S4CLook.Engine]::WordsDiffer($orig, $fixed); if ($d -ge 0) { throw ('the text check found a difference at paragraph ' + ($d + 1)) }
+            Write-Host ('Result: Document|List levels by position|Fixed|' + $done + ' line(s) where the I / A / 1 / a / i order is broken got the level of their place in the list (no level skipped); numbers and look stay as in the original')
+        } catch {
+            Copy-Item -LiteralPath $bk -Destination $fixed -Force; $script:PosLines = @{}
+            Write-Host ('  CHECK: the levels by position were undone (' + $_.Exception.Message + '); the file has the levels of the ladder') -ForegroundColor Yellow
+        } finally { Remove-Item -LiteralPath $bk -Force -ErrorAction SilentlyContinue }
+    }
+    foreach ($m in $ask) {
+        $lab = (([string]$m.Text).Trim() -replace '\s+', ' '); if ($lab.Length -gt 60) { $lab = $lab.Substring(0, 57) + '...' }
+        Write-Host ('Result: Document|Please check the list level|Needs review|"' + ($lab -replace '[|]', ' ') + '" - the numbers start again at 1 after a line that ends with a colon. If they belong under that line, make them one level deeper')
+    }
+}
 # ----------------------------------------------------------------- edit list levels (5.9)
 # OUTLINE: lists the headings and list lines of a remediated file (page, level, number shown, number style) for the S4C Tools page.
 # APPLY: sets the list level / number style / typed number / plain text and (optionally) the text of chosen lines, keeping a backup.
@@ -6105,7 +6166,7 @@ namespace S4CLook
     { public int Rung;
         public int Main; public string Text = ""; public string Style = ""; public string Orig = "P"; public string Rule = "P";
         public string Mk = ""; public int Val; public bool Typed; public string MkText = ""; public bool Outline; public int Section; public int Depth = -1;
-        public bool Table; public string Team = "";
+        public bool Table; public double X; public string Lab = ""; public string Team = "";
         public Dictionary<string, string> Cat = new Dictionary<string, string>();
         public Dictionary<string, double> Num = new Dictionary<string, double>();
         public string Want = ""; public string Why = ""; public string Best = ""; public double Conf; public bool Known = true;
@@ -6251,6 +6312,7 @@ namespace S4CLook
             }
             // rank of the indent among the list lines of the section
             var left = info.Select(q => (double)(Int(q.PP["ind.l"]) + Int(q.PP["ind.fl"]))).ToArray();
+            for (int i = 0; i < res.Count; i++) { res[i].X = left[i]; res[i].Lab = info[i].NumId != null && info[i].Label.Length > 0 ? info[i].Label.Trim() : res[i].MkText; }
             var bySec = new Dictionary<int, List<double>>();
             for (int i = 0; i < res.Count; i++) if (res[i].Mk != "") { List<double> l; if (!bySec.TryGetValue(res[i].Section, out l)) { l = new List<double>(); bySec[res[i].Section] = l; } if (!l.Contains(left[i])) l.Add(left[i]); }
             foreach (var l in bySec.Values) l.Sort();
@@ -6626,6 +6688,65 @@ int pl = L[k].Want[1] - '0'; if (pl > 8) pl = 8;
             }
             if (dirty) { R.Dirty.Add("word/document.xml"); R.Dirty.Add("word/numbering.xml"); R.Save(path); }
             return bad;
+        }
+        // ---------------------------------------------------------- levels by position (version 7.9)
+        // The ladder (I, A, 1, a, i) gives the first level of a section. After that a mark that is already open keeps its level and a new mark goes
+        // one level below the line it stands under: a missing step leaves no gap, and a 1. under iv. is not taken for the outer 1. 2. 3.
+        class Step { public string K; public double X; public int L; public int Last; }
+        static string[] MarkKinds(List<MLine> L)
+        {
+            var o = new string[L.Count]; var last = new Dictionary<string, int>();
+            Func<MLine, string> core = m => (m.Lab ?? "").Trim().Trim('(', ')', '.', ' ');
+            for (int i = 0; i < L.Count; i++)
+            {
+                var m = L[i]; if (Starts(m.Rule, 'H') || m.Rule == "T") { last.Clear(); continue; }
+                if (!Starts(m.Rule, 'L') || m.Table) continue;
+                if (m.Mk == "bul") { o[i] = "*"; continue; }
+                string c = core(m); if (c.Length == 0) continue; string p = m.Lab.Trim().StartsWith("(") ? "(" : ""; int v;
+                if (int.TryParse(c, out v)) { o[i] = p + "1"; m.Val = v; last[o[i]] = v; continue; }
+                if (!c.All(q => q >= 'a' && q <= 'z') && !c.All(q => q >= 'A' && q <= 'Z')) continue;
+                bool up = char.IsUpper(c[0]); string kl = p + (up ? "A" : "a"), kr = p + (up ? "I" : "i"); int ll, lr; if (!last.TryGetValue(kl, out ll)) ll = -9; if (!last.TryGetValue(kr, out lr)) lr = -9;
+                int rom = c.ToLowerInvariant().All(q => "ivxlcdm".IndexOf(q) >= 0) ? RomanVal(c) : 0; int let = c.Length == 1 ? char.ToLowerInvariant(c[0]) - 96 : 0;
+                string nx = i + 1 < L.Count ? core(L[i + 1]).ToLowerInvariant() : "";
+                bool isR = rom > 0 && (let == 0 || lr == rom - 1 || rom == 1 && (ll != let - 1 || nx == "ii"));
+                if (!isR && let == 0) continue;
+                o[i] = isR ? kr : kl; m.Val = isR ? rom : let; last[o[i]] = m.Val;
+            }
+            return o;
+        }
+        static int Rank(string k) { int n = Array.IndexOf(new[] { "I", "A", "1", "a", "i", "(a", "(i", "(1" }, k); return n < 0 ? 9 : n; }
+        // sets Want (L1..L9) on every list line; Why = "ask" on a 1. that may belong under the line above it
+        public static int Positions(List<MLine> L)
+        {
+            var K = MarkKinds(L); var st = new List<Step>(); int n = 0, was = 0, now = 0; MLine prev = null;
+            for (int i = 0; i < L.Count; i++)
+            {
+                var m = L[i]; m.Want = m.Rule; m.Why = "";
+                if (Starts(m.Rule, 'H') || m.Rule == "T") { st.Clear(); was = now = 0; prev = null; continue; }
+                if (K[i] == null) continue;
+                int t = Int(m.Rule.Substring(1)); if (t < 1) continue; string k = K[i]; double x = m.X;
+                if (k == "*")
+                {
+                    // a bullet moves together with the numbered line it stands under
+                    int q = was > 0 && t > was ? t - was + now : t; if (q != t) { m.Want = "L" + q; n++; }
+                    while (st.Count > 0 && st[st.Count - 1].L >= q) st.RemoveAt(st.Count - 1);
+                    st.Add(new Step { K = "*" + m.Lab, X = x, L = q }); prev = m; continue;
+                }
+                int hit = -1; for (int z = st.Count - 1; z >= 0 && hit < 0; z--) if (st[z].K == k && Math.Abs(st[z].X - x) <= 120) hit = z;
+                if (hit < 0 && st.Count > 0 && !(x > st[st.Count - 1].X + 120)) for (int z = st.Count - 1; z >= 0 && hit < 0; z--) if (st[z].K == k) hit = z;
+                if (hit >= 0)
+                {
+                    if (m.Val == 1 && st[hit].Last > 0 && hit < st.Count - 1 && prev != null && prev.Text.TrimEnd().EndsWith(":")) m.Why = "ask";
+                    st.RemoveRange(hit + 1, st.Count - hit - 1);
+                }
+                else
+                {
+                    while (st.Count > 0) { var e = st[st.Count - 1]; if (x > e.X + 120 || Math.Abs(x - e.X) <= 120 && (e.K[0] == '*' || Rank(k) > Rank(e.K))) break; st.RemoveAt(st.Count - 1); }
+                    st.Add(new Step { K = k, X = x, L = st.Count > 0 ? Math.Min(9, st[st.Count - 1].L + 1) : t });
+                }
+                var c = st[st.Count - 1]; c.Last = m.Val; was = t; now = c.L; prev = m; if (c.L != t) { m.Want = "L" + c.L; n++; }
+            }
+            return n;
         }
         static bool CanGo(XmlNode x) { var n = x.LocalName; if (n == "br") { var t = A((XmlElement)x, "type"); return t != "page" && t != "column"; } return n == "t" || n == "tab" || n == "ptab" || n == "sym" || n == "cr" || n == "noBreakHyphen"; }
         static List<string> WordBits(string s) { return System.Text.RegularExpressions.Regex.Matches(s, @"[\p{L}\p{Nd}]+|[\s\S]").Cast<System.Text.RegularExpressions.Match>().Select(m => m.Value).ToList(); }
@@ -7227,6 +7348,7 @@ try {
             Write-Host 'Step: 5/5'
             $script:ToolReport = @($rep)
             try { Invoke-ModelStep $f $out } catch { Write-Host ('  CHECK: the trained model could not run: ' + $_.Exception.Message) -ForegroundColor Yellow }
+            try { Invoke-PositionStep $f $out } catch { Write-Host ('  CHECK: the levels by position could not run: ' + $_.Exception.Message) -ForegroundColor Yellow }
             try { Invoke-LearnedRules $out } catch { Write-Host ('  CHECK: learned corrections could not run: ' + $_.Exception.Message) -ForegroundColor Yellow }
             Restore-Bullets $f $out
             Set-SureNumbers $out
