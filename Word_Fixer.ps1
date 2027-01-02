@@ -21,7 +21,7 @@
 # sizes, bold / italic, colours, indents, spacing, alignment, tab stops, borders, page flow, list numbers and their look) and puts
 # back anything that changed, again and again until nothing is left (up to 5 rounds). Only the heading styles and the list levels
 # differ from the original. Paragraphs are never joined. (Version 5.4: the page check in Word was removed.)
-$WF_VERSION = '7.9'   # shown at the start of the window; the updater compares this number with GitHub
+$WF_VERSION = '8.0'   # shown at the start of the window; the updater compares this number with GitHub
 # ---- zip repair: .NET Framework "Update" mode keeps the "data descriptor" flag of entries it copies but drops the descriptor itself,
 #      so PowerPoint/Word say the file is damaged and offer to repair it. This clears that flag again (header bytes only; no data is touched).
 function Repair-ZipFlags([string]$Path) {
@@ -141,6 +141,9 @@ function Add-WorkLog([string]$tool, [string]$inPath, [string]$outPath) {
 #
 # Version 7.9: list levels in outlines (LOUT, lesson plans) follow the position when the I / A / 1 / a / i order is broken: a missing step leaves no gap
 # (C. then a. = level 2, 3) and a 1. under iv. goes one level below iv. A bold line without a number inside a running list is no longer made a heading.
+#
+# Version 8.0: some publisher files give the Normal style (the base of all styles) an outline level, so Word and every screen reader take each line for a heading.
+# The outline level is taken off Normal and the other body styles; the real Heading 1-9 styles keep theirs. The look does not change.
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
@@ -193,8 +196,27 @@ function Get-NextMarker($p, $nsm) {
 }
 
 # ----------------------------------------------------------------- styles
+$script:BodyOutline = $false
+# Normal (or another body style) with an outline level makes every line a level 1 heading: take it off, and give Heading 1-9 their own level if they only had it from Normal
+function Repair-BodyOutline($stylesDoc, $nsm) {
+    $all = @($stylesDoc.SelectNodes('/w:styles/w:style[@w:type="paragraph"]', $nsm)); $hit = $false
+    foreach ($s in $all) {
+        $ol = $s.SelectSingleNode('w:pPr/w:outlineLvl', $nsm); if (-not $ol) { continue }
+        $v = WAttr $ol 'val'; if ($v -notmatch '^[0-8]$') { continue }
+        if ((WAttr $s 'default') -match '^(1|true|on)$' -or (WAttr (SSN $s 'w:name' $nsm) 'val') -match '^(?i)(normal|normal \(web\)|normal indent|list paragraph|no spacing|plain text|body text( .*)?)$') { [void]$ol.ParentNode.RemoveChild($ol); $hit = $true }
+    }
+    if (-not $hit) { return }
+    $script:BodyOutline = $true
+    foreach ($s in $all) {
+        $m = [regex]::Match([string](WAttr (SSN $s 'w:name' $nsm) 'val'), '^(?i)heading ([1-9])$'); if (-not $m.Success -or $s.SelectSingleNode('w:pPr/w:outlineLvl', $nsm)) { continue }
+        $pPr = $s.SelectSingleNode('w:pPr', $nsm); if (-not $pPr) { $pPr = New-W $stylesDoc 'pPr'; $rp = $s.SelectSingleNode('w:rPr', $nsm); if ($rp) { [void]$s.InsertBefore($pPr, $rp) } else { [void]$s.AppendChild($pPr) } }
+        $x = New-W $stylesDoc 'outlineLvl'; Set-WAttr $x 'val' ([string]([int]$m.Groups[1].Value - 1))
+        $after = $pPr.SelectSingleNode('w:divId|w:cnfStyle|w:rPr|w:sectPr|w:pPrChange', $nsm); if ($after) { [void]$pPr.InsertBefore($x, $after) } else { [void]$pPr.AppendChild($x) }
+    }
+}
 function Get-StyleInfo($stylesDoc, $nsm) {
     $info = @{}
+    Repair-BodyOutline $stylesDoc $nsm
     foreach ($s in $stylesDoc.SelectNodes('/w:styles/w:style[@w:type="paragraph"]', $nsm)) {
         $id = WAttr $s 'styleId'
         $nm = WAttr (SSN $s 'w:name' $nsm) 'val'
@@ -3707,9 +3729,10 @@ function Invoke-ModelStep([string]$orig, [string]$fixed) {
 $script:PosLines = @{}
 function Invoke-PositionStep([string]$orig, [string]$fixed) {
     $script:PosLines = @{}
-    if ([string]$env:WF_POSITION -eq '0' -or @('LOUT', 'LOUT2', 'LPxx', 'LPLN') -notcontains (Get-WfFormat $orig)) { return }
+    $pf = Get-WfFormat $orig; if ([string]$env:WF_POSITION -eq '0' -or @('LOUT', 'LOUT2', 'LPxx', 'LPLN', 'STD') -notcontains $pf) { return }
     if (-not (Get-LookEngine)) { return }
     $L = [S4CLook.Engine]::ReadLines($orig, $fixed); if ($null -eq $L -or $L.Count -eq 0) { return }
+    if ($pf -eq 'STD' -and -not [S4CLook.Engine]::IsOutline($L)) { return }   # other files: only when they are an outline (I. with A. under it)
     $n = [S4CLook.Engine]::Positions($L); $todo = @($L | Where-Object { $_.Want -cne $_.Rule }); $ask = @($L | Where-Object { $_.Why -ceq 'ask' })
     if ($todo.Count -gt 0) {
         $bk = Join-Path ([IO.Path]::GetTempPath()) ('s4c_pos_' + [guid]::NewGuid().ToString('N') + '.docx'); Copy-Item -LiteralPath $fixed -Destination $bk -Force
@@ -4387,7 +4410,7 @@ function Invoke-PageEdits([string]$path, $spec) {
             }
             Write-Entry $zip 'word/document.xml' $doc.OuterXml
             Write-Entry $zip 'word/numbering.xml' $num.OuterXml
-            if ($headW.Count -gt 0) { Write-Entry $zip 'word/styles.xml' $sty.OuterXml }
+            if ($headW.Count -gt 0 -or $script:BodyOutline) { Write-Entry $zip 'word/styles.xml' $sty.OuterXml }
         } finally { $zip.Dispose() }
         Repair-ZipFlags $path
         $headL = New-Object 'System.Collections.Generic.Dictionary[int,string]'; foreach ($k in $headW.Keys) { $headL[[int]$k] = [string]$typedLab[$k] }
@@ -6175,6 +6198,8 @@ namespace S4CLook
     public static partial class Engine
     {
         static string StyleName(Pkg pk, string sid) { XmlElement s; if (sid == null || !pk.StyleById.TryGetValue(sid, out s)) return ""; return A(Kid(s, "name"), "val") ?? ""; }
+        // an outline level on Normal or another body style is not a heading
+        static bool BodyStyle(XmlElement s) { var d = A(s, "default"); if (d == "1" || d == "true" || d == "on") return true; var n = (A(Kid(s, "name"), "val") ?? "").ToLowerInvariant(); return n == "normal" || n == "normal (web)" || n == "normal indent" || n == "list paragraph" || n == "no spacing" || n == "plain text" || n == "body text" || n.StartsWith("body text "); }
         // Title / H1..H9 / L1..L9 / P
         static string KindOf(Pkg pk, PInfo pi)
         {
@@ -6186,7 +6211,7 @@ namespace S4CLook
                 if (n.Length == 9 && n.StartsWith("heading ") && n[8] >= '1' && n[8] <= '9') return "H" + n[8];
             }
             var ol = Kid(Kid(pi.P, "pPr"), "outlineLvl");
-            for (int i = chain.Count - 1; i >= 0 && ol == null; i--) ol = Kid(Kid(chain[i], "pPr"), "outlineLvl");
+            for (int i = chain.Count - 1; i >= 0 && ol == null; i--) if (!BodyStyle(chain[i])) ol = Kid(Kid(chain[i], "pPr"), "outlineLvl");
             if (ol != null) { int v = Int(A(ol, "val") ?? "9"); if (v >= 0 && v < 9) return "H" + (v + 1); }
             if (pi.NumId != null && pi.Label.Length > 0) return "L" + (pi.Ilvl + 1);
             return "P";
@@ -6715,6 +6740,12 @@ int pl = L[k].Want[1] - '0'; if (pl > 8) pl = 8;
             return o;
         }
         static int Rank(string k) { int n = Array.IndexOf(new[] { "I", "A", "1", "a", "i", "(a", "(i", "(1" }, k); return n < 0 ? 9 : n; }
+        // an outline: I., II. with A. under them
+        public static bool IsOutline(List<MLine> L)
+        {
+            var K = MarkKinds(L); int n = 0; string was = ""; for (int i = 0; i < L.Count; i++) { if (K[i] == null || K[i] == "*") continue; if (was == "I" && K[i] == "A") n++; was = K[i]; }
+            return n >= 2;
+        }
         // sets Want (L1..L9) on every list line; Why = "ask" on a 1. that may belong under the line above it
         public static int Positions(List<MLine> L)
         {
@@ -6734,6 +6765,9 @@ int pl = L[k].Want[1] - '0'; if (pl > 8) pl = 8;
                 }
                 int hit = -1; for (int z = st.Count - 1; z >= 0 && hit < 0; z--) if (st[z].K == k && Math.Abs(st[z].X - x) <= 120) hit = z;
                 if (hit < 0 && st.Count > 0 && !(x > st[st.Count - 1].X + 120)) for (int z = st.Count - 1; z >= 0 && hit < 0; z--) if (st[z].K == k) hit = z;
+                // indents that do not fit: E. after D. goes on with the same list, and the first A. right after I. stands under it
+                if (hit < 0) for (int z = st.Count - 1; z >= 0 && hit < 0; z--) if (st[z].K == k && m.Val == st[z].Last + 1) hit = z;
+                bool under = hit < 0 && m.Val == 1 && st.Count > 0 && Rank(k) < 5 && Rank(k) == Rank(st[st.Count - 1].K) + 1;
                 if (hit >= 0)
                 {
                     if (m.Val == 1 && st[hit].Last > 0 && hit < st.Count - 1 && prev != null && prev.Text.TrimEnd().EndsWith(":")) m.Why = "ask";
@@ -6741,7 +6775,7 @@ int pl = L[k].Want[1] - '0'; if (pl > 8) pl = 8;
                 }
                 else
                 {
-                    while (st.Count > 0) { var e = st[st.Count - 1]; if (x > e.X + 120 || Math.Abs(x - e.X) <= 120 && (e.K[0] == '*' || Rank(k) > Rank(e.K))) break; st.RemoveAt(st.Count - 1); }
+                    while (st.Count > 0 && !under) { var e = st[st.Count - 1]; if (x > e.X + 120 || Math.Abs(x - e.X) <= 120 && (e.K[0] == '*' || Rank(k) > Rank(e.K))) break; st.RemoveAt(st.Count - 1); }
                     st.Add(new Step { K = k, X = x, L = st.Count > 0 ? Math.Min(9, st[st.Count - 1].L + 1) : t });
                 }
                 var c = st[st.Count - 1]; c.Last = m.Val; was = t; now = c.L; prev = m; if (c.L != t) { m.Want = "L" + c.L; n++; }

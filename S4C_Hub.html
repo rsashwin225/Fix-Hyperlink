@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>S4C Tools</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="s4c-hub-version" content="6.9">
+<meta name="s4c-hub-version" content="7.0">
 <style>
 :root{--sans:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;
 --bg:#f4f6fb;--bg2:#ffffff;--card:#ffffff;--card2:#eef1f8;--line:#dfe4ee;--fg:#152033;--fg2:#44506a;--fg3:#77839b;
@@ -453,7 +453,7 @@ body.dark .w-win{--desk:color-mix(in srgb,var(--bg) 80%,#000)}
 /* ========== S4C Hub v2.0 — wired to real backend ========== */
 var TOKEN='__S4C_TOKEN__';
 var $=function(i){return document.getElementById(i)};
-var PAGE_VER='6.9';
+var PAGE_VER='7.0';
 
 /* ---- tool metadata ---- */
 var TOOLS=[
@@ -987,7 +987,7 @@ var KD={};
 function kinds_(){KD={};var sec=-1,la={},lr={};D.forEach(function(l,i){if(HH(i)>=0||SC[i]!==sec){la={};lr={};sec=SC[i]}var r=R[i];if(HH(i)>=0||!r.lvl||bul(r.st)||oth(r.st))return;var k=r.st.split('|')[0],ro={'i':'a','I':'A','(i':'(a'}[k];
  if(ro){var t=String(r.lab).replace(/[^A-Za-z]/g,''),v=t.length===1?t.toLowerCase().charCodeAt(0)-96:0,cL=v&&la[ro]===v-1,cR=r.n===1||lr[k]===r.n-1,nx=i+1<D.length&&R[i+1].lvl?String(R[i+1].lab).replace(/[^A-Za-z]/g,'').toLowerCase():'';if(v&&(cL&&!cR||!cL&&!cR&&/[cdlm]/i.test(t)||cL&&cR&&nx===String.fromCharCode(97+v))){k=ro;la[k]=v}else lr[k]=r.n}else la[k]=r.n;KD[i]=k});return KD}
 function rungs(){kinds_();var out={},st=[],sec=-1,cell=null;D.forEach(function(l,i){if(HH(i)>=0||SC[i]!==sec){st=[];sec=SC[i]}var r=R[i];if(HH(i)>=0||!r.lvl)return;var b=bul(r.st),k=b?gl(r.lab||r.st.slice(4),l).trim():KD[i]||r.st.split('|')[0],p=para(i),x=p.l+p.fl,rk=b&&RKB[k]!=null?RKB[k]:-1,at=-1;if(k==='\u25c6')k='\u2666';st.forEach(function(e,n){if(e.k===k)at=n});
- if(at>=0&&at<st.length-1&&rk>=2&&x>Math.max.apply(null,st.slice(at).map(function(e){return e.x}))+100)at=-1;if(at>=0)st=st.slice(0,at+1);else{var t;while((t=st[st.length-1])&&!(rk>=0&&t.rk>=0&&t.rk<rk)&&x<=t.x+60)st.pop();st.push({k:k,x:x,rk:rk})}out[i]=st.length});return out}
+ if(at>=0&&at<st.length-1&&rk>=2&&x>Math.max.apply(null,st.slice(at).map(function(e){return e.x}))+100)at=-1;if(at>=0)st=st.slice(0,at+1);else{var t=st[st.length-1],un=!b&&r.n===1&&t&&!t.b&&USUAL[k]&&USUAL[k]===USUAL[t.k]+1;while(!un&&(t=st[st.length-1])&&!(rk>=0&&t.rk>=0&&t.rk<rk)&&x<=t.x+60)st.pop();st.push({k:k,x:x,rk:rk,b:b})}out[i]=st.length});return out}
 function stuck(){var g_=rungs();return Object.keys(g_).map(Number).filter(function(i){return R[i].lvl<g_[i]&&!(C[i]&&(C[i].ok||C[i].lvl!=null))&&D[i].ok!==R[i].lvl}).map(function(i){return[i,Math.min(9,g_[i])]})}
 function fixStuck(){var was=R,a=stuck();if(!a.length)return;act(function(){a.forEach(function(x){var i=x[0],o=was[i];lvl_(i,x[1]);set(i,'st',o.st);if(!bul(o.st)&&!oth(o.st)&&!D[i].typed&&o.lab===D[i].lab)C[i].keep=1});pin_(was)});toast(a.length+' sub-items moved to their level')}
 function up_(was,a,by){a.forEach(function(i){var o=was[i],mp=C[i]&&C[i].map;lvl_(i,Math.max(1,o.lvl-by));set(i,'st',o.st);if(!bul(o.st)&&!oth(o.st)&&!D[i].typed&&o.lab===D[i].lab)C[i].keep=1;if(mp)C[i].map=1})}
